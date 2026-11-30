@@ -16,8 +16,10 @@
  * arrive in-band on a 200 or as the same envelope on a 500 error response, which
  * `fetchJson` translates rather than letting the status decide. An upstream 5xx carrying no
  * such envelope uses the framework's `ServiceUnavailable` classification; HTTP 501 opts
- * out of retry, and caller cancellation remains `RequestCancelled`. A content host's bot-check
- * page is a `ConfigurationError` with reason `content_host_blocked`, never retried.
+ * out of retry, and caller cancellation remains `RequestCancelled`. A redirect loop, which
+ * `fetchWithTimeout` ends as a `ValidationError`, is reported as a non-retried
+ * `ServiceUnavailable`. A content host's bot-check page is a `ConfigurationError` with reason
+ * `content_host_blocked`, never retried.
  * Content fetches are allowlisted to the `/Dokumente/` tree on exactly those two origins, plus
  * a configured content host (SSRF guard). A binary rendition (a PDF) is read under a byte
  * ceiling the caller sets and a deadline shared by both attempts.
@@ -173,6 +175,35 @@ function failOnBotCheck(error: unknown, origin: string): unknown {
   return configurationError(
     `RIS content host ${origin} answered with a bot-check page ("Security Check") instead of the document.`,
     { reason: 'content_host_blocked', retryable: false },
+    { cause: error },
+  );
+}
+
+/** What RIS did, per `fetchWithTimeout` redirect refusal this service reports as RIS's fault. */
+const REFUSED_REDIRECTS = new Map([
+  ['too_many_redirects', 'a redirect loop'],
+  ['invalid_url', 'a redirect to a non-HTTP target'],
+]);
+
+/**
+ * Report a redirect `fetchWithTimeout` refused as the upstream fault it is. It follows redirects
+ * itself and refuses a chain past its hop limit (`too_many_redirects`) or a hop to a target that
+ * is not http(s) (`invalid_url`) as `ValidationError` — a refusal of the URL it was handed. Every
+ * URL this service fetches is one it built on an http(s) base URL or allowlisted, so either is
+ * RIS's doing: as `ServiceUnavailable` it reaches the tools' `upstream_error` rather than the
+ * caller-fault reason each maps a `ValidationError` to. `retryable: false` keeps `withRetry` from
+ * walking the same chain again, and the framework's hint is dropped — it asks for a different
+ * URL, which no tool input can supply.
+ */
+function failOnRefusedRedirect(error: unknown, origin: string): unknown {
+  if (!(error instanceof McpError)) return error;
+  const reason = error.data?.reason;
+  const refused = typeof reason === 'string' ? REFUSED_REDIRECTS.get(reason) : undefined;
+  if (refused === undefined) return error;
+  const { recovery: _hint, ...data } = error.data ?? {};
+  return serviceUnavailable(
+    `RIS at ${origin} answered with ${refused}: ${error.message}`,
+    { ...data, retryable: false },
     { cause: error },
   );
 }
@@ -418,7 +449,7 @@ export class RisService {
           headers: { 'User-Agent': this.userAgent() },
           signal: ctx.signal,
         }).catch((error: unknown) => {
-          throw failOnBotCheck(error, target.origin);
+          throw failOnRefusedRedirect(failOnBotCheck(error, target.origin), target.origin);
         });
         const text = await response.text();
         const contentType = response.headers.get('content-type');
@@ -475,7 +506,7 @@ export class RisService {
             signal,
           },
         ).catch((error: unknown) => {
-          throw failOnBotCheck(error, target.origin);
+          throw failOnRefusedRedirect(failOnBotCheck(error, target.origin), target.origin);
         });
         const bytes = await readCappedBody(response, limits.maxBytes, file);
         ctx.log.debug('RIS content fetched', { byteSize: bytes.byteLength, file });
@@ -578,7 +609,7 @@ export class RisService {
         const translated = errorFromResponseBody(error.data?.body, { cause: error });
         if (translated) throw translated;
       }
-      throw failFastOnDeadline(error);
+      throw failFastOnDeadline(failOnRefusedRedirect(error, new URL(url).origin));
     });
     const text = await response.text();
     if (isHtmlErrorPage(text)) {

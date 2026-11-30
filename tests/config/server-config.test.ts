@@ -58,6 +58,35 @@ describe('RIS environment configuration', () => {
     expect(getServerConfig().foldInputSpellings).toBe(expected);
   });
 
+  // A loopback or single-label host is how a local mirror or proxy is addressed.
+  it.each([
+    'http://127.0.0.1:8080',
+    'http://localhost:3000/ris',
+    'http://[::1]:8080',
+    'http://ris-mirror:8080',
+  ])('accepts a base URL on a non-domain host: %s', async (url) => {
+    vi.resetModules();
+    vi.stubEnv('RIS_API_BASE_URL', url);
+    vi.stubEnv('RIS_CONTENT_BASE_URL', url);
+    const { getServerConfig } = await import('@/config/server-config.js');
+    expect(getServerConfig()).toMatchObject({ apiBaseUrl: url, contentBaseUrl: url });
+  });
+
+  it.each([
+    ['RIS_API_BASE_URL', 'apiBaseUrl'],
+    ['RIS_CONTENT_BASE_URL', 'contentBaseUrl'],
+  ])('refuses a %s that is not an http(s) URL, naming the variable', async (name, key) => {
+    vi.resetModules();
+    vi.stubEnv(name, 'ftp://ris.example.test/');
+    const { getServerConfig } = await import('@/config/server-config.js');
+    expect(() => getServerConfig()).toThrow(
+      expect.objectContaining({
+        code: JsonRpcErrorCode.ConfigurationError,
+        message: expect.stringContaining(`${name} (${key})`),
+      }),
+    );
+  });
+
   it('refuses a RIS_FOLD_INPUT_SPELLINGS that is not a boolean, naming the variable', async () => {
     vi.resetModules();
     vi.stubEnv('RIS_FOLD_INPUT_SPELLINGS', 'maybe');

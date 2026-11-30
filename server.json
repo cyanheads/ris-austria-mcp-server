@@ -36,14 +36,14 @@
         },
         {
           "name": "RIS_API_BASE_URL",
-          "description": "RIS OGD REST API base URL.",
+          "description": "RIS OGD REST API base URL (http or https).",
           "format": "string",
           "isRequired": false,
           "default": "https://data.bka.gv.at/ris/api/v2.6"
         },
         {
           "name": "RIS_CONTENT_BASE_URL",
-          "description": "RIS document content host that rendition URLs are built on and documents are fetched from. The default serves automated clients; www.ris.bka.gv.at answers them with a bot-check page. document_url also accepts www. and ogd.ris.bka.gv.at.",
+          "description": "RIS document content host (http or https URL) that rendition URLs are built on and documents are fetched from. The default serves automated clients; www.ris.bka.gv.at answers them with a bot-check page. document_url also accepts www. and ogd.ris.bka.gv.at.",
           "format": "string",
           "isRequired": false,
           "default": "https://ogd.ris.bka.gv.at"
@@ -116,14 +116,14 @@
         },
         {
           "name": "RIS_API_BASE_URL",
-          "description": "RIS OGD REST API base URL.",
+          "description": "RIS OGD REST API base URL (http or https).",
           "format": "string",
           "isRequired": false,
           "default": "https://data.bka.gv.at/ris/api/v2.6"
         },
         {
           "name": "RIS_CONTENT_BASE_URL",
-          "description": "RIS document content host that rendition URLs are built on and documents are fetched from. The default serves automated clients; www.ris.bka.gv.at answers them with a bot-check page. document_url also accepts www. and ogd.ris.bka.gv.at.",
+          "description": "RIS document content host (http or https URL) that rendition URLs are built on and documents are fetched from. The default serves automated clients; www.ris.bka.gv.at answers them with a bot-check page. document_url also accepts www. and ogd.ris.bka.gv.at.",
           "format": "string",
           "isRequired": false,
           "default": "https://ogd.ris.bka.gv.at"

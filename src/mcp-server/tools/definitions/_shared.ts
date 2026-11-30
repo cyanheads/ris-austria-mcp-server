@@ -443,6 +443,34 @@ export function localRejectionRecovery(
 }
 
 /**
+ * Whether `error` is an upstream fault RIS repeats on every attempt: a redirect loop or a
+ * redirect to a non-HTTP target the service refused to follow, or a 501. The service marks those
+ * `ServiceUnavailable` failures `retryable: false`, so a caller told to retry them is misled. A
+ * `Timeout` the service opts out of its own retry is never one — the caller may still retry it.
+ */
+export function isUnretryableUpstream(error: McpError): boolean {
+  return error.code === JsonRpcErrorCode.ServiceUnavailable && error.data?.retryable === false;
+}
+
+/**
+ * The `upstream_error` data overriding its contract entry for an {@link isUnretryableUpstream}
+ * fault. The entry advertises `upstream_error` as retryable after a short delay — right for an
+ * unreachable host, wrong for these — and `ctx.fail` builds the wire error from the entry.
+ * Spread into its data; `undefined` for any other failure, so the entry applies.
+ */
+export function unretryableUpstreamData(
+  error: McpError,
+): { recovery: { hint: string }; retryable: false } | undefined {
+  if (!isUnretryableUpstream(error)) return;
+  return {
+    retryable: false,
+    recovery: {
+      hint: 'Retrying will not help: RIS answers this request the same way every time, as the message describes. A different document, citation, or search may still succeed; if this one is needed, report the message to the server operator.',
+    },
+  };
+}
+
+/**
  * Map a request-builder or service failure onto the declared contract, so `reason` reaches
  * the wire and the framework fills the entry's `recovery` from it — neither the builder's
  * `validationError` nor the service's framework errors carry a reason on their own. A builder
@@ -462,7 +490,7 @@ export function failSearchError(
   if (reason === undefined) return error;
   const param = error.data?.param;
   if (reason !== 'invalid_query' || typeof param !== 'string') {
-    return ctx.fail(reason, error.message);
+    return ctx.fail(reason, error.message, unretryableUpstreamData(error));
   }
   const field = fields?.[param] ?? param.replace(/[A-Z]/gu, (c) => `_${c.toLowerCase()}`);
   const accepted = error.data?.valid ?? error.data?.alternatives;

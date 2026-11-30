@@ -1,8 +1,8 @@
 /**
  * @fileoverview Offline RisService tests: the content-URL SSRF guard, per-application
  * content-URL construction from the path-segment map on the default content host, the
- * HTTP-500 error-envelope translation, the content host's bot-check page, and the PDF read's
- * byte ceiling and deadline (fetch stubbed —
+ * HTTP-500 error-envelope translation, the content host's bot-check page, a redirect RIS
+ * answers with (followed, or looping), and the PDF read's byte ceiling and deadline (fetch stubbed —
  * no network), a request-builder rejection failing before any request is sent, the retry
  * budget a search spends alone or shares with the searches chained after it (fake timers), and
  * the init/accessor contract.
@@ -957,6 +957,151 @@ describe('RisService.fetchDocumentBytes — byte ceiling and one deadline (#97)'
     expect((err as McpError).code).toBe(JsonRpcErrorCode.ValidationError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+});
+
+describe('RisService — redirects RIS answers with', () => {
+  const service = new RisService('ris-austria-mcp-server/test');
+  const CONTENT_URL = `${DEFAULT_CONTENT_HOST}/Dokumente/Bundesnormen/NOR11013238/NOR11013238.html`;
+  const PDF_URL = `${DEFAULT_CONTENT_HOST}/Dokumente/Mrp/MRP_20261021_67/MRP_20261021_67.pdf`;
+  /** `fetchWithTimeout`'s hop limit without `rejectPrivateIPs`: the first request plus 127 hops. */
+  const LOOP_REQUESTS = 128;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  /** Stub the network with a 302 that points every request back at the URL it was sent to. */
+  function stubRedirectLoop(): ReturnType<typeof vi.fn> {
+    const fetchMock = vi.fn((target: unknown) =>
+      Promise.resolve(new Response(null, { status: 302, headers: { Location: String(target) } })),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  /** Settle `run` under fake timers, so a retry's backoff elapses without a real sleep. */
+  async function settle(run: () => Promise<unknown>): Promise<unknown> {
+    vi.useFakeTimers();
+    const pending = run().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(60_000);
+    return await pending;
+  }
+
+  it('follows a redirect to the document it names', async () => {
+    const moved = `${DEFAULT_CONTENT_HOST}/Dokumente/Bundesnormen/NOR11013238/moved.html`;
+    const fetchMock = vi.fn((target: unknown) =>
+      Promise.resolve(
+        String(target) === CONTENT_URL
+          ? new Response(null, { status: 301, headers: { Location: moved } })
+          : new Response('<p>§ 1</p>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const content = await service.fetchDocumentContent(CONTENT_URL, createMockContext());
+
+    expect(content.text).toBe('<p>§ 1</p>');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a search redirect loop as an upstream fault, walked once and never retried', async () => {
+    // The framework ends the chain as ValidationError too_many_redirects, a refusal of the
+    // URL it was handed. This service built that URL, so the loop is RIS's: the tools map a
+    // ValidationError to a caller-fault reason (invalid_query, a not-found lookup) and a
+    // ServiceUnavailable to upstream_error.
+    const fetchMock = stubRedirectLoop();
+
+    const err = await settle(() =>
+      service.searchLegislation(
+        { application: 'BrKons', query: 'Datenschutz' },
+        createMockContext(),
+      ),
+    );
+
+    expect(err).toBeInstanceOf(McpError);
+    expect(err).toMatchObject({
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { maxRedirects: 127, reason: 'too_many_redirects', retryable: false },
+    });
+    // The framework's hint asks for the final URL directly, which no tool input can supply.
+    expect((err as McpError).data?.recovery).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(LOOP_REQUESTS);
+  });
+
+  it('reports a content redirect loop the same way, without the second attempt', async () => {
+    const fetchMock = stubRedirectLoop();
+
+    const err = await settle(() => service.fetchDocumentContent(CONTENT_URL, createMockContext()));
+
+    expect(err).toMatchObject({
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { reason: 'too_many_redirects', retryable: false },
+    });
+    expect((err as McpError).data?.recovery).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(LOOP_REQUESTS);
+  });
+
+  it('reports a PDF redirect loop the same way, without the second attempt', async () => {
+    const fetchMock = stubRedirectLoop();
+
+    const err = await settle(() =>
+      service.fetchDocumentBytes(PDF_URL, createMockContext(), {
+        deadlineMs: 38_000,
+        maxBytes: 1_000,
+      }),
+    );
+
+    expect(err).toMatchObject({
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { reason: 'too_many_redirects', retryable: false },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(LOOP_REQUESTS);
+  });
+
+  // The framework refuses a redirect target that is not http(s) as ValidationError invalid_url,
+  // the reason it gives a caller-supplied URL. Every URL this service is handed is http(s) (the
+  // base URLs are validated as such), so on any fetch the refused target is one RIS redirected to.
+  it.each([
+    [
+      'search',
+      () =>
+        service.searchLegislation(
+          { application: 'BrKons', query: 'Datenschutz' },
+          createMockContext(),
+        ),
+    ],
+    ['content', () => service.fetchDocumentContent(CONTENT_URL, createMockContext())],
+    [
+      'PDF',
+      () =>
+        service.fetchDocumentBytes(PDF_URL, createMockContext(), {
+          deadlineMs: 38_000,
+          maxBytes: 1_000,
+        }),
+    ],
+  ])(
+    'reports a %s redirect to a non-HTTP target as an upstream fault, never retried',
+    async (_label, run) => {
+      const fetchMock = vi.fn(() =>
+        Promise.resolve(
+          new Response(null, { status: 302, headers: { Location: 'ftp://ris.example.test/x' } }),
+        ),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const err = await settle(run);
+
+      expect(err).toBeInstanceOf(McpError);
+      expect(err).toMatchObject({
+        code: JsonRpcErrorCode.ServiceUnavailable,
+        data: { reason: 'invalid_url', retryable: false },
+      });
+      // The framework's hint asks the caller for an http(s) URL, which no tool input can supply.
+      expect((err as McpError).data?.recovery).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe('init/accessor', () => {

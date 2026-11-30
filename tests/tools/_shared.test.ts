@@ -20,7 +20,13 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { JsonRpcErrorCode, McpError, validationError } from '@cyanheads/mcp-ts-core/errors';
+import {
+  JsonRpcErrorCode,
+  McpError,
+  serviceUnavailable,
+  timeout,
+  validationError,
+} from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -1384,6 +1390,33 @@ describe('failSearchError — local rejections recover by naming the field (#59)
   ] as const)('maps %s to %s without a hint, whatever its data', (code, reason) => {
     const err = mapped(new McpError(code, 'down', { param: 'type' }));
     expect(err.data).toEqual({ reason });
+  });
+
+  // The service marks a fault RIS repeats on every attempt (a refused redirect, a 501) not
+  // retryable; the declared upstream_error entry would tell the caller to retry it.
+  it('maps a ServiceUnavailable RIS repeats on every attempt to upstream_error, not retryable', () => {
+    const err = mapped(
+      serviceUnavailable('RIS at https://data.bka.gv.at answered with a redirect loop.', {
+        reason: 'too_many_redirects',
+        retryable: false,
+      }),
+    );
+    expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+    expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: false });
+    expect((err.data?.recovery as { hint?: string } | undefined)?.hint).toMatch(
+      /^Retrying will not help/u,
+    );
+  });
+
+  // failFastOnDeadline opts a deadline out of the service's own retry; the caller may still retry.
+  it('keeps a deadline the service will not retry itself retryable by the caller', () => {
+    const err = mapped(
+      timeout('fetch GET https://data.bka.gv.at timed out.', {
+        errorSource: 'FetchTimeout',
+        retryable: false,
+      }),
+    );
+    expect(err.data).toEqual({ reason: 'upstream_timeout' });
   });
 
   it('failMinistrySearchError keeps the ministry reason and passes the field map through', () => {
