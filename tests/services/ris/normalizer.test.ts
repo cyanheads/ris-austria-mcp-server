@@ -705,6 +705,20 @@ describe('Justiz Rechtssatz numbers and legal areas (#104)', () => {
     expect(headnote.legalAreas).toEqual([]);
   });
 
+  it('reads no VwGH Rechtssatznummer from a Justiz node', () => {
+    const meta = metadataById<RisJudikaturMetadata>(
+      withMetadata(
+        'search-justiz-gz-joined.json',
+        'JJR_20070307_OGH0002_0130OS00015_07S0000_001',
+        ['Judikatur', 'Justiz'],
+        { Rechtssatznummer: '5' },
+      ),
+    );
+    expect(meta.get('JJR_20070307_OGH0002_0130OS00015_07S0000_001')).not.toHaveProperty(
+      'rechtssatzOrdinal',
+    );
+  });
+
   it('carries no court name of its own — organ already holds the Gericht value', () => {
     const { hits } = parseSearchResponse(fixture('search-justiz-gz-joined.json'));
     const hit = hits.find(
@@ -712,6 +726,117 @@ describe('Justiz Rechtssatz numbers and legal areas (#104)', () => {
     )!;
     expect(hit.organ).toBe('OGH');
     expect(hit.metadata).not.toHaveProperty('courtName');
+  });
+});
+
+describe('Justiz Fundstelle and Fachgebiete (#115, #116)', () => {
+  const TEXT = 'JJT_20240221_OGH0002_0060OB00236_23H0000_000';
+  const HEADNOTES = [
+    'JJR_19521210_OGH0002_0010OB00948_5200000_001',
+    'JJR_20240221_OGH0002_0060OB00236_23H0000_000',
+    'JJR_20240221_OGH0002_0060OB00236_23H0000_001',
+    'JJR_20240221_OGH0002_0060OB00236_23H0000_002',
+    'JJR_20240221_OGH0002_0060OB00236_23H0000_003',
+  ];
+  const justiz = () =>
+    metadataById<RisJudikaturMetadata>(fixture('search-justiz-6ob236-23h-both.json'));
+  const withJustizNode = (fields: RawNode) =>
+    metadataById<RisJudikaturMetadata>(
+      withMetadata('search-justiz-6ob236-23h-both.json', TEXT, ['Judikatur', 'Justiz'], fields),
+    ).get(TEXT)!;
+
+  it('reads a Justiz Fundstelle as reportedIn, whole, and never as the norm reference', () => {
+    const text = justiz().get(TEXT)!;
+    expect(text.reportedIn).toBe(
+      'ZIIR 2024,249 (Thiele) = RZ 2024/10 S 146 (Spenling) - RZ 2024,146 (Spenling) = ZVR 2025/62 S 119 (Danzl, Rechtsprechungsübersicht) - ZVR 2025,119 (Danzl, Rechtsprechungsübersicht) = SZ 2024/16',
+    );
+    expect(text).not.toHaveProperty('reference');
+  });
+
+  it('keeps a Normenliste Fundstelle as the norm reference, with no reportedIn', () => {
+    const law = parseSearchResponse(fixture('search-normenliste-dsg.json')).hits[0]!
+      .metadata as RisJudikaturMetadata;
+    expect(law.reference).toBe('BGBl I 165/1999 BGBl. I Nr. 165/1999');
+    expect(law).not.toHaveProperty('reportedIn');
+    expect(law).not.toHaveProperty('subjectAreas');
+  });
+
+  it('reads Fachgebiete as subjectAreas in upstream order, from a multi-item and a single-item list', () => {
+    expect(justiz().get(TEXT)!.subjectAreas).toEqual([
+      'Datenschutzrecht',
+      'Persönlichkeitsschutzrecht',
+      'Zivilverfahrensrecht',
+    ]);
+    expect(withJustizNode({ Fachgebiete: { item: 'Arbeitsrecht' } }).subjectAreas).toEqual([
+      'Arbeitsrecht',
+    ]);
+  });
+
+  it('leaves both fields absent on every headnote, which carries neither element', () => {
+    const meta = justiz();
+    for (const documentNumber of HEADNOTES) {
+      const headnote = meta.get(documentNumber)!;
+      expect(headnote.decisionDocumentType).toBe('Rechtssatz');
+      expect(headnote).not.toHaveProperty('reportedIn');
+      expect(headnote).not.toHaveProperty('subjectAreas');
+    }
+  });
+
+  it('reads a missing, nil, or empty Fachgebiete and Fundstelle as absent', () => {
+    for (const fields of [
+      { Fachgebiete: undefined, Fundstelle: undefined },
+      { Fachgebiete: NIL, Fundstelle: NIL },
+      { Fachgebiete: '', Fundstelle: '' },
+    ]) {
+      const text = withJustizNode(fields);
+      expect(text).not.toHaveProperty('subjectAreas');
+      expect(text).not.toHaveProperty('reportedIn');
+    }
+  });
+
+  // No other court's node carried Fundstelle or Fachgebiete live; the raw type admits both, so
+  // they are added here to pin the gate.
+  it('reads neither element from another court’s node', () => {
+    const lvwg = 'LVWGR_NI_20261027_LVwG_AV_1198_002_2026_12';
+    const record = metadataById<RisJudikaturMetadata>(
+      withMetadata('search-lvwg-rechtssatz.json', lvwg, ['Judikatur', 'Lvwg'], {
+        Fachgebiete: { item: 'Datenschutzrecht' },
+        Fundstelle: 'JBl 2011,472',
+      }),
+    ).get(lvwg)!;
+    expect(record).not.toHaveProperty('reference');
+    expect(record).not.toHaveProperty('reportedIn');
+    expect(record).not.toHaveProperty('subjectAreas');
+  });
+});
+
+describe('VwGH Rechtssatz ordinal (#113)', () => {
+  const vwgh = () =>
+    metadataById<RisJudikaturMetadata>(fixture('search-vwgh-ra-2025-07-0289-both.json'));
+
+  it('reads Vwgh.Rechtssatznummer on each headnote as its ordinal', () => {
+    const meta = vwgh();
+    expect(meta.get('JWR_2025070289_20260921L01')!.rechtssatzOrdinal).toBe('1');
+    expect(meta.get('JWR_2025070289_20260921L04')!.rechtssatzOrdinal).toBe('4');
+  });
+
+  // RIS sends no Rechtssatznummer on a decision text; this pins that none is derived from
+  // elsewhere, such as the document number's L00 suffix the headnotes' L01–L04 mirror.
+  it('leaves the ordinal absent on the decision text', () => {
+    const text = vwgh().get('JWT_2025070289_20260921L00')!;
+    expect(text.decisionDocumentType).toBe('Text');
+    expect(text).not.toHaveProperty('rechtssatzOrdinal');
+  });
+
+  // An LVwG headnote's ordinal sits in Rechtssatznummern (plural), which this field never reads.
+  it('reads no ordinal from another court’s node', () => {
+    const lvwg = 'LVWGR_NI_20261027_LVwG_AV_1198_002_2026_12';
+    const meta = metadataById<RisJudikaturMetadata>(
+      withMetadata('search-lvwg-rechtssatz.json', lvwg, ['Judikatur', 'Lvwg'], {
+        Rechtssatznummer: '12',
+      }),
+    );
+    expect(meta.get(lvwg)).not.toHaveProperty('rechtssatzOrdinal');
   });
 });
 

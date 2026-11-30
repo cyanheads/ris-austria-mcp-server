@@ -565,6 +565,7 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
   // not a number decisions cite it by.
   const justiz = appKey === 'Justiz';
   const rechtssatzNumbers = justiz ? coerceWrappedList(node.Rechtssatznummern) : [];
+  const subjectAreas = justiz ? coerceWrappedList(node.Fachgebiete) : [];
   return prune<RisJudikaturMetadata>({
     // The VwGH short form is on every Normenliste record and is the form its citations use;
     // `Abkuerzung` is sparse and frequently repeats the full title instead.
@@ -591,8 +592,14 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
     normsCited: coerceWrappedList(raw.Normen),
     note: cleanText(node.Anmerkung),
     rechtssatzNumbers: rechtssatzNumbers.length > 0 ? rechtssatzNumbers : undefined,
-    reference: cleanText(node.Fundstelle),
+    rechtssatzOrdinal: appKey === 'Vwgh' ? rawText(node.Rechtssatznummer) : undefined,
+    // Fundstelle is a law's promulgation cite on Normenliste and the journals reporting a
+    // decision on Justiz, so it lands in a different field per court — a decision never
+    // carries the norm reference that marks a norm-index record.
+    reference: appKey === 'Normenliste' ? cleanText(node.Fundstelle) : undefined,
+    reportedIn: justiz ? cleanText(node.Fundstelle) : undefined,
     state: rawText(node.Bundesland),
+    subjectAreas: subjectAreas.length > 0 ? subjectAreas : undefined,
     summary: cleanText(node.Kurzinformation),
     textUrl: rawText(raw.EntscheidungstextUrl),
     title: cleanText(node.Titel),

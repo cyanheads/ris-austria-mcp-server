@@ -273,10 +273,27 @@ describe('risListReference', () => {
     expect(liezen?.label).toBe('District commission — Steiermark');
   });
 
-  it('flags the unpopulated Fachgebiet taxonomy', async () => {
+  it('lists the 39 Fachgebiet values in the spelling RIS tags, and where the tags sit (#116)', async () => {
     const result = await run('justiz_subject_areas');
     expect(result.entries).toHaveLength(39);
-    expect(result.notes.join(' ')).toContain('0 hits');
+    const values = result.entries.map((entry) => entry.value);
+    expect(values).toContain('Standes- und Disziplinarrecht der Anwälte');
+    expect(values).not.toContain('Standes- und Disziplinarrecht für Anwälte');
+    const notes = result.notes.join(' ');
+    expect(notes).not.toMatch(/0 hits|no tagged documents|2026-07-05/u);
+    expect(notes).toContain(
+      'RIS tags decision texts only — from 2022, mostly from 2023 on, and not all of them — and no headnotes',
+    );
+    expect(notes).toContain('subject_areas');
+  });
+
+  it('says where the justiz decision_kind tags sit, never that they are unpopulated (#116)', async () => {
+    const result = await run('decision_kinds');
+    const justiz = result.entries.find((entry) => entry.value === 'justiz');
+    const note = justiz?.details.find((detail) => detail.key === 'Note')?.value ?? '';
+    expect(note).not.toMatch(/not yet populated|0 hits|2026-07-05/u);
+    expect(note).toContain('RIS tags decision texts only');
+    expect(note).toContain('query or norm');
   });
 
   it('covers the seven announcement collections with their parameter sets', async () => {

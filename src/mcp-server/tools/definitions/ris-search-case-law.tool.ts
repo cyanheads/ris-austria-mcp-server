@@ -15,6 +15,7 @@ import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils
 
 import {
   COURTS_WITHOUT_DECISION_KIND,
+  JUSTIZ_SUBJECT_AREA_HANDBOOK_SPELLINGS,
   RIS_CHANGED_SINCE_INTERVALS,
   RIS_COURTS,
   RIS_DECISION_KINDS,
@@ -191,6 +192,12 @@ export const CaseLawRecordSchema = z
       .describe(
         'Annotation (Anmerkung) — a renaming or lifecycle note on a normenliste law, an editorial note on a justiz or dsk decision.',
       ),
+    reported_in: z
+      .string()
+      .optional()
+      .describe(
+        'Where a justiz decision text is reported (Fundstelle): law-journal and official-collection cites as RIS writes them, " = " between publications, e.g. "SZ 2024/16" or "JBl 2011,472 (Hoinkes-Wilfingseder)". They name journal pages, not RIS documents, so ris_lookup_citation does not resolve them. Present only on justiz records that carry one.',
+      ),
     norm_index: NormIndexSchema.optional(),
     collection_number: z
       .string()
@@ -202,11 +209,23 @@ export const CaseLawRecordSchema = z
       .describe(
         'Rechtssatz numbers (Rechtssatznummern) of a justiz headnote — RS… for the OGH; RW…, RI…, RL…, RG…, and longer prefixes for the Oberlandesgerichte and Landesgerichte — the number decisions and commentaries cite it by ("RIS-Justiz RS0022961"). Pass one as query with court justiz and decision_type full_text to find the decision texts citing it. Present only on justiz Rechtssatz records; decision texts and other courts carry none.',
       ),
+    rechtssatz_ordinal: z
+      .string()
+      .optional()
+      .describe(
+        'Ordinal of a VwGH headnote within its decision (Rechtssatznummer), the number citations write after the Geschäftszahl: "3" in "Ra 2023/21/0160 RS 3". It matches the last digits of the document number (…L03); the ECLI’s final number is a separate sequence. ris_lookup_citation resolves such a cite to its headnote. Present only on vwgh Rechtssatz records; decision texts and other courts carry none.',
+      ),
     legal_areas: z
       .array(z.string().describe('One legal area, e.g. "Zivilrecht".'))
       .optional()
       .describe(
         'Legal area (Rechtsgebiet) of a justiz record as RIS writes it: Zivilrecht (civil) or Strafrecht (criminal), the values the legal_area filter selects. Present only on justiz records that carry one.',
+      ),
+    subject_areas: z
+      .array(z.string().describe('One Fachgebiet value, e.g. "Datenschutzrecht".'))
+      .optional()
+      .describe(
+        'Subject areas (Fachgebiete) RIS tags a justiz decision text with, in upstream order — the values the subject_area filter selects. Present only on tagged justiz decision texts; headnotes and untagged texts carry none.',
       ),
     ecli: z.string().optional().describe('European Case Law Identifier, where assigned.'),
     decision_url: z
@@ -288,7 +307,10 @@ export function toRecord(hit: RisHit, fallbackApplication: string): CaseLawRecor
       ...(md.rechtssatzNumbers !== undefined && {
         rechtssatz_numbers: [...md.rechtssatzNumbers],
       }),
+      ...(md.rechtssatzOrdinal !== undefined && { rechtssatz_ordinal: md.rechtssatzOrdinal }),
+      ...(md.reportedIn !== undefined && { reported_in: md.reportedIn }),
       ...(md.state !== undefined && { state: md.state }),
+      ...(md.subjectAreas !== undefined && { subject_areas: [...md.subjectAreas] }),
       ...(md.summary !== undefined && { summary: md.summary }),
       ...(md.guidingPrinciple !== undefined && { guiding_principle: md.guidingPrinciple }),
     };
@@ -347,7 +369,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     decision_kind: filterText
       .optional()
       .describe(
-        'Decision kind (Entscheidungsart) — per-court value sets, validated locally: ris_list_reference topic decision_kinds. No such parameter exists for normenliste, dok, pvak, umse, bks, or upts. For justiz the four documented values are not yet populated in the corpus (every value returns 0 hits, verified 2026-07-05) — filter justiz with query or norm instead. Omit to leave unfiltered; a blank value is rejected.',
+        'Decision kind (Entscheidungsart) — per-court value sets, validated locally: ris_list_reference topic decision_kinds. No such parameter exists for normenliste, dok, pvak, umse, bks, or upts. On justiz, RIS tags decision texts only, mostly those decided from 2023 on, and no headnotes — reach an untagged decision with query or norm. Omit to leave unfiltered; a blank value is rejected.',
       ),
     collection_number: filterText
       .optional()
@@ -373,7 +395,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     subject_area: filterText
       .optional()
       .describe(
-        'Subject-area taxonomy filter (Fachgebiet, justiz only) — 39 exact German values like "Datenschutzrecht", validated locally: ris_list_reference topic justiz_subject_areas. The corpus carries no tagged documents yet (every value returns 0 hits, verified 2026-07-05) — filter with query or norm instead until RIS populates the tags. Omit to leave unfiltered; a blank value is rejected.',
+        'Subject-area taxonomy filter (Fachgebiet, justiz only) — 39 exact German values like "Datenschutzrecht", validated locally: ris_list_reference topic justiz_subject_areas. RIS tags decision texts only, mostly those decided from 2023 on, and no headnotes — reach an untagged decision with query or norm. A tagged record lists its values in subject_areas. Omit to leave unfiltered; a blank value is rejected.',
       ),
     state: foldStateNames(z.enum(STATE_CODES).optional(), {
       definition: 'ris_search_case_law',
@@ -503,10 +525,13 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       norm,
       party,
       query,
-      subject_area: subjectArea,
       subject_law: subjectLaw,
     } = input;
     let issuingBody = input.issuing_body;
+    const subjectArea =
+      input.subject_area === undefined
+        ? undefined
+        : (JUSTIZ_SUBJECT_AREA_HANDBOOK_SPELLINGS.get(input.subject_area) ?? input.subject_area);
 
     const mismatch = (message: string) => ctx.fail('court_filter_mismatch', message);
 
@@ -706,9 +731,11 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
           "The Datenschutzkommission arm of dsk is historical (decisions up to 2013) — its successor is the Datenschutzbehoerde. Search issuing_body 'Datenschutzbehoerde' for current decisions.",
         );
       }
-      if (subjectArea !== undefined || (court === 'justiz' && decisionKind !== undefined)) {
+      if (court === 'justiz' && (subjectArea !== undefined || decisionKind !== undefined)) {
         fragments.push(
-          'Justiz subject_area and decision_kind tags are not yet populated in the RIS corpus (every value returns 0 hits) — drop the filter and use query or norm instead.',
+          input.decision_type === 'headnote'
+            ? 'Justiz headnotes (Rechtssätze) carry no subject_area or decision_kind tags, so these filters match no headnote — search decision_type full_text or all for the tagged decision texts.'
+            : 'No tagged Justiz decision text matched — RIS tags only part of its decision texts with subject_area and decision_kind, mostly those decided from 2023 on, and no headnotes; find untagged decisions with query or norm.',
         );
       }
       zeroHit = fragments.join(' ');
@@ -747,6 +774,9 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       if (r.legal_areas !== undefined) {
         facts.push(`**Legal areas:** ${joined(r.legal_areas, ', ')}`);
       }
+      if (r.subject_areas !== undefined) {
+        facts.push(`**Subject areas:** ${joined(r.subject_areas, ', ')}`);
+      }
       if (facts.length > 0) lines.push(facts.join(' | '));
       if (r.norm_index !== undefined) {
         const norm: string[] = [];
@@ -767,6 +797,9 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       if (r.rechtssatz_numbers !== undefined) {
         identifiers.push(`**Rechtssatz numbers:** ${joined(r.rechtssatz_numbers, ', ')}`);
       }
+      if (r.rechtssatz_ordinal !== undefined) {
+        identifiers.push(labeled('Rechtssatz ordinal', r.rechtssatz_ordinal));
+      }
       if (r.ecli !== undefined) identifiers.push(labeled('ECLI', r.ecli));
       if (r.party !== undefined) identifiers.push(labeled('Party', r.party));
       if (identifiers.length > 0) lines.push(identifiers.join(' | '));
@@ -777,6 +810,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       if (r.norms_cited.length > 0) lines.push(`**Norms:** ${joined(r.norms_cited, '; ')}`);
       if (r.indexes.length > 0) lines.push(`**Index:** ${joined(r.indexes, '; ')}`);
       if (r.keywords !== undefined) lines.push(labeled('Keywords', r.keywords));
+      if (r.reported_in !== undefined) lines.push(labeled('Reported in', r.reported_in));
       if (r.note !== undefined) lines.push(labeled('Note', r.note));
       if (r.legal_force_note !== undefined) {
         lines.push(labeled('Legal force', r.legal_force_note));

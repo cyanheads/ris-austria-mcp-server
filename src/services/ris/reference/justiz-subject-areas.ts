@@ -1,7 +1,9 @@
 /**
- * @fileoverview Justiz `Fachgebiet` subject-area taxonomy (OGD Handbook V2.6; identical to the
- * official RIS example-page list). Note: the filter is documented but the corpus carries no
- * tagged documents yet — every probed value returned 0 hits on 2026-07-05.
+ * @fileoverview Justiz `Fachgebiet` subject-area taxonomy (OGD Handbook V2.6 and the official
+ * RIS example-page list), in the spelling RIS tags decisions with: lawyers' professional law
+ * is tagged `Standes- und Disziplinarrecht der Anwälte`, not the documented `… für Anwälte`.
+ * RIS tags decision texts only — from 2022, mostly from 2023 on, and not every one — and
+ * never a headnote; every value matched tagged texts on 2026-11-29.
  * @module services/ris/reference/justiz-subject-areas
  */
 
@@ -52,7 +54,7 @@ export const RIS_JUSTIZ_SUBJECT_AREAS = [
   { value: 'Sexualdelikte', english: 'Sexual offences' },
   { value: 'Sozialrecht', english: 'Social security law' },
   {
-    value: 'Standes- und Disziplinarrecht für Anwälte',
+    value: 'Standes- und Disziplinarrecht der Anwälte',
     english: 'Professional and disciplinary law for lawyers',
   },
   { value: 'Suchtgiftdelikte', english: 'Narcotics offences' },
@@ -73,3 +75,14 @@ export const RIS_JUSTIZ_SUBJECT_AREAS = [
   { value: 'Wohnungseigentumsrecht', english: 'Condominium (residential property) law' },
   { value: 'Zivilverfahrensrecht', english: 'Civil procedure law' },
 ] as const satisfies readonly JustizSubjectArea[];
+
+/**
+ * The handbook spelling of a value RIS tags under another, mapped to the tagged one. The table
+ * once listed it, so `ris_search_case_law` accepts it and sends the tagged spelling.
+ */
+export const JUSTIZ_SUBJECT_AREA_HANDBOOK_SPELLINGS: ReadonlyMap<
+  string,
+  (typeof RIS_JUSTIZ_SUBJECT_AREAS)[number]['value']
+> = new Map([
+  ['Standes- und Disziplinarrecht für Anwälte', 'Standes- und Disziplinarrecht der Anwälte'],
+]);

@@ -9,6 +9,7 @@
 
 import { readFileSync } from 'node:fs';
 
+import { z } from '@cyanheads/mcp-ts-core';
 import {
   JsonRpcErrorCode,
   McpError,
@@ -419,15 +420,64 @@ describe('risSearchCaseLaw — zero-hit notices', () => {
     expect(notice).toContain('its successor is lvwg');
   });
 
-  it('flags the unpopulated Fachgebiet/decision_kind tags for justiz', async () => {
+  // RIS tags Justiz decision texts, not headnotes, with Fachgebiet and Entscheidungsart (#116).
+  const UNTAGGED =
+    'No tagged Justiz decision text matched — RIS tags only part of its decision texts with subject_area and decision_kind, mostly those decided from 2023 on, and no headnotes; find untagged decisions with query or norm.';
+  const HEADNOTES_UNTAGGED =
+    'Justiz headnotes (Rechtssätze) carry no subject_area or decision_kind tags, so these filters match no headnote — search decision_type full_text or all for the tagged decision texts.';
+  const TAG_FILTERS = [
+    { subject_area: 'Datenschutzrecht' },
+    { decision_kind: 'Ordentliche Erledigung (Sachentscheidung)' },
+  ] as const;
+
+  it.each(
+    TAG_FILTERS.flatMap((filter) =>
+      (['all', 'full_text'] as const).map((decisionType) => [filter, decisionType] as const),
+    ),
+  )(
+    'says no tagged justiz decision text matched %j under decision_type %s',
+    async (filter, decisionType) => {
+      const ctx = createMockContext({ errors: risSearchCaseLaw.errors });
+      const input = risSearchCaseLaw.input.parse({
+        court: 'justiz',
+        decision_type: decisionType,
+        ...filter,
+      });
+      await risSearchCaseLaw.handler(input, ctx);
+      const notice = getEnrichment(ctx).notice as string;
+      expect(notice).toBe(
+        `0 decisions in justiz. Other courts are separate calls — repeat per court. ${UNTAGGED}`,
+      );
+      expect(notice).not.toContain('not yet populated');
+      expect(notice).not.toContain('drop the filter');
+    },
+  );
+
+  it.each(TAG_FILTERS)(
+    'says justiz headnotes carry no tags under decision_type headnote, on both surfaces: %j',
+    async (filter) => {
+      const result = await runToolContract(risSearchCaseLaw, {
+        court: 'justiz',
+        decision_type: 'headnote',
+        ...filter,
+      });
+      expect(result.isError).not.toBe(true);
+      const { notice } = result.structuredContent as { notice: string };
+      expect(notice).toBe(
+        `0 decisions in justiz. Other courts are separate calls — repeat per court. ${HEADNOTES_UNTAGGED}`,
+      );
+      expect(contentText(result)).toContain(HEADNOTES_UNTAGGED);
+      expect(contentText(result)).not.toContain(UNTAGGED);
+    },
+  );
+
+  it('adds no tag sentence to another court’s decision_kind zero-hit', async () => {
     const ctx = createMockContext({ errors: risSearchCaseLaw.errors });
-    const input = risSearchCaseLaw.input.parse({
-      court: 'justiz',
-      decision_kind: 'Ordentliche Erledigung (Sachentscheidung)',
-    });
+    const input = risSearchCaseLaw.input.parse({ court: 'vfgh', decision_kind: 'Erkenntnis' });
     await risSearchCaseLaw.handler(input, ctx);
-    const notice = getEnrichment(ctx).notice as string;
-    expect(notice).toContain('not yet populated in the RIS corpus');
+    expect(getEnrichment(ctx).notice).toBe(
+      '0 decisions in vfgh. Other courts are separate calls — repeat per court.',
+    );
   });
 });
 
@@ -768,13 +818,18 @@ describe('risSearchCaseLaw — record mapping and format() parity', () => {
     expect(text).toContain('**Norm:** DSG 1978');
   });
 
-  it('leaves norm_index absent for a deciding court', async () => {
+  it.each([
+    ['search-vfgh.json', 'vfgh'],
+    // A Justiz decision text carries a Fundstelle — the journals reporting it, not a law (#115).
+    ['search-justiz-6ob236-23h-both.json', 'justiz'],
+  ] as const)('leaves norm_index absent for a deciding court: %s', async (name, court) => {
     // Its presence is the marker separating a norm-index record from a decision — the
     // sixteen deciding courts must never carry it.
-    searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-vfgh.json')));
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture(name)));
     const ctx = createMockContext({ errors: risSearchCaseLaw.errors });
-    const input = risSearchCaseLaw.input.parse({ court: 'vfgh' });
+    const input = risSearchCaseLaw.input.parse({ court });
     const result = await risSearchCaseLaw.handler(input, ctx);
+    expect(result.results.length).toBeGreaterThan(0);
     for (const record of result.results) expect(record.norm_index).toBeUndefined();
   });
 
@@ -896,6 +951,224 @@ describe('risSearchCaseLaw — Rechtssatz numbers and legal areas on Justiz reco
     );
     expect(results[0]!.rechtssatz_numbers?.length).toBeGreaterThan(0);
     expect(results[0]!.legal_areas?.length).toBeGreaterThan(0);
+    expectReadBack(result, results);
+  });
+});
+
+describe('risSearchCaseLaw — where a Justiz decision is reported, and its subject areas (#115, #116)', () => {
+  const TEXT = 'JJT_20240221_OGH0002_0060OB00236_23H0000_000';
+  const FUNDSTELLE =
+    'ZIIR 2024,249 (Thiele) = RZ 2024/10 S 146 (Spenling) - RZ 2024,146 (Spenling) = ZVR 2025/62 S 119 (Danzl, Rechtsprechungsübersicht) - ZVR 2025,119 (Danzl, Rechtsprechungsübersicht) = SZ 2024/16';
+  const SUBJECT_AREAS = ['Datenschutzrecht', 'Persönlichkeitsschutzrecht', 'Zivilverfahrensrecht'];
+
+  async function callWire(page: unknown, input: Record<string, unknown>) {
+    searchCaseLaw.mockResolvedValue(page);
+    const result = await runToolContract(risSearchCaseLaw, input as never);
+    expect(result.isError).not.toBe(true);
+    const { results } = risSearchCaseLaw.output.parse(result.structuredContent);
+    const blocks = contentText(result).split('\n\n');
+    const blockFor = (documentNumber: string) =>
+      blocks.find((block) => block.includes(`**Document:** ${documentNumber}`)) ?? '';
+    return { blockFor, byId: new Map(results.map((r) => [r.document_number, r])), result, results };
+  }
+
+  it('carries reported_in and subject_areas on the decision text, and no norm_index, on both surfaces', async () => {
+    const { blockFor, byId } = await callWire(
+      parseSearchResponse(fixture('search-justiz-6ob236-23h-both.json')),
+      { court: 'justiz', case_number: '6Ob236/23h' },
+    );
+    const record = byId.get(TEXT)!;
+    expect(record).toMatchObject({
+      decision_type: 'Text',
+      reported_in: FUNDSTELLE,
+      subject_areas: SUBJECT_AREAS,
+    });
+    expect(record).not.toHaveProperty('norm_index');
+
+    const block = blockFor(TEXT);
+    expect(readCommonMark(block)).toContain(`⟨strong⟩Reported in:⟨/strong⟩ ${FUNDSTELLE}\n`);
+    expect(block).toContain(`**Subject areas:** ${SUBJECT_AREAS.join(', ')}`);
+    expect(block).toContain('**Legal areas:** Zivilrecht | **Subject areas:**');
+    expect(block).not.toContain('**Promulgated:**');
+  });
+
+  it('adds neither field to a headnote, which RIS sends without Fundstelle or Fachgebiete', async () => {
+    const { result, results } = await callWire(
+      parseSearchResponse(fixture('search-justiz-6ob236-23h-both.json')),
+      { court: 'justiz', case_number: '6Ob236/23h' },
+    );
+    const headnotes = results.filter((record) => record.decision_type === 'Rechtssatz');
+    expect(headnotes).toHaveLength(5);
+    for (const record of headnotes) {
+      expect(record).not.toHaveProperty('reported_in');
+      expect(record).not.toHaveProperty('subject_areas');
+    }
+    expect(contentText(result).match(/\*\*Reported in:\*\*/gu)).toHaveLength(1);
+    expect(contentText(result).match(/\*\*Subject areas:\*\*/gu)).toHaveLength(1);
+  });
+
+  it('keeps norm_index and its Promulgated line on a normenliste law, which carries neither field', async () => {
+    const { blockFor, byId } = await callWire(
+      parseSearchResponse(fixture('search-normenliste-dsg.json')),
+      { court: 'normenliste', query: 'DSG' },
+    );
+    const law = byId.get('NL00001301')!;
+    expect(law.norm_index).toEqual({
+      abbreviation: 'DSG 2000',
+      reference: 'BGBl I 165/1999 BGBl. I Nr. 165/1999',
+      title: expect.stringContaining('Bundesgesetz über den Schutz personenbezogener Daten'),
+      type: 'BG',
+    });
+    expect(law).not.toHaveProperty('reported_in');
+    expect(law).not.toHaveProperty('subject_areas');
+    expect(blockFor('NL00001301')).toContain('**Promulgated:** BGBl I 165/1999');
+    expect(blockFor('NL00001301')).not.toMatch(/\*\*(?:Reported in|Subject areas):\*\*/u);
+  });
+
+  it.each([
+    ['search-vfgh.json', 'vfgh'],
+    ['search-lvwg-rechtssatz.json', 'lvwg'],
+  ] as const)('adds neither field to a %s record', async (name, court) => {
+    const { result, results } = await callWire(parseSearchResponse(fixture(name)), { court });
+    expect(results.length).toBeGreaterThan(0);
+    for (const record of results) {
+      expect(record).not.toHaveProperty('reported_in');
+      expect(record).not.toHaveProperty('subject_areas');
+    }
+    expect(contentText(result)).not.toMatch(/\*\*(?:Reported in|Subject areas):\*\*/u);
+  });
+
+  it('reads back hostile-shaped reported_in and subject_areas verbatim', async () => {
+    const hit = parseSearchResponse(fixture('search-justiz-6ob236-23h-both.json')).hits.find(
+      (h) => h.documentNumber === TEXT,
+    )!;
+    const { result, results } = await callWire(
+      { hits: [hostileHit(hit, 0, {})], page: 1, pageSize: 20, total: 1 },
+      { court: 'justiz' },
+    );
+    expect(results[0]!.reported_in).toBeDefined();
+    expect(results[0]!.reported_in).not.toBe(FUNDSTELLE);
+    expect(results[0]!.subject_areas).toHaveLength(3);
+    expectReadBack(result, results);
+  });
+
+  it('advertises both as optional record properties, leaving the required set unchanged', () => {
+    const schema = z.toJSONSchema(risSearchCaseLaw.output, { io: 'output' }) as unknown as {
+      properties: {
+        results: { items: { properties: Record<string, unknown>; required: string[] } };
+      };
+    };
+    const record = schema.properties.results.items;
+    expect(record.required).toEqual([
+      'document_number',
+      'court',
+      'case_numbers',
+      'norms_cited',
+      'indexes',
+      'content_urls',
+    ]);
+    expect(record.properties.reported_in).toMatchObject({ type: 'string' });
+    expect(record.properties.subject_areas).toMatchObject({
+      type: 'array',
+      items: { type: 'string' },
+    });
+  });
+});
+
+describe('risSearchCaseLaw — the Justiz subject_area and decision_kind filters (#116)', () => {
+  beforeEach(() => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  });
+
+  it.each(['subject_area', 'decision_kind'] as const)(
+    'describes %s as filtering Justiz decision texts, not as unpopulated',
+    (field) => {
+      const description = risSearchCaseLaw.input.shape[field].description ?? '';
+      expect(description).not.toMatch(/not yet populated|no tagged documents|0 hits|2026-07-05/u);
+      expect(description).toContain(
+        'RIS tags decision texts only, mostly those decided from 2023 on, and no headnotes',
+      );
+      expect(description).toContain('query or norm');
+    },
+  );
+
+  it('sends the spelling RIS tags lawyers’ professional law with, verbatim', async () => {
+    const value = 'Standes- und Disziplinarrecht der Anwälte';
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'justiz',
+      subject_area: value,
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({ subjectArea: value });
+  });
+
+  it('sends the handbook’s “für Anwälte” spelling, which RIS tags nothing with, as the “der” one', async () => {
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'justiz',
+      subject_area: 'Standes- und Disziplinarrecht für Anwälte',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({
+      subjectArea: 'Standes- und Disziplinarrecht der Anwälte',
+    });
+  });
+});
+
+describe('risSearchCaseLaw — the VwGH Rechtssatz ordinal on VwGH headnotes (#113)', () => {
+  async function callWire(page: unknown, input: Record<string, unknown>) {
+    searchCaseLaw.mockResolvedValue(page);
+    const result = await runToolContract(risSearchCaseLaw, input as never);
+    expect(result.isError).not.toBe(true);
+    const { results } = risSearchCaseLaw.output.parse(result.structuredContent);
+    const blocks = contentText(result).split('\n\n');
+    const blockFor = (documentNumber: string) =>
+      blocks.find((block) => block.includes(`**Document:** ${documentNumber}`)) ?? '';
+    return { blockFor, byId: new Map(results.map((r) => [r.document_number, r])), result, results };
+  }
+
+  it('carries rechtssatz_ordinal on each VwGH Rechtssatz, and none on the decision text, on both surfaces', async () => {
+    const { blockFor, byId } = await callWire(
+      parseSearchResponse(fixture('search-vwgh-ra-2025-07-0289-both.json')),
+      { court: 'vwgh', case_number: 'Ra 2025/07/0289' },
+    );
+    for (const [documentNumber, ordinal] of [
+      ['JWR_2025070289_20260921L01', '1'],
+      ['JWR_2025070289_20260921L04', '4'],
+    ] as const) {
+      expect(byId.get(documentNumber)).toMatchObject({
+        decision_type: 'Rechtssatz',
+        rechtssatz_ordinal: ordinal,
+      });
+      expect(blockFor(documentNumber)).toContain(`**Rechtssatz ordinal:** ${ordinal}`);
+    }
+    const text = 'JWT_2025070289_20260921L00';
+    expect(byId.get(text)).toMatchObject({ decision_type: 'Text' });
+    expect(byId.get(text)).not.toHaveProperty('rechtssatz_ordinal');
+    expect(blockFor(text)).not.toContain('**Rechtssatz ordinal:**');
+  });
+
+  it('adds no ordinal to Justiz or LVwG records', async () => {
+    for (const [name, court] of [
+      ['search-justiz-6ob236-23h-both.json', 'justiz'],
+      ['search-lvwg-rechtssatz.json', 'lvwg'],
+    ] as const) {
+      const { result, results } = await callWire(parseSearchResponse(fixture(name)), { court });
+      expect(results.length).toBeGreaterThan(0);
+      for (const record of results) expect(record).not.toHaveProperty('rechtssatz_ordinal');
+      expect(contentText(result)).not.toContain('**Rechtssatz ordinal:**');
+    }
+  });
+
+  it('reads back a hostile-shaped ordinal verbatim', async () => {
+    const hit = parseSearchResponse(fixture('search-vwgh-ra-2025-07-0289-both.json')).hits.find(
+      (h) => h.documentNumber === 'JWR_2025070289_20260921L03',
+    )!;
+    const { result, results } = await callWire(
+      { hits: [hostileHit(hit, 0, {})], page: 1, pageSize: 20, total: 1 },
+      { court: 'vwgh' },
+    );
+    expect(results[0]!.rechtssatz_ordinal).toBeDefined();
+    expect(results[0]!.rechtssatz_ordinal).not.toBe('3');
     expectReadBack(result, results);
   });
 });

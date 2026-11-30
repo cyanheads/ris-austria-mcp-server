@@ -257,12 +257,23 @@ export interface RawJudikaturAppNode {
   readonly Diskriminierungsgrund?: string;
   readonly EntscheidendeBehoerde?: string;
   readonly Entscheidungsart?: string;
+  /** Justiz subject areas (Fachgebiete) — on tagged decision texts only, never on headnotes. */
+  readonly Fachgebiete?: RawWrappedList<string>;
+  /**
+   * Normenliste: the law's promulgation cite. Justiz: the journals and official collections
+   * reporting the decision ("SZ 2024/16 = JBl 2024,…"), on decision texts only.
+   */
   readonly Fundstelle?: string;
   readonly Indizes?: RawWrappedList<string>;
   readonly Kommission?: string;
   readonly Kurzinformation?: string;
   readonly Leitsatz?: string;
   readonly Rechtsgebiete?: RawWrappedList<string>;
+  /**
+   * VwGH headnote ordinal within its decision ("3") — the number citations write as
+   * `<Geschäftszahl> RS 3`. It matches the document number's suffix, not the ECLI's last number.
+   */
+  readonly Rechtssatznummer?: string;
   /**
    * Justiz Rechtssatz numbers ("RS0022961", "RW0001127") — on headnotes only. An LVwG headnote
    * carries the key too, holding its ordinal within the decision ("12"), which is not read.
@@ -574,10 +585,16 @@ export interface RisJudikaturMetadata {
    * carry Textnummern instead, and other courts number their headnotes differently.
    */
   readonly rechtssatzNumbers?: readonly string[];
-  /** Norm reference (Normenliste Fundstelle). */
+  /** VwGH headnote ordinal within its decision (Vwgh Rechtssatznummer), on VwGH Rechtssätze only. */
+  readonly rechtssatzOrdinal?: string;
+  /** Promulgation cite of a Normenliste law (Fundstelle) — Normenliste only. */
   readonly reference?: string;
+  /** Where a Justiz decision is reported (Justiz Fundstelle), unsplit — Justiz only. */
+  readonly reportedIn?: string;
   /** Bundesland (Lvwg/Uvs). */
   readonly state?: string;
+  /** Justiz subject areas (Fachgebiete) in upstream order, absent when RIS sends none. */
+  readonly subjectAreas?: readonly string[];
   /** Short summary (Kurzinformation). */
   readonly summary?: string;
   /** Decision-text web view (EntscheidungstextUrl). */

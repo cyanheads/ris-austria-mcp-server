@@ -45,7 +45,7 @@ export const RIS_CITATION_FORMATS = [
   {
     kind: 'case_number',
     description:
-      'A Geschäftszahl — the format identifies the court (per-court examples: reference topic courts) — optionally after the court name (VfGH, VwGH, OGH, BVwG, or DSB); a decision’s ECLI; or a Justiz Rechtssatz number: R, then one or two capitals naming the court (RS for the OGH, RW for OLG Wien, RLI for LG Linz), then seven digits — "RS0022961" — optionally after "RIS-Justiz" and before a bracket of T numbers ("RS0022961 [T3, T7]").',
+      'A Geschäftszahl — the format identifies the court (per-court examples: reference topic courts) — optionally after the court name (VfGH, VwGH, OGH, BVwG, or DSB); a decision’s ECLI; a Justiz Rechtssatz number: R, then one or two capitals naming the court (RS for the OGH, RW for OLG Wien, RLI for LG Linz), then seven digits — "RS0022961" — optionally after "RIS-Justiz" and before a bracket of T numbers ("RS0022961 [T3, T7]"); or a VwGH Geschäftszahl (by its format, a leading VwGH, or court vwgh) followed, after an optional comma and ending the cite, by a Rechtssatz ordinal — "RS 3", "RS3", "RS. 3", or "Rechtssatz 3", in any case, one or two digits ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7") — or by a paragraph number of the decision text ("Ra 2022/04/0049, Rz 31", "Rn 99", "Rz 15 bis 16").',
     examples: [
       '2025-0.934.677',
       'Ro 2026/03/0016',
@@ -59,9 +59,11 @@ export const RIS_CITATION_FORMATS = [
       'RS0022961',
       'RIS-Justiz RS0022961 [T3]',
       'RW0001127',
+      'Ra 2023/21/0160 RS 3',
+      'Ra 2022/04/0049, Rz 31',
     ],
     resolvesVia:
-      'Pattern-matched to the owning court application (a leading court name sets it), then an exact Geschaeftszahl search across headnotes and decision texts, where the decision text wins, then a Rechtssatz that decision leads; a court hint short-circuits, ambiguous formats probe up to two candidate applications. An ECLI maps its court segment (VFGH, VWGH, OGH/OLG/LG/BG + court number, BVWG, LVWG + state, DSB, PDK, PVAB) to the application and full-text searches the quoted ECLI there; the decision text carrying it wins over a Rechtssatz carrying it. A Rechtssatz number is one Justiz search on Rechtssatznummer, uppercased, whatever the court hint (Vwgh and Vfgh ignore the filter); its bracketed T numbers count Beisätze, additions later decisions made inside the same Rechtssatz document, so they are not searched.',
+      'Pattern-matched to the owning court application (a leading court name sets it), then an exact Geschaeftszahl search across headnotes and decision texts, where the decision text wins, then a Rechtssatz that decision leads; a court hint short-circuits, ambiguous formats probe up to two candidate applications. An ECLI maps its court segment (VFGH, VWGH, OGH/OLG/LG/BG + court number, BVWG, LVWG + state, DSB, PDK, PVAB) to the application and full-text searches the quoted ECLI there; the decision text carrying it wins over a Rechtssatz carrying it. A Rechtssatz number is one Justiz search on Rechtssatznummer, uppercased, whatever the court hint (Vwgh and Vfgh ignore the filter); its bracketed T numbers count Beisätze, additions later decisions made inside the same Rechtssatz document, so they are not searched. A VwGH Geschäftszahl followed by a Rechtssatz ordinal is searched without the ordinal, and the Rechtssatz that decision leads whose rechtssatz_ordinal (Vwgh Rechtssatznummer) is the ordinal wins — not the one whose ECLI ends in that number, a separate sequence ("Ra 2023/21/0160 RS 3" carries ECLI …L02), nor RIS order; Vwgh ignores a Rechtssatznummer filter, so the pick is local and names one document, with no alternatives_count. An ordinal the decision lacks returns found: false naming the ordinals it has, or that it has none. A paragraph number after a VwGH Geschäftszahl ("Rz 31", "Rn 99") is not searched: the number before it resolves as it does alone, and resolution_note says so.',
   },
   {
     kind: 'collection_number',

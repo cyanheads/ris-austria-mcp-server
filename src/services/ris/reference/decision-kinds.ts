@@ -51,7 +51,7 @@ export const RIS_DECISION_KINDS = [
       'Zurückweisung aus anderen Gründen',
       'Verstärkter Senat',
     ],
-    note: 'New in API v2.6; like Fachgebiet, tagging is not yet populated in the corpus — probed values returned 0 hits on 2026-07-05.',
+    note: 'New in API v2.6. RIS tags decision texts only — mostly those decided from 2023 on, a few back to 2003, and not every one — and no headnotes; find an untagged decision with query or norm.',
   },
   {
     court: 'bvwg',

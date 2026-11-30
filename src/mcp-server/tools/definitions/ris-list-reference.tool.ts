@@ -306,14 +306,15 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
   }),
   justiz_subject_areas: () => ({
     summary:
-      'The documented Fachgebiet taxonomy for the subject_area parameter of ris_search_case_law (court justiz).',
+      'The Fachgebiet taxonomy for the subject_area parameter of ris_search_case_law (court justiz), in the spelling RIS tags decisions with.',
     entries: RIS_JUSTIZ_SUBJECT_AREAS.map((a) => ({
       value: a.value,
       label: a.english,
       details: [],
     })),
     notes: [
-      'The filter is documented in API v2.6 but the corpus carries no tagged documents yet — every probed value returned 0 hits on 2026-07-05. Until RIS populates the tags, filter with query or norm instead.',
+      'RIS tags decision texts only — from 2022, mostly from 2023 on, and not all of them — and no headnotes; find an untagged decision with query or norm.',
+      'A justiz record carries its tags as subject_areas, each a value listed here.',
     ],
   }),
   search_syntax: () => ({

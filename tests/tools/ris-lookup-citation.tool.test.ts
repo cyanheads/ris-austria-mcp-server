@@ -367,6 +367,23 @@ describe('risLookupCitation — norm route', () => {
     expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: true });
   });
 
+  it('throws upstream_error, not retryable, when RIS answers the routed search with a redirect loop', async () => {
+    searchLegislation.mockRejectedValue(
+      serviceUnavailable('RIS at https://data.bka.gv.at answered with a redirect loop.', {
+        reason: 'too_many_redirects',
+        retryable: false,
+      }),
+    );
+    const ctx = createMockContext({ errors: risLookupCitation.errors });
+    const input = risLookupCitation.input.parse({ citation: '§ 6 DSG' });
+    const err = await captureError(risLookupCitation.handler(input, ctx));
+    expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+    expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: false });
+    expect(err.data?.recovery).toMatchObject({
+      hint: expect.stringMatching(/^Retrying will not help/u),
+    });
+  });
+
   it('throws the upstream_timeout contract when the routed search hits its deadline', async () => {
     searchLegislation.mockRejectedValue(timeout('fetch GET https://data.bka.gv.at timed out.', {}));
     const ctx = createMockContext({ errors: risLookupCitation.errors });
@@ -1677,6 +1694,24 @@ describe('risLookupCitation — case_number route', () => {
     });
   });
 
+  it('resolves a bare VwGH Geschäftszahl to its decision text, its Rechtssätze counted as alternatives', async () => {
+    const result = await resolveAgainst(searchCaseLaw, 'search-vwgh-ra-2023-21-0160-both.json', {
+      citation: 'Ra 2023/21/0160',
+    });
+    expect(searchCaseLaw.mock.calls).toEqual([
+      [
+        { caseNumber: 'Ra 2023/21/0160', court: 'vwgh', pageSize: 100 },
+        expect.anything(),
+        expect.anything(),
+      ],
+    ]);
+    expect(documentNumberOf(result)).toBe('JWT_2023210160_20251218L00');
+    expect(result.alternatives_count).toBe(6);
+    expect(result.resolution_note).toBe(
+      'Resolved via ris_search_case_law (Vwgh) — Geschäftszahl "Ra 2023/21/0160". 6 more matched — list them with ris_search_case_law court: vwgh, case_number: "Ra 2023/21/0160".',
+    );
+  });
+
   it('matches a Justiz-shaped Geschäftszahl ("14Os49/26a") and routes to court justiz', async () => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     const ctx = createMockContext({ errors: risLookupCitation.errors });
@@ -2590,6 +2625,21 @@ describe('risLookupCitation — a VwSlg cite stored in another shape resolves th
       found: false,
       kind: 'collection_number',
       guidance: `No decision for VwSlg 1809/50 — Sammlungsnummer "VwSlg 1809 *" matched VwSlg 1809 F/1958, dated another year by both its decision date and its Sammlungsnummer. Verify the year against the cite; if VwSlg 1809 F/1958 is the decision meant, retry with that cite. All matches: ris_search_case_law court: vwgh, collection_number: "VwSlg 1809 *".${lateFallback('1809', '1950')}`,
+    });
+  });
+
+  it('says a retry will not help when RIS answers the fallback the same way every time', async () => {
+    searchCaseLaw.mockResolvedValueOnce(zeroHits()).mockRejectedValueOnce(
+      serviceUnavailable('RIS at https://data.bka.gv.at answered with a redirect loop.', {
+        reason: 'too_many_redirects',
+        retryable: false,
+      }),
+    );
+    const zero = await lookup({ citation: 'VwSlg 1485 A/1950' });
+    expect(zero).toEqual({
+      found: false,
+      kind: 'collection_number',
+      guidance: `No decision for VwSlg 1485 A/1950 — Sammlungsnummer "VwSlg 1485 A*" matched nothing. The second search for the other shapes VwGH stores old cites in, Sammlungsnummer "*1485*" decided 1950-01-01 to 1950-12-31, failed — RIS answers it the same way every time — so retrying will not help. Keyword fallback: ris_search_case_law court: vwgh with query.`,
     });
   });
 
@@ -5054,6 +5104,30 @@ describe('risLookupCitation — each court’s own Geschäftszahl formats detect
     expect(courts).toEqual(expected);
   });
 
+  // RIS matches a Justiz Geschäftszahl in any letter case, and an uppercase check letter is how
+  // some citations print it.
+  it.each(['6Ob236/23H', '14Os49/26A'])(
+    '"%s", its check letter uppercase, detects justiz and is searched as written',
+    async (citation) => {
+      const { courts, result } = await probedCourts({ citation });
+      expect(result.kind).toBe('case_number');
+      expect(courts).toEqual(['justiz']);
+      expect(searchCaseLaw.mock.calls[0]?.[0]).toEqual({
+        caseNumber: citation,
+        court: 'justiz',
+        pageSize: 100,
+      });
+    },
+  );
+
+  it('"6Ob236/23H" resolves to the decision text "6Ob236/23h" does', async () => {
+    const result = await resolveAgainst(searchCaseLaw, 'search-justiz-6ob236-23h-both.json', {
+      citation: '6Ob236/23H',
+    });
+    expect(result.found).toBe(true);
+    expect(documentNumberOf(result)).toBe('JJT_20240221_OGH0002_0060OB00236_23H0000_000');
+  });
+
   it.each([{ citation: 'W213-2337298-1' }, { citation: 'W213-2337298-1', court: 'bvwg' }])(
     'detects a hyphenated BVwG number and searches the spaced form RIS stores: %o',
     async (input) => {
@@ -5243,6 +5317,23 @@ describe('risLookupCitation — an ECLI resolves through a full-text search of i
     expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ court });
     expect(result.found).toBe(true);
     expect(documentNumberOf(result)).toBe(expected);
+  });
+
+  // The record is ris_search_case_law's: a Justiz decision text carries the journals reporting
+  // it as reported_in and its Fachgebiete as subject_areas, and no norm_index (#115, #116).
+  it('a resolved Justiz decision text carries reported_in and subject_areas, no norm_index, on both surfaces', async () => {
+    const result = await resolveAgainst(searchCaseLaw, 'search-ecli-ogh-6ob236-23h.json', {
+      citation: 'ECLI:AT:OGH0002:2024:0060OB00236.23H.0221.000',
+    });
+    expect(result.record).toMatchObject({
+      reported_in: expect.stringContaining('= SZ 2024/16'),
+      subject_areas: ['Datenschutzrecht', 'Persönlichkeitsschutzrecht', 'Zivilverfahrensrecht'],
+    });
+    expect(result.record).not.toHaveProperty('norm_index');
+    const text = (risLookupCitation.format!(result)[0] as { type: 'text'; text: string }).text;
+    expect(text).toContain('**reported_in**:');
+    expect(text).toContain('**subject_areas**:');
+    expect(text).not.toContain('norm_index');
   });
 
   it.each([
@@ -5460,7 +5551,7 @@ describe('risLookupCitation — a Rechtssatz number resolves through one Justiz 
   });
 
   it.each([
-    // Not the form: VwGH numbers a decision's Rechtssätze 1, 2, 3, and remarks after the number are out of scope.
+    // Not the form: a VwGH ordinal after the number names that decision's Rechtssatz (#113), not a Justiz one.
     ['Ra 2024/03/0029 RS 3', 'case_number'],
     ['RS0022961 mwN', 'unknown'],
     ['RS00229610', 'unknown'],
@@ -5484,6 +5575,249 @@ describe('risLookupCitation — a Rechtssatz number resolves through one Justiz 
     }
     expect(caseNumber?.examples).toContain('RIS-Justiz RS0022961 [T3]');
     expect(caseNumber?.resolvesVia).toContain('Rechtssatznummer');
+  });
+});
+
+describe('risLookupCitation — a VwGH Rechtssatz cited by case number and ordinal (#113)', () => {
+  /*
+   * The page is the live Geschäftszahl search for Ra 2023/21/0160 (captured 2026-11-29, both
+   * Dokumenttyp flags): the decision text, then Rechtssätze 1–6 by Vwgh.Rechtssatznummer. Their
+   * ECLIs run another sequence — RS 3 carries ECLI …L02, RS 4 …L03 — so a pick by ECLI number
+   * resolves the wrong headnote.
+   */
+  const RA_2023_21_0160 = 'search-vwgh-ra-2023-21-0160-both.json';
+  const RS3 = 'JWR_2023210160_20251218L03';
+  const SEARCHED = { caseNumber: 'Ra 2023/21/0160', court: 'vwgh', pageSize: 100 };
+  const NOTE = (ordinal: string) =>
+    `Resolved via ris_search_case_law (Vwgh) — Geschäftszahl "Ra 2023/21/0160", then the Rechtssatz whose rechtssatz_ordinal is ${ordinal}.`;
+  const ORDINAL_MISS = (cited: string, ordinals: string) =>
+    `No Rechtssatz ${cited} in VwGH decision 'Ra 2023/21/0160' — its Rechtssätze by rechtssatz_ordinal are ${ordinals}. Verify the ordinal against the cite; list them with ris_search_case_law court: vwgh, case_number: "Ra 2023/21/0160", decision_type: headnote.`;
+  const NO_RECHTSSATZ =
+    "VwGH decision 'Ra 2023/21/0160' has no Rechtssatz in RIS, so there is no RS 1 to resolve. Verify the Geschäftszahl against the cite, or cite 'Ra 2023/21/0160' alone for its decision text.";
+  const CASE_MISS =
+    "No decision for 'Ra 2023/21/0160' in Vwgh. Pass court explicitly if known — Geschäftszahl format examples per court: ris_list_reference topic courts. Note Justiz carries selected decisions only. Keyword fallback: ris_search_case_law with query.";
+  const PARAGRAPH_NOTE = (paragraph: string) =>
+    `Resolved via ris_search_case_law (Vwgh) — Geschäftszahl "Ra 2023/21/0160". The paragraph number ${paragraph} was not searched: it points inside the decision text, not to a document of its own. 6 more matched — list them with ris_search_case_law court: vwgh, case_number: "Ra 2023/21/0160".`;
+  const hitOf = (documentNumber: string) =>
+    page(RA_2023_21_0160).hits.find((hit) => hit.documentNumber === documentNumber)!;
+
+  it.each([
+    { citation: 'Ra 2023/21/0160 RS 3' },
+    { citation: 'Ra 2023/21/0160, RS 3' },
+    { citation: 'VwGH Ra 2023/21/0160 RS3' },
+    { citation: 'Ra 2023/21/0160 Rechtssatz 3' },
+    { citation: 'Ra 2023/21/0160 Rs. 3' },
+    { citation: 'Ra 2023/21/0160 RS 3;' },
+    { citation: 'Ra 2023/21/0160 RS 3', court: 'vwgh', kind: 'case_number' },
+  ])('%o resolves to RS 3 of that decision in one request', async (input) => {
+    const result = await resolveAgainst(searchCaseLaw, RA_2023_21_0160, input);
+    expect(searchCaseLaw.mock.calls).toEqual([[SEARCHED, expect.anything(), expect.anything()]]);
+    expect(result).toEqual({
+      found: true,
+      kind: 'case_number',
+      record: toCaseLawRecord(hitOf(RS3), 'Vwgh'),
+      resolution_note: NOTE('3'),
+    });
+    expect(result).not.toHaveProperty('alternatives_count');
+    // The record names the ordinal it was picked by, beside an ECLI whose number is another.
+    expect(result.record).toMatchObject({
+      document_number: RS3,
+      ecli: 'ECLI:AT:VWGH:2025:RA2023210160.L02',
+      rechtssatz_ordinal: '3',
+    });
+  });
+
+  it.each([
+    ['1', 'JWR_2023210160_20251218L01'],
+    ['2', 'JWR_2023210160_20251218L02'],
+    ['6', 'JWR_2023210160_20251218L06'],
+    ['03', RS3],
+  ])(
+    'RS %s picks %s by its ordinal, not the hit whose ECLI ends in it',
+    async (ordinal, expected) => {
+      const result = await resolveAgainst(searchCaseLaw, RA_2023_21_0160, {
+        citation: `Ra 2023/21/0160 RS ${ordinal}`,
+      });
+      expect(documentNumberOf(result)).toBe(expected);
+      expect(result.resolution_note).toBe(NOTE(String(Number(ordinal))));
+    },
+  );
+
+  it('picks by ordinal whatever order RIS lists the page in', async () => {
+    const base = page(RA_2023_21_0160);
+    searchCaseLaw.mockResolvedValue({ ...base, hits: [...base.hits].reverse() });
+    const result = await lookup({ citation: 'Ra 2023/21/0160 RS 3' });
+    expect(documentNumberOf(result)).toBe(RS3);
+  });
+
+  it('an ordinal the decision lacks returns found: false naming the ordinals it has, and the listing selects its Rechtssätze', async () => {
+    const result = await resolveAgainst(searchCaseLaw, RA_2023_21_0160, {
+      citation: 'Ra 2023/21/0160 RS 9',
+    });
+    const guidance = ORDINAL_MISS('RS 9', 'RS 1, RS 2, RS 3, RS 4, RS 5 and RS 6');
+    expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ found: false, kind: 'case_number', guidance });
+
+    // The listing is a ris_search_case_law call as written, selecting the decision's headnotes.
+    const recipe =
+      /list them with ris_search_case_law court: (\w+), case_number: ("[^"]+"), decision_type: (\w+)\.$/.exec(
+        guidance,
+      );
+    searchCaseLaw.mockClear();
+    await risSearchCaseLaw.handler(
+      risSearchCaseLaw.input.parse({
+        court: recipe![1],
+        case_number: JSON.parse(recipe![2]!),
+        decision_type: recipe![3],
+      }),
+      createMockContext({ errors: risSearchCaseLaw.errors }),
+    );
+    expect(buildCaseLawRequest(searchCaseLaw.mock.calls[0]?.[0]).params).toMatchObject({
+      Applikation: 'Vwgh',
+      'Dokumenttyp.SucheInRechtssaetzen': 'true',
+      Geschaeftszahl: 'Ra 2023/21/0160',
+    });
+    expect(buildCaseLawRequest(searchCaseLaw.mock.calls[0]?.[0]).params).not.toHaveProperty(
+      'Dokumenttyp.SucheInEntscheidungstexten',
+    );
+  });
+
+  it('never picks a Rechtssatz another decision leads, though it carries the ordinal', async () => {
+    // Derived from the capture: RS 3 re-filed under a decision of its "Serie".
+    const base = page(RA_2023_21_0160);
+    const hits = base.hits.map((hit) =>
+      hit.documentNumber === RS3
+        ? {
+            ...hit,
+            metadata: { ...hit.metadata, caseNumbers: ['Ra 2024/21/0213'] } as RisHit['metadata'],
+          }
+        : hit,
+    );
+    searchCaseLaw.mockResolvedValue({ ...base, hits });
+    const result = await lookup({ citation: 'Ra 2023/21/0160 RS 3' });
+    expect(result).toEqual({
+      found: false,
+      kind: 'case_number',
+      guidance: ORDINAL_MISS('RS 3', 'RS 1, RS 2, RS 4, RS 5 and RS 6'),
+    });
+  });
+
+  it('a decision with no Rechtssatz returns found: false saying so', async () => {
+    // Derived from the capture: the decision text alone, as AW 2010/10/0040's page holds.
+    const base = page(RA_2023_21_0160);
+    searchCaseLaw.mockResolvedValue({
+      ...base,
+      hits: [hitOf('JWT_2023210160_20251218L00')],
+      total: 1,
+    });
+    const result = await lookup({ citation: 'Ra 2023/21/0160 RS 1' });
+    expect(result).toEqual({ found: false, kind: 'case_number', guidance: NO_RECHTSSATZ });
+  });
+
+  it('a Geschäftszahl RIS lacks returns the case-number miss, naming the number alone', async () => {
+    searchCaseLaw.mockResolvedValue(zeroHits());
+    const result = await lookup({ citation: 'Ra 2023/21/0160, RS 3' });
+    expect(searchCaseLaw.mock.calls).toEqual([[SEARCHED, expect.anything(), expect.anything()]]);
+    expect(result).toEqual({ found: false, kind: 'case_number', guidance: CASE_MISS });
+  });
+
+  it('a page holding only other decisions’ documents is the case-number miss too', async () => {
+    const base = page(RA_2023_21_0160);
+    const hits = base.hits.map(
+      (hit) =>
+        ({
+          ...hit,
+          metadata: { ...hit.metadata, caseNumbers: ['Ra 2024/21/0213'] },
+        }) as RisHit,
+    );
+    searchCaseLaw.mockResolvedValue({ ...base, hits });
+    const result = await lookup({ citation: 'Ra 2023/21/0160 RS 3' });
+    expect(result).toEqual({ found: false, kind: 'case_number', guidance: CASE_MISS });
+  });
+
+  it.each([
+    [{ citation: 'G 13/2025 RS 3' }, 'vfgh', 'G 13/2025 RS 3'],
+    [{ citation: '14Os49/26a RS 3' }, 'justiz', '14Os49/26a RS 3'],
+    [{ citation: 'W213 2337298-1, Rz 5' }, 'bvwg', 'W213 2337298-1, Rz 5'],
+    [{ citation: 'Ra 2023/21/0160 RS 3', court: 'vfgh' }, 'vfgh', 'Ra 2023/21/0160 RS 3'],
+  ])(
+    '%o reaches another court, which searches it whole as before',
+    async (input, court, caseNumber) => {
+      const { courts, result } = await probedCourts(input);
+      expect(courts).toEqual([court]);
+      expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ caseNumber });
+      expect(result.found).toBe(false);
+      expect(result.guidance).toContain(`No decision for '${caseNumber}' in `);
+    },
+  );
+
+  it.each([
+    'Ra 2023/21/0160 RS 123',
+    'Ra 2023/21/0160 RS 1 und 2',
+    'Ra 2023/21/0160 RS 3 bis 4',
+    'Ra 2023/21/0160 RS',
+    'Ra 2023/21/0160 Kurs 3',
+    'Ra 2023/21/0160 RS0022961',
+  ])('"%s" names no ordinal and is searched whole on vwgh', async (citation) => {
+    const { courts, result } = await probedCourts({ citation });
+    expect(courts).toEqual(['vwgh']);
+    expect(searchCaseLaw.mock.calls[0]?.[0]).toEqual({
+      caseNumber: citation,
+      court: 'vwgh',
+      pageSize: 100,
+    });
+    expect(result.guidance).toContain(`No decision for '${citation}' in Vwgh.`);
+  });
+
+  it.each([
+    ['Ra 2023/21/0160, Rz 31', 'Rz 31'],
+    ['Ra 2023/21/0160 Rn 31', 'Rn 31'],
+    ['Ra 2023/21/0160 RZ16', 'RZ16'],
+    ['Ra 2023/21/0160, Rz 15 bis 16', 'Rz 15 bis 16'],
+    ['VwGH Ra 2023/21/0160, Rn 9', 'Rn 9'],
+  ])('"%s" sets %s aside and resolves the decision text', async (citation, paragraph) => {
+    const result = await resolveAgainst(searchCaseLaw, RA_2023_21_0160, { citation });
+    expect(searchCaseLaw.mock.calls).toEqual([[SEARCHED, expect.anything(), expect.anything()]]);
+    expect(documentNumberOf(result)).toBe('JWT_2023210160_20251218L00');
+    expect(result.alternatives_count).toBe(6);
+    expect(result.resolution_note).toBe(PARAGRAPH_NOTE(paragraph));
+    expect(result.record).not.toHaveProperty('rechtssatz_ordinal');
+  });
+
+  it('a paragraph number after a Geschäftszahl RIS lacks returns the miss naming the number alone', async () => {
+    searchCaseLaw.mockResolvedValue(zeroHits());
+    const result = await lookup({ citation: 'Ra 2023/21/0160 Rn 31' });
+    expect(result).toEqual({ found: false, kind: 'case_number', guidance: CASE_MISS });
+  });
+
+  it('renders the ordinal pick, an ordinal miss, and a set-aside paragraph number on both surfaces', async () => {
+    searchCaseLaw.mockResolvedValue(page(RA_2023_21_0160));
+    const found = await runToolContract(risLookupCitation, { citation: 'Ra 2023/21/0160 RS 3' });
+    expect(found.structuredContent).toMatchObject({
+      found: true,
+      kind: 'case_number',
+      resolution_note: NOTE('3'),
+    });
+    const record = (found.structuredContent as { record: object }).record;
+    expect(record).toMatchObject({ rechtssatz_ordinal: '3' });
+    expectRecordRendered(contentText(found), record);
+    expect(readCommonMark(contentText(found))).toContain(
+      `⟨strong⟩resolution_note⟨/strong⟩: ${NOTE('3')}`,
+    );
+
+    const missed = await runToolContract(risLookupCitation, { citation: 'Ra 2023/21/0160 RS 9' });
+    const guidance = ORDINAL_MISS('RS 9', 'RS 1, RS 2, RS 3, RS 4, RS 5 and RS 6');
+    expect(missed.structuredContent).toEqual({ found: false, kind: 'case_number', guidance });
+    expect(readCommonMark(contentText(missed))).toBe(
+      `⟨strong⟩found⟨/strong⟩: false\n⟨strong⟩kind⟨/strong⟩: case_number\n\n${guidance}`,
+    );
+
+    const paragraph = await runToolContract(risLookupCitation, {
+      citation: 'Ra 2023/21/0160, Rz 31',
+    });
+    expect(readCommonMark(contentText(paragraph))).toContain(
+      `⟨strong⟩resolution_note⟨/strong⟩: ${PARAGRAPH_NOTE('Rz 31')}`,
+    );
   });
 });
 
@@ -5659,6 +5993,22 @@ describe('risLookupCitation — the accepted forms are advertised (#50)', () => 
     expect(courtField).toContain('and a leading court name');
   });
 
+  it('names the VwGH Rechtssatz ordinal and the set-aside paragraph number (#113)', () => {
+    const caseNumber = RIS_CITATION_FORMATS.find((format) => format.kind === 'case_number');
+    for (const surface of [
+      risLookupCitation.description,
+      risLookupCitation.input.shape.citation.description ?? '',
+      caseNumber?.description ?? '',
+    ]) {
+      expect(surface).toContain('Ra 2023/21/0160 RS 3');
+    }
+    expect(caseNumber?.examples).toContain('Ra 2023/21/0160 RS 3');
+    for (const surface of [risLookupCitation.description, caseNumber?.resolvesVia ?? '']) {
+      expect(surface).toContain('rechtssatz_ordinal');
+      expect(surface).toContain('Rz 31');
+    }
+  });
+
   it('names them in the unclassifiable-citation guidance too', async () => {
     const ctx = createMockContext({ errors: risLookupCitation.errors });
     const result = await risLookupCitation.handler(
@@ -5688,6 +6038,38 @@ describe('risLookupCitation — the case-number, ECLI, and gazette parsers stay 
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, { state: 'wien' });
+  });
+
+  // What follows a VwGH number (#113): an ordinal or a paragraph number, read off the end.
+  it.each([
+    ['a whitespace run after the number', (n: number) => `Ra 2023/21/0160${' '.repeat(n)}x`],
+    ['a comma, then a whitespace run', (n: number) => `Ra 2023/21/0160,${' '.repeat(n)}x`],
+    ['a whitespace run, then a comma', (n: number) => `Ra 2023/21/0160${' '.repeat(n)},x`],
+    ['repeated commas', (n: number) => `Ra 2023/21/0160${', '.repeat(Math.floor(n / 2))}RS`],
+    ['repeated RS openers', (n: number) => `Ra 2023/21/0160${' RS'.repeat(Math.floor(n / 3))}`],
+    [
+      'repeated Rechtssatz openers',
+      (n: number) => `Ra 2023/21/0160${' Rechtssatz'.repeat(Math.floor(n / 11))}`,
+    ],
+    [
+      'a whitespace run after "Rechtssatz"',
+      (n: number) => `Ra 2023/21/0160 Rechtssatz${' '.repeat(n)}x`,
+    ],
+    ['a digit run before an RS opener', (n: number) => `${'1'.repeat(n)}RS`],
+    ['a digit run after "Rz"', (n: number) => `Ra 2023/21/0160 Rz ${'1'.repeat(n)}x`],
+    ['a whitespace run before "bis"', (n: number) => `Ra 2023/21/0160 Rz 15${' '.repeat(n)}bis x`],
+    ['a whitespace run after "bis"', (n: number) => `Ra 2023/21/0160 Rz 15 bis${' '.repeat(n)}x`],
+    [
+      'one long line ending in a break after the number',
+      (n: number) => `Ra 2023/21/0160 ${'x'.repeat(n)}\ny`,
+    ],
+    [
+      'breaks throughout before an ordinal',
+      (n: number) => `Ra 2023/21/0160${'  \r\n'.repeat(Math.floor(n / 4))}RS 3`,
+    ],
+  ])('%s, after a VwGH number', async (_shape, build) => {
+    searchCaseLaw.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, { court: 'vwgh' });
   });
 });
 

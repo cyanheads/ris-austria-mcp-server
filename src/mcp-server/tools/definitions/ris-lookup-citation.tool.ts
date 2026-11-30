@@ -35,7 +35,13 @@ import type {
 import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
 import type { RisHit, RisSearchResult } from '@/services/ris/types.js';
 
-import { foldCodeCase, foldStateNames, isoDateString } from './_shared.js';
+import {
+  foldCodeCase,
+  foldStateNames,
+  isoDateString,
+  isUnretryableUpstream,
+  unretryableUpstreamData,
+} from './_shared.js';
 import { toRecord as toCaseLawRecord } from './ris-search-case-law.tool.js';
 import { toRecord as toGazetteRecord } from './ris-search-gazette.tool.js';
 import { toRecord as toLegislationRecord } from './ris-search-legislation.tool.js';
@@ -1063,8 +1069,9 @@ function parseGazette(input: string, stateHint: RisStateCode | undefined): Gazet
  * number, BVwG's "G13 2337298-1" needs its register number to keep VfGH's "G13/2025" out, and
  * VwGH's "Fr 2026/04/0013" runs before VfGH, whose row would claim its "Fr 2026/04" head. VfGH
  * stores its numbers without a space ("G13/2025", "WIII1/2026") and is cited with one. BVwG is
- * also cited with a hyphen after the chamber ("W213-2337298-1"), and older VwGH numbers carry
- * a two-digit year ("83/16/0049").
+ * also cited with a hyphen after the chamber ("W213-2337298-1"), older VwGH numbers carry
+ * a two-digit year ("83/16/0049"), and a Justiz check letter is printed in either case
+ * ("6Ob236/23H"), which RIS matches as the lowercase one it stores.
  */
 const CASE_COURT_PATTERNS: readonly [RegExp, readonly RisCourtCode[]][] = [
   [/\bUPTS\b/i, ['upts']],
@@ -1077,7 +1084,7 @@ const CASE_COURT_PATTERNS: readonly [RegExp, readonly RisCourtCode[]][] = [
   [/^[A-Za-z]{0,3}\s?(?:\d{2}){1,2}\/\d{2}\/\d{4}\b/, ['vwgh']],
   [/^\d{4}-\d\.\d{3}\.\d{3}\b/, ['dsk', 'dok']],
   [/^[A-Za-z]{1,4}\s?\d+\/\d{2,4}\b/, ['vfgh']],
-  [/^\d{1,2}\s?[A-Za-zÄÖÜ]{1,4}\s?\d+\/\d{2}[a-z]?\b/, ['justiz']],
+  [/^\d{1,2}\s?[A-Za-zÄÖÜ]{1,4}\s?\d+\/\d{2}[a-zA-Z]?\b/, ['justiz']],
 ];
 
 /**
@@ -1204,6 +1211,33 @@ function parseRechtssatzNumber(input: string): RechtssatzParse | null {
   const m = RECHTSSATZ_NUMBER.exec(input);
   if (m?.[1] === undefined) return null;
   return { number: m[1].toUpperCase(), ...(m[2] !== undefined && { beisatz: m[2] }) };
+}
+
+/**
+ * What a citer writes after a VwGH Geschäftszahl, ending the cite, after an optional comma: a
+ * Rechtssatz ordinal (group 1) — "RS 3", "RS3", "RS. 3", "Rechtssatz 3", any case — or a
+ * paragraph number of the decision text (group 2) — "Rz 31", "Rn 99", "RZ16", "Rz 15 bis 16".
+ * VwGH numbers a decision's Rechtssätze 1, 2, 3 (`Vwgh.Rechtssatznummer`), two digits at most,
+ * as the document number's suffix carries them. The keyword follows the number's last digit, a
+ * comma, or whitespace after a non-space, so a match never starts inside a whitespace run and a
+ * long run is scanned once rather than once per position.
+ */
+const VWGH_TAIL =
+  /(?<=\S)(?:\s*,\s*|\s+|(?<=\d))(?:(?:RS\.?\s?|Rechtssatz\s+)(\d{1,2})|(R[zn]\.?\s?\d+(?:\s+bis\s+\d+)?))$/i;
+
+/** A VwGH cite read as its Geschäftszahl and what follows it. */
+type VwghTail =
+  | { readonly caseNumber: string; readonly kind: 'ordinal'; readonly ordinal: string }
+  | { readonly caseNumber: string; readonly kind: 'paragraph'; readonly paragraph: string };
+
+/** Split a VwGH cite at a trailing Rechtssatz ordinal or paragraph number; undefined without one. */
+function readVwghTail(cite: string): VwghTail | undefined {
+  const m = VWGH_TAIL.exec(cite);
+  if (m === null) return;
+  const [, ordinal, paragraph] = m;
+  const caseNumber = cite.slice(0, m.index);
+  if (ordinal !== undefined) return { caseNumber, kind: 'ordinal', ordinal };
+  return paragraph === undefined ? undefined : { caseNumber, kind: 'paragraph', paragraph };
 }
 
 /* ------------------------------------------------------------------------------------ */
@@ -1545,6 +1579,19 @@ function ecliGuidance(citation: string, court: RisCourtCode): string {
 /** Guidance for a Rechtssatz number no Justiz headnote carries. */
 function rechtssatzGuidance(number: string): string {
   return `No Rechtssatz in Justiz carries Rechtssatznummer "${number}" — verify the number against the cite. Keyword fallback, which lists the decisions citing it: ris_search_case_law court: justiz, query: ${JSON.stringify(number)}.`;
+}
+
+/**
+ * Guidance for a Rechtssatz ordinal the cited VwGH decision does not carry: the ordinals its own
+ * Rechtssätze carry, ascending, and the listing of them — or, for a decision RIS holds no
+ * Rechtssatz of, that it has none, and the cite that resolves its text.
+ */
+function ordinalGuidance(caseNumber: string, ordinal: string, ordinals: readonly string[]): string {
+  if (ordinals.length === 0) {
+    return `VwGH decision '${caseNumber}' has no Rechtssatz in RIS, so there is no RS ${ordinal} to resolve. Verify the Geschäftszahl against the cite, or cite '${caseNumber}' alone for its decision text.`;
+  }
+  const carried = [...new Set(ordinals)].sort((a, b) => Number(a) - Number(b));
+  return `No Rechtssatz RS ${ordinal} in VwGH decision '${caseNumber}' — its Rechtssätze by rechtssatz_ordinal are ${joinCites(carried.map((n) => `RS ${n}`))}. Verify the ordinal against the cite; list them with ris_search_case_law court: vwgh, case_number: ${JSON.stringify(caseNumber)}, decision_type: headnote.`;
 }
 
 /**
@@ -1947,13 +1994,18 @@ function collectionFallbackAmbiguityGuidance(
   return `${citedCollection(parsed)} names more than one decision — Sammlungsnummer "${parsed.filter}" matched no decision of ${fallback.year}, and "${fallback.filter}" decided ${fallback.from} to ${fallback.to} matched ${joinCites(matched)}. ${picks} All matches: ris_search_case_law ${fallbackInputs(fallback).join(', ')}.`;
 }
 
-/** The sentence a miss gains when RIS failed the second search, which might have found the cite. */
-function fallbackFailurePhrase(
-  fallback: CollectionFallback,
-  failure: 'timeout' | 'unavailable',
-): string {
-  const why = failure === 'timeout' ? 'RIS did not answer in time' : 'RIS was unavailable';
-  return ` The second search for the other shapes VwGH stores old cites in, Sammlungsnummer "${fallback.filter}" decided ${fallback.from} to ${fallback.to}, failed — ${why} — so retry the same citation shortly.`;
+/**
+ * The sentence a miss gains when RIS failed the second search, which might have found the cite;
+ * `error` is its `Timeout` or `ServiceUnavailable` failure.
+ */
+function fallbackFailurePhrase(fallback: CollectionFallback, error: McpError): string {
+  const search = ` The second search for the other shapes VwGH stores old cites in, Sammlungsnummer "${fallback.filter}" decided ${fallback.from} to ${fallback.to}, failed`;
+  if (isUnretryableUpstream(error)) {
+    return `${search} — RIS answers it the same way every time — so retrying will not help.`;
+  }
+  const why =
+    error.code === JsonRpcErrorCode.Timeout ? 'RIS did not answer in time' : 'RIS was unavailable';
+  return `${search} — ${why} — so retry the same citation shortly.`;
 }
 
 /**
@@ -2272,13 +2324,13 @@ function todayInAustria(): string {
 export const risLookupCitation = tool('ris_lookup_citation', {
   title: 'Resolve Austrian Legal Citation',
   description:
-    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG"), abbreviation-first ("DSG §1", "EMRK Art8", the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24", or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions (Abs, Z, lit, "(1)"), the version a law is cited in ("ABGB idF 2. ErwSchG §254", "ABGB aF §140"), and a terminal ";" dropped, and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law, or a Bundesland with a state hint, as in force today or on in_force_as_of, while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search; a gazette citation ("BGBl. I Nr. 165/1999", year-first "BGBl I 2018/24", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a case number resolves to the decision text, then to a Rechtssatz that decision leads; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
+    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG"), abbreviation-first ("DSG §1", "EMRK Art8", the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24", or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions (Abs, Z, lit, "(1)"), the version a law is cited in ("ABGB idF 2. ErwSchG §254", "ABGB aF §140"), and a terminal ";" dropped, and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law, or a Bundesland with a state hint, as in force today or on in_force_as_of, while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search; a gazette citation ("BGBl. I Nr. 165/1999", year-first "BGBl I 2018/24", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a VwGH Geschäftszahl followed by a Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7", "Ra 2022/08/0132, Rechtssatz 3") resolves to that decision’s headnote whose rechtssatz_ordinal it names, not the one whose ECLI ends in that number (a separate sequence), and a paragraph number after one ("Ra 2022/04/0049, Rz 31", "Rn 99") is not searched, the decision text resolving; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a case number resolves to the decision text, then to a Rechtssatz that decision leads; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     citation: z
       .string()
       .describe(
-        'The legal citation to resolve, e.g. "§ 6 DSG" or "DSG §1", "Art 10 B-VG", "BGBl. I Nr. 165/1999" or "BGBl I 2018/24", "Ro 2026/03/0016" or "VfGH G 13/2025", "ECLI:AT:VFGH:2026:G13.2025", "RS0022961", "VfSlg 19.632/2012", or an RIS ELI link like "https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618".',
+        'The legal citation to resolve, e.g. "§ 6 DSG" or "DSG §1", "Art 10 B-VG", "BGBl. I Nr. 165/1999" or "BGBl I 2018/24", "Ro 2026/03/0016" or "VfGH G 13/2025", "Ra 2023/21/0160 RS 3", "ECLI:AT:VFGH:2026:G13.2025", "RS0022961", "VfSlg 19.632/2012", or an RIS ELI link like "https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618".',
       ),
     kind: z
       .enum(['auto', 'norm', 'gazette', 'case_number', 'collection_number'])
@@ -2364,7 +2416,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
       } catch (err: unknown) {
         if (!(err instanceof McpError)) throw err;
         if (err.code === JsonRpcErrorCode.ServiceUnavailable) {
-          throw ctx.fail('upstream_error', err.message);
+          throw ctx.fail('upstream_error', err.message, unretryableUpstreamData(err));
         }
         if (err.code === JsonRpcErrorCode.Timeout) {
           throw ctx.fail('upstream_timeout', err.message);
@@ -2531,10 +2583,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
           ) {
             throw err;
           }
-          const failure = fallbackFailurePhrase(
-            fallback,
-            err.code === JsonRpcErrorCode.Timeout ? 'timeout' : 'unavailable',
-          );
+          const failure = fallbackFailurePhrase(fallback, err);
           return {
             found: false,
             kind: 'collection_number',
@@ -2911,15 +2960,76 @@ export const risLookupCitation = tool('ris_lookup_citation', {
     }
 
     const prefixed = stripCourtPrefix(citation);
-    const caseNumber = prefixed?.caseNumber ?? citation;
+    const cited = prefixed?.caseNumber ?? citation;
     const candidates =
       courtHint !== undefined
         ? [courtHint]
         : prefixed !== null
           ? [prefixed.court]
-          : matchCaseCourts(caseNumber);
+          : matchCaseCourts(cited);
     if (candidates.length === 0) {
-      return { found: false, kind: 'case_number', guidance: undetectedCourtGuidance(caseNumber) };
+      return { found: false, kind: 'case_number', guidance: undetectedCourtGuidance(cited) };
+    }
+    /*
+     * A VwGH number can carry what a citer writes after it (#113): a Rechtssatz ordinal ("RS 3"),
+     * naming one headnote of that decision, or a paragraph number of its text ("Rz 31"), which no
+     * search reaches. Either is read off the end and the number before it is searched; another
+     * court's number is searched as given.
+     */
+    const tail =
+      candidates.length === 1 && candidates[0] === 'vwgh' ? readVwghTail(cited) : undefined;
+    const caseNumber = tail?.caseNumber ?? cited;
+    if (tail?.kind === 'ordinal') {
+      /*
+       * The ordinal names one Rechtssatz of the decision — one the decision leads, whose
+       * Rechtssatznummer is the ordinal. The ECLI's last number runs another sequence and RIS
+       * order is no contract, so neither stands in; Vwgh ignores a Rechtssatznummer parameter, so
+       * the pick is local, and it names one document.
+       */
+      const result = await runSearch(() =>
+        getRisService().searchCaseLaw(
+          { caseNumber, court: 'vwgh', pageSize: RANKED_PAGE_SIZE },
+          ctx,
+          budget,
+        ),
+      );
+      const rank = caseLawRank(caseNumber);
+      const own = result === null ? [] : result.hits.filter((hit) => rank(hit) < 2);
+      if (result === null || own.length === 0) {
+        return {
+          found: false,
+          kind: 'case_number',
+          guidance: caseGuidance(caseNumber, candidates),
+        };
+      }
+      const headnotes = own.flatMap((hit) =>
+        hit.metadata.controller === 'Judikatur' &&
+        hit.metadata.decisionDocumentType === 'Rechtssatz' &&
+        hit.metadata.rechtssatzOrdinal !== undefined
+          ? [{ hit, ordinal: hit.metadata.rechtssatzOrdinal }]
+          : [],
+      );
+      const wanted = Number(tail.ordinal);
+      const picked = headnotes.find(({ ordinal }) => Number(ordinal) === wanted);
+      if (picked === undefined) {
+        return {
+          found: false,
+          kind: 'case_number',
+          guidance: ordinalGuidance(
+            caseNumber,
+            tail.ordinal,
+            headnotes.map(({ ordinal }) => ordinal),
+          ),
+        };
+      }
+      const application = courtApplication('vwgh');
+      ctx.log.info('Citation resolved', { application, kind: route, total: result.total });
+      return {
+        found: true,
+        kind: 'case_number',
+        record: toCaseLawRecord(picked.hit, application),
+        resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${caseNumber}", then the Rechtssatz whose rechtssatz_ordinal is ${picked.ordinal}.`,
+      };
     }
     let resolved:
       | { caseNumber: string; court: RisCourtCode; hit: RisHit; total: number }
@@ -2944,12 +3054,16 @@ export const risLookupCitation = tool('ris_lookup_citation', {
     }
     const application = courtApplication(resolved.court);
     const alternatives = matchesBeyondFirst(resolved.total);
+    const paragraphPhrase =
+      tail?.kind === 'paragraph'
+        ? ` The paragraph number ${tail.paragraph} was not searched: it points inside the decision text, not to a document of its own.`
+        : '';
     ctx.log.info('Citation resolved', { application, kind: route, total: resolved.total });
     return {
       found: true,
       kind: 'case_number',
       record: toCaseLawRecord(resolved.hit, application),
-      resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${resolved.caseNumber}".${alternativesRecipe(
+      resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${resolved.caseNumber}".${paragraphPhrase}${alternativesRecipe(
         alternatives,
         'ris_search_case_law',
         [`court: ${resolved.court}`, `case_number: ${JSON.stringify(resolved.caseNumber)}`],
