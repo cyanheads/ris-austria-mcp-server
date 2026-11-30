@@ -16,10 +16,10 @@
  * arrive in-band on a 200 or as the same envelope on a 500 error response, which
  * `fetchJson` translates rather than letting the status decide. An upstream 5xx carrying no
  * such envelope uses the framework's `ServiceUnavailable` classification; HTTP 501 opts
- * out of retry, and caller cancellation remains `RequestCancelled`. A redirect loop, which
- * `fetchWithTimeout` ends as a `ValidationError`, is reported as a non-retried
- * `ServiceUnavailable`. A content host's bot-check page is a `ConfigurationError` with reason
- * `content_host_blocked`, never retried.
+ * out of retry, and caller cancellation remains `RequestCancelled`. A redirect loop or a
+ * redirect to a non-HTTP target, which `fetchWithTimeout` ends as a `ValidationError`, is
+ * reported as a non-retried `ServiceUnavailable`. A content host's bot-check page is a
+ * `ConfigurationError` with reason `content_host_blocked`, never retried.
  * Content fetches are allowlisted to the `/Dokumente/` tree on exactly those two origins, plus
  * a configured content host (SSRF guard). A binary rendition (a PDF) is read under a byte
  * ceiling the caller sets and a deadline shared by both attempts.
@@ -192,8 +192,9 @@ const REFUSED_REDIRECTS = new Map([
  * URL this service fetches is one it built on an http(s) base URL or allowlisted, so either is
  * RIS's doing: as `ServiceUnavailable` it reaches the tools' `upstream_error` rather than the
  * caller-fault reason each maps a `ValidationError` to. `retryable: false` keeps `withRetry` from
- * walking the same chain again, and the framework's hint is dropped — it asks for a different
- * URL, which no tool input can supply.
+ * walking the same chain again. The framework's message and hint are both dropped: they are
+ * written for a caller-supplied URL ("Only HTTP and HTTPS URLs are allowed.") and ask for a
+ * different one, which no tool input can supply; its reason and hop limit stay in `data`.
  */
 function failOnRefusedRedirect(error: unknown, origin: string): unknown {
   if (!(error instanceof McpError)) return error;
@@ -202,7 +203,7 @@ function failOnRefusedRedirect(error: unknown, origin: string): unknown {
   if (refused === undefined) return error;
   const { recovery: _hint, ...data } = error.data ?? {};
   return serviceUnavailable(
-    `RIS at ${origin} answered with ${refused}: ${error.message}`,
+    `RIS at ${origin} answered with ${refused}.`,
     { ...data, retryable: false },
     { cause: error },
   );

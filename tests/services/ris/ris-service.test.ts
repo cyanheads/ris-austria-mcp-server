@@ -1023,6 +1023,7 @@ describe('RisService — redirects RIS answers with', () => {
     expect(err).toMatchObject({
       code: JsonRpcErrorCode.ServiceUnavailable,
       data: { maxRedirects: 127, reason: 'too_many_redirects', retryable: false },
+      message: 'RIS at https://data.bka.gv.at answered with a redirect loop.',
     });
     // The framework's hint asks for the final URL directly, which no tool input can supply.
     expect((err as McpError).data?.recovery).toBeUndefined();
@@ -1065,15 +1066,21 @@ describe('RisService — redirects RIS answers with', () => {
   it.each([
     [
       'search',
+      'https://data.bka.gv.at',
       () =>
         service.searchLegislation(
           { application: 'BrKons', query: 'Datenschutz' },
           createMockContext(),
         ),
     ],
-    ['content', () => service.fetchDocumentContent(CONTENT_URL, createMockContext())],
+    [
+      'content',
+      DEFAULT_CONTENT_HOST,
+      () => service.fetchDocumentContent(CONTENT_URL, createMockContext()),
+    ],
     [
       'PDF',
+      DEFAULT_CONTENT_HOST,
       () =>
         service.fetchDocumentBytes(PDF_URL, createMockContext(), {
           deadlineMs: 38_000,
@@ -1082,7 +1089,7 @@ describe('RisService — redirects RIS answers with', () => {
     ],
   ])(
     'reports a %s redirect to a non-HTTP target as an upstream fault, never retried',
-    async (_label, run) => {
+    async (_label, origin, run) => {
       const fetchMock = vi.fn(() =>
         Promise.resolve(
           new Response(null, { status: 302, headers: { Location: 'ftp://ris.example.test/x' } }),
@@ -1093,11 +1100,13 @@ describe('RisService — redirects RIS answers with', () => {
       const err = await settle(run);
 
       expect(err).toBeInstanceOf(McpError);
+      // The framework's message and hint ask the caller for an http(s) URL ("Only HTTP and HTTPS
+      // URLs are allowed."), which no tool input can supply, so neither reaches the error.
       expect(err).toMatchObject({
         code: JsonRpcErrorCode.ServiceUnavailable,
         data: { reason: 'invalid_url', retryable: false },
+        message: `RIS at ${origin} answered with a redirect to a non-HTTP target.`,
       });
-      // The framework's hint asks the caller for an http(s) URL, which no tool input can supply.
       expect((err as McpError).data?.recovery).toBeUndefined();
       expect(fetchMock).toHaveBeenCalledTimes(1);
     },
