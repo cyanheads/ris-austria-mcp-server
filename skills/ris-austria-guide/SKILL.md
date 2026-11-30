@@ -4,7 +4,7 @@ description: Austrian legal research with the ris_* tools — from a citation to
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.2"
+  version: "1.3"
 ---
 
 ## Scope
@@ -29,6 +29,7 @@ A federal gazette entry from before 2004 (`BgblPdf`) is `historical_record`. RIS
 | `original_gazette`, `latest_change_gazette` on a consolidated record | `BGBl. I Nr. 165/1999`, `BGBl. I Nr. 51/2012` | the same record; `promulgation` joins them (`… zuletzt geändert durch …`) and `latest_change_relation` says what the change did | `ris_lookup_citation`, one cite per call: the original act, then the act that produced this version. A BGBl., RGBl., StGBl., or state-marked cite (`LGBlNÖ Nr. 72/2016`) resolves as written, a plain `LGBl.` cite needs `state` set to the record's Bundesland, and other organs (dRGBl., GZ, ABl., `GVBlTirVbg.`) do not resolve. The whole `promulgation` string also works: it resolves the first cite and names the rest |
 | Geschäftszahl | `1Ob78/26s`, `Ro 2026/03/0016` | `case_numbers` on case-law records | `ris_search_case_law` `case_number` (same court), or `ris_lookup_citation` |
 | RIS-Justiz RS number | `RS0022961` | OGH headnote citations in decisions and commentary | `ris_lookup_citation` resolves it to that headnote (`RIS-Justiz RS0022961 [T3]` too; the bracketed T number is a Beisatz inside the same Rechtssatz and is not searched). `rechtssatz_numbers` on a justiz headnote carries it. A full-text search lists the decisions citing it (see Gates) |
+| VwGH Rechtssatz ordinal | `Ra 2023/21/0160 RS 3` | VwGH headnote cites in decisions | `ris_lookup_citation` resolves it; `rechtssatz_ordinal` on a vwgh headnote record |
 | Rechtssatz ECLI | `ECLI:AT:OGH0002:1959:RS0022961` | `ecli` on a Justiz Rechtssatz | `ris_lookup_citation` resolves it |
 | Gazette `document_url` / `eli` | `https://…/eli/bgbl/I/2012/51/20120605` | BgblAuth and LgblAuth gazette records | pass it to `ris_get_document` as `document_url`, over https or http; it reads as the entry's `document_number` + `application`. `ris_lookup_citation` resolves it to the entry too, and a path that spells a gazette cite (this shape, or `…/eli/bgbl/1974/60` with no part as before 1997) followed by nothing but date, language, or format segments resolves as that cite; a provision's path cut before its document number (`…/eli/bgbl/i/1999/165/A2P4`) does not |
 | Consolidated `eli` / `document_url` | `https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618` | BrKons and LrKons records | `ris_lookup_citation` resolves it to that provision, in force or not (`in_force_as_of` and `state` do not apply); `ris_get_document` reads it as `document_url` |
@@ -43,6 +44,7 @@ A federal gazette entry from before 2004 (`BgblPdf`) is `historical_record`. RIS
 - **RIS's change date is not a legal amendment.** `ris_track_changes` lists every record RIS re-touched. One or two days in `BrKons` can return over a hundred rows, mostly versions of laws that left force years ago. For "what changed in the law", use the `entered_force_from/to` window on `ris_search_legislation`. Use the change feed for mirrors and sync.
 - **On a Rechtssatz, `decision_date` is the date of the newest decision linked to it,** not the date the rule was first stated. `case_numbers[0]` and the date inside `document_number` (`JJR_19590311_…`) give the origin.
 - **Resolve an RS number with `ris_lookup_citation`; list the decisions citing it by full text.** `ris_lookup_citation` on `RS0022961` returns that Rechtssatz, whatever `court` you pass. `ris_search_case_law` with `court: justiz` and `query: "RS0022961"` returns that Rechtssatz plus the decision texts that cite it. The Rechtssatz ECLI resolves through `ris_lookup_citation` too.
+- **A VwGH Rechtssatz's ECLI number is not its RS ordinal.** RS 3 of Ra 2023/21/0160 carries ECLI …L02, so cite and match by `rechtssatz_ordinal`.
 - **Read PDF-only documents through `ris_get_document`, not by fetching the PDF.** Council minutes, party-transparency decisions, district and municipal promulgations, court rules, and draft covering letters come back as extracted text with `text_source: pdf`. The `--- Page N of M ---` lines are the tool's markers, not document text, and extraction can scramble tables and footnotes. Check any figure, date, or quotation you rely on against the PDF the notice names, and for an `authentic` application cite that signed PDF, not the extraction.
 
 ## Workflows
@@ -69,5 +71,5 @@ A federal gazette entry from before 2004 (`BgblPdf`) is `historical_record`. RIS
 ### 4. Government bill → explanatory notes → enacted gazette
 
 1. `ris_search_drafts` with `stage: government_bills`, or `review_drafts` with `in_review_on` for drafts still under consultation.
-2. Read the Erläuterungen through its `materials[].url` (the server instructions cover this). The *Allgemeiner Teil* gives the purpose and the constitutional basis. The *Besonderer Teil* explains each amendment item (`Zu Z 1 …`). `Textgegenüberstellung` is the old/new redline.
+2. Read the Erläuterungen through its `materials[].url` (the server instructions cover this). The *Allgemeiner Teil* gives the purpose and the constitutional basis. The *Besonderer Teil* explains each amendment item (`Zu Z 1 …`). Erläuterungen too long to return whole come back as an outline of their own headings, one entry per `Zu Z …` note, so pass that note's name in `sections` to read just it. `Textgegenüberstellung` is the old/new redline.
 3. To find the enacted version, call `ris_search_gazette` with `title` set to the name of the law being amended and `published_from` set to the bill's `decided` date. The bill amending the Bildungsinvestitionsgesetz (adopted 2025-12-10) came back as BGBl. I Nr. 3/2026, `authentic`. An amending act gets no consolidated entry of its own. Its changes appear in the amended law's consolidated versions.

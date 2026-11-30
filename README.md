@@ -40,7 +40,7 @@ Austrian law from [RIS](https://www.ris.bka.gv.at/), the government's official l
 | `ris_search_gazette` | Browse the federal, state, district, and municipal gazettes, with federal history auto-routed back to 1848 |
 | `ris_search_drafts` | Search ministerial review drafts (Begutachtungsentwürfe) and government bills (Regierungsvorlagen) |
 | `ris_search_announcements` | Search seven sectoral collections, from social-insurance notices to ministerial decrees and council-of-ministers minutes |
-| `ris_lookup_citation` | Resolve one Austrian legal citation ("§ 6 DSG", "BGBl. I Nr. 165/1999", a Geschäftszahl, ECLI, Rechtssatz number, or RIS ELI link) to its document |
+| `ris_lookup_citation` | Resolve one Austrian legal citation ("§ 6 DSG", "BGBl. I Nr. 165/1999", a Geschäftszahl, ECLI, Rechtssatz number, VwGH Rechtssatz by case number and ordinal ("Ra 2023/21/0160 RS 3"), or RIS ELI link) to its document |
 | `ris_get_document` | Fetch one document as markdown, HTML, or XML, or just its rendition URLs, with its binding status |
 | `ris_track_changes` | List every document added, changed, or deleted in one application within a date window |
 | `ris_list_reference` | Look up RIS vocabularies offline: applications, courts, states, ministries, gazette parts, citation formats, search syntax |
@@ -67,7 +67,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 
 - `court` is required, one code per call. Filter by `query`, cited `norm` ("DSG §1"), `case_number`, `decided_from`/`decided_to`, and `decision_type` (`headnote`, `full_text`, or `all`, the default). Court-specific filters include `court_name` (justiz), `state` (lvwg/uvs), and `collection_number` (vfgh/vwgh/uvs); one sent to the wrong court fails as `court_filter_mismatch`
 - `norm` searches an article in any spelling ("Art. 6 DSGVO", "DSGVO Art6", "Artikel 6 MRK") under all three spellings RIS indexes, and the notice names the expression sent
-- Records carry `case_numbers` (a headnote lists every decision it covers), `decision_date`, `ecli`, `norms_cited`, and `guiding_principle` on headnotes; justiz records add `legal_areas`, and justiz headnotes `rechtssatz_numbers`
+- Records carry `case_numbers` (a headnote lists every decision it covers), `decision_date`, `ecli`, `norms_cited`, and `guiding_principle` on headnotes; justiz records add `legal_areas`, justiz decision texts `subject_areas` (Fachgebiete) and `reported_in` (the journals reporting the decision), justiz headnotes `rechtssatz_numbers`, and vwgh headnotes `rechtssatz_ordinal`
 - `court: normenliste` returns indexed laws under `norm_index` instead of decisions
 
 ---
@@ -97,7 +97,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 
 ### `ris_lookup_citation` <sub>tool</sub>
 
-- One `citation` per call, classified as a norm ("§ 6 DSG"), gazette number ("BGBl. I Nr. 165/1999"), case number ("VfGH G 13/2025"), ECLI, Justiz Rechtssatz number ("RS0022961"), collection number ("VfSlg 19.632/2012"), or RIS ELI link. `kind` forces a route, `court` and `state` narrow it, and `in_force_as_of` pins a norm's version (default today)
+- One `citation` per call, classified as a norm ("§ 6 DSG"), gazette number ("BGBl. I Nr. 165/1999"), case number ("VfGH G 13/2025"), ECLI, Justiz Rechtssatz number ("RS0022961"), VwGH Rechtssatz by case number and ordinal ("Ra 2023/21/0160 RS 3"), collection number ("VfSlg 19.632/2012"), or RIS ELI link. `kind` forces a route, `court` and `state` narrow it, and `in_force_as_of` pins a norm's version (default today)
 - Returns `found`, `kind`, and a `record` in the matching search tool's shape, with `alternatives_count` when several documents matched. A miss returns `found: false` with `guidance` instead of an error
 - A norm resolves to the cited law:
   - the law is matched as RIS files it ("§ 2 EStG" → EStG 1988 § 2; "AlVG 1977" → the AlVG, filed without its year; "VwGVG 2014 §28" → VwGVG § 28), and a long title is read by its short form ("StaatsanwaltschaftsG - StAG §35" → StAG § 35)
@@ -109,6 +109,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 - A string of several gazette cites, as a consolidated record's `promulgation` joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite and names the others; a first cite in a gazette the lookup does not read returns `found: false` without a search. A state organ carrying its Bundesland ("LGBlNÖ Nr. 72/2016") needs no `state` hint, and a disagreeing hint is reported as not applied
 - An RIS ELI link (a consolidated-law or authentic-gazette record's `eli` or `document_url`, over `https` or `http`, with or without the scheme) resolves to the provision or entry it names, whatever version is in force; `in_force_as_of` and `state` don't apply. A path that spells a gazette cite (`/eli/bgbl/{I|II|III}/{year}/{number}`, `/eli/lgbl/{state}/{year}/{number}`, or `/eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number}` with no part, as before 1997) followed by nothing but date, language, or format segments resolves as that cite (`/eli/bgbl/II/2026/317`, `/eli/bgbl/1974/60`). Other `/eli/` layouts, including a provision's path cut before its document number (`/eli/bgbl/i/1999/165/A2P4`), return `found: false`, `kind: unknown`, without a request
 - A Rechtssatz number ("RS0022961", "RIS-Justiz RS0022961 [T3]", "RW0001127") resolves to that headnote through Justiz whatever the `court` hint; a bracketed T number is not searched
+- A VwGH Geschäftszahl followed by a Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7") resolves to that decision's headnote with that `rechtssatz_ordinal`, not the one whose ECLI ends in that number; a paragraph number after it ("Ra 2022/04/0049, Rz 31") is not searched and the decision text resolves
 - A VwSlg cite VwGH stores in another shape ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 1809/50") resolves through one more search within the cited year
 
 ---
@@ -193,8 +194,8 @@ No API key is needed. For Docker or a source build, see [Running the server](#ru
 
 | Variable | Description | Default |
 |:---|:---|:---|
-| `RIS_API_BASE_URL` | RIS OGD REST API base URL. | `https://data.bka.gv.at/ris/api/v2.6` |
-| `RIS_CONTENT_BASE_URL` | Document content host that rendition URLs are built on and documents are fetched from. `https://www.ris.bka.gv.at` answers automated clients with a bot-check page. | `https://ogd.ris.bka.gv.at` |
+| `RIS_API_BASE_URL` | RIS OGD REST API base URL, an http or https URL. | `https://data.bka.gv.at/ris/api/v2.6` |
+| `RIS_CONTENT_BASE_URL` | Document content host that rendition URLs are built on and documents are fetched from, an http or https URL. `https://www.ris.bka.gv.at` answers automated clients with a bot-check page. | `https://ogd.ris.bka.gv.at` |
 | `RIS_CONTACT` | Contact string appended to the User-Agent. | none |
 | `RIS_FOLD_INPUT_SPELLINGS` | Accept a court or application code in any letter case, and a state by its German or English name, folding it to the code before validation. `false` restores strict validation for every such field. | `true` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
