@@ -20,8 +20,9 @@
  * generated list ordinal; escapes a `N. ` ordinal only where it would open a list item; and
  * resolves each root-relative image source against the rendition's URL.
  * `html` and `xml` pass through untouched. Oversized markdown overflows to a
- * retrievable outline rather than a silent truncation — its §/Artikel/Anlage sections, or
- * `Part n of N` byte windows where it carries no such headings; a follow-up call with
+ * retrievable outline rather than a silent truncation — its §/Artikel/Anlage sections; its own
+ * headings where it is not divided into such sections; `Part n of N` byte windows where it has
+ * fewer than two headings at all (see {@link addressableSections}); a follow-up call with
  * `sections:[…]` returns just the chosen entries, and a selector matching nothing gets the
  * outline back with a notice rather than the whole document. Raw `html` and `xml` are never
  * sliced: over the same budget they come back as a `kind: link` result that carries no text
@@ -64,7 +65,14 @@ import {
 } from '@/services/ris/ris-service.js';
 import type { RisDocumentContent } from '@/services/ris/types.js';
 
-import { escapedNoticeTrailer, foldCodeCase, joinNotices, renditionLinks } from './_shared.js';
+import {
+  escapedNoticeTrailer,
+  foldCodeCase,
+  isUnretryableUpstream,
+  joinNotices,
+  renditionLinks,
+  unretryableUpstreamData,
+} from './_shared.js';
 
 /** The seven canonical binding labels (Design Decisions › Binding status). */
 const BINDING_STATUSES = [
@@ -89,12 +97,12 @@ type TextSource = (typeof TEXT_SOURCES)[number];
 
 /**
  * Serialized-length budget for inlining document text, and the size of one addressable
- * window. Above it, markdown overflows to an outline instead of returning whole — its
- * §/Artikel/Anlage sections where it carries at least two such headings, else the byte
- * windows {@link windowDocument} cuts, so a rendition the segmenter cannot split is
- * retrievable rather than returned whole at any size (court decisions, gazette and
- * announcement bodies, and consolidated `§ 0` promulgation records all carry no headings,
- * measured live to 399,972 bytes on a Bvwg decision).
+ * window. Above it, markdown overflows to an outline instead of returning whole — the roster
+ * {@link addressableSections} resolves: its §/Artikel/Anlage sections, else its own headings,
+ * else the byte windows {@link windowDocument} cuts, so a rendition with nothing to split it on
+ * is retrievable rather than returned whole at any size (gazette and announcement bodies and
+ * consolidated `§ 0` promulgation records carry no headings at all, measured live to 399,972
+ * bytes on a Bvwg decision before its headings were read).
  *
  * Sized against what one tool result can carry into a working context (≈10K tokens of legal
  * prose), not against what counts as a pathological document: across live samples the
@@ -698,6 +706,9 @@ function pdfFetchFailure(error: unknown): string | undefined {
     return `the PDF is over the ${PDF_MAX_BYTES}-byte ceiling for text extraction`;
   }
   if (error.code === JsonRpcErrorCode.Timeout) return PDF_OUT_OF_TIME;
+  if (isUnretryableUpstream(error)) {
+    return 'the content host answers the request the same way every time, so retrying will not help';
+  }
   if (error.code === JsonRpcErrorCode.ServiceUnavailable) {
     return 'the content host failed to return it — retry after a short delay';
   }
@@ -823,34 +834,112 @@ async function pdfRendition(
 }
 
 /**
- * One addressable entry of a rendered RIS document. Two kinds, never mixed in one roster:
- * a `section` is a structural unit sliced from its heading up to the next (plus the leading
- * `Präambel` when the document opens with text before its first heading); a `window` is a
- * contiguous byte slice of a document carrying no such headings.
+ * One addressable entry of a rendered RIS document. Three kinds, never mixed in one roster
+ * (see {@link addressableSections}): a `section` is a §/Artikel/Anlage unit sliced from its
+ * heading up to the next; a `heading` is the same slice under a heading of the document's own, in
+ * a document not divided into such units, cut into parts where it is over the budget; a `window`
+ * is a contiguous byte slice of a document carrying fewer than two headings at all. A section or
+ * heading roster opens with a `Präambel` when the document opens with text before its first
+ * heading.
  */
 export interface DocumentSection {
   /** UTF-8 byte size of the entry's text. */
   readonly bytes: number;
   /** Which roster this entry belongs to — see {@link addressableSections}. */
-  readonly kind: 'section' | 'window';
+  readonly kind: 'section' | 'heading' | 'window';
   /**
-   * Entry identifier — a §/Artikel/Anlage marker (article-qualified so names stay unique)
-   * for a section, `Part n of N` for a window.
+   * Entry identifier — for a section, a §/Artikel/Anlage marker, article-qualified so names stay
+   * apart (see {@link entryHeadings}); for a heading, its text, a part of one ending
+   * ` (Part n of N)` (see {@link headingRoster}); either suffixed ` [n]` where it repeats further
+   * down; for a window, `Part n of N`.
    */
   readonly name: string;
-  /** The entry's text: heading to next heading for a section, line to line for a window. */
+  /** The entry's text: heading to next heading for a section or heading, line to line for a window. */
   readonly text: string;
 }
 
 /**
- * Line-leading structural markers of Austrian legal text as the HTML→markdown rendering
- * emits them: ATX headings (`##`/`###`) opening with a paragraph (§ / §§), article
- * (Artikel / Art.), or annex (Anlage) marker. The `#` prefix is required — it is what
- * separates a real heading from the many in-body `§ n` cross-references, which the
- * converter leaves as plain (indented) text.
+ * An ATX heading line as CommonMark reads one: up to three spaces, one to six `#`, then the end
+ * of the line or a blank and the rest of the line, captured. Four spaces, or a tab, open a code
+ * block instead — RIS indents some of a translation's headings one space (` ### § 7a.`). The `#`
+ * is what separates a real § heading from the many in-body `§ n` cross-references, which the
+ * converter leaves as plain (indented) text. Every part either is bounded or reads to the line's
+ * end, so the scan is linear.
  */
-const SECTION_HEADING =
-  /^#{1,6}[ \t]+(§§?[ \t]*\d+[ \t]*[a-z]?|Art(?:ikel|\.)[ \t]*[\dIVXLC]+[ \t]*[a-z]?|Anlage(?:[ \t]+[\dA-Za-z]+)?)/gim;
+const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/gmu;
+
+/**
+ * A paragraph (§ / §§), article (Artikel / Art.), or annex (Anlage) marker opening a heading's
+ * text — the structural markers of Austrian legal text — and its number. Matched against the
+ * rest of the heading line as captured, and case-insensitive, exactly as every outline before
+ * 0.6.3 read it, so the names those outlines listed stay reproducible.
+ */
+const MARKER =
+  /^(?:§§?[ \t]*\d+[ \t]*[a-z]?|Art(?:ikel|\.)[ \t]*[\dIVXLC]+[ \t]*[a-z]?|Anlage(?:[ \t]+[\dA-Za-z]+)?)/i;
+
+/** The characters statutory text writes right after a § or Artikel marker, blanks aside. */
+const STATUTORY_FOLLOWERS = new Set(['.', '„', '“', '"']);
+
+const SPACE = 0x20;
+const TAB = 0x09;
+const HASH = 0x23;
+
+/**
+ * UTF-8 byte length of `text`, as `TextEncoder` would encode it — a lone surrogate as U+FFFD's
+ * three bytes — counted without encoding it: a roster sizes every entry and every line of a
+ * window cut, and an allocation each costs more than the count.
+ */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code < 0xdc00 && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+/** Whether `code` is a blank as CommonMark reads one in a heading: a space or a tab. */
+function isBlank(code: number): boolean {
+  return code === SPACE || code === TAB;
+}
+
+/**
+ * A heading's text, from the rest of its line: trailing blanks dropped, and a closing run of `#`
+ * with the blanks before it where the run is the whole of it or follows a blank, as CommonMark
+ * reads `## Zu Z 1 ##`; then trimmed. A hand scan, since a pattern for the closing run would
+ * re-read a long run of `#` from every position in it.
+ */
+function headingText(rest: string): string {
+  let end = rest.length;
+  while (end > 0 && isBlank(rest.charCodeAt(end - 1))) end -= 1;
+  let run = end;
+  while (run > 0 && rest.charCodeAt(run - 1) === HASH) run -= 1;
+  if (run < end && (run === 0 || isBlank(rest.charCodeAt(run - 1)))) {
+    end = run;
+    while (end > 0 && isBlank(rest.charCodeAt(end - 1))) end -= 1;
+  }
+  return rest.slice(0, end).trim();
+}
+
+/**
+ * Whether a heading opening with `marker` is shaped as statutory text writes a section heading —
+ * the heading-shape rule. An Anlage heading always is, its title included. A § or Artikel
+ * heading is when the marker ends the heading or is followed, past any blanks, by a period or a
+ * quotation mark (`§ 5a.`, `§ 2 „Begriff“`); a word or `(` after it (`Art. 33 Betrieb des …`,
+ * `Artikel 2 (Änderung des …)`) marks a note naming a provision, as a draft's explanatory notes
+ * head theirs. The marker pattern is greedy and anchored, so it is the only reading to judge.
+ */
+function isStatutory(marker: string, text: string): boolean {
+  if (/^Anlage/i.test(marker)) return true;
+  let at = marker.length;
+  while (at < text.length && isBlank(text.charCodeAt(at))) at += 1;
+  return at >= text.length || STATUTORY_FOLLOWERS.has(text.charAt(at));
+}
 
 /** The German quotation marks that open and close quoted text: „ and “. */
 const OPENING_QUOTE = 0x201e;
@@ -882,75 +971,240 @@ function quotations(text: string): [number, number][] {
 }
 
 /**
- * One §/Artikel/Anlage heading: its offset, its marker with whitespace runs collapsed, and
+ * One heading: its offset (the start of its line), its text, whether its line is indented, and
  * whether a „…“ quotation holds it.
  */
-interface HeadingMark {
+interface Heading {
+  /** Indented headings are read since 0.6.3; the names of earlier outlines never saw them. */
+  readonly indented: boolean;
   readonly index: number;
+  readonly quoted: boolean;
+  /** Its text as CommonMark reads it ({@link headingText}); `''` for an empty heading. */
+  readonly text: string;
+}
+
+/**
+ * A heading opening with a §/Artikel/Anlage marker — what every outline before 0.6.3 read as a
+ * section heading, whatever followed the marker.
+ */
+interface HeadingMark extends Omit<Heading, 'text'> {
+  /** The marker, whitespace runs collapsed. */
   readonly marker: string;
+  /** Whether the heading-shape rule reads it as a section heading ({@link isStatutory}). */
+  readonly statutory: boolean;
+}
+
+/** Every heading in `text` and, of those, every one opening with a marker, in document order. */
+interface HeadingScan {
+  readonly headings: readonly Heading[];
+  readonly marks: readonly HeadingMark[];
+}
+
+/**
+ * Read every heading in `text` once, each marked quoted or not. Every roster a call resolves —
+ * the current one, 0.6.2's, and 0.6.1's quoted headings — reads this one scan.
+ *
+ * A heading is quoted when a quotation opens before its line, or opens with its text and runs
+ * past its line: an amending act opens each quoted replacement on its first heading's line
+ * (`## „Notifizierung …`), so that heading is replacement text as much as the ones after it. A
+ * marker heading's text opens with its marker, never with „, so only the heading roster sees the
+ * second case.
+ */
+function scanHeadings(text: string): HeadingScan {
+  const quoted = quotations(text);
+  let next = 0; // the first quotation that does not end before the heading being judged
+  const headings: Heading[] = [];
+  const marks: HeadingMark[] = [];
+  for (const match of text.matchAll(ATX_HEADING)) {
+    while ((quoted[next]?.[1] ?? Number.POSITIVE_INFINITY) < match.index) next += 1;
+    const rest = match[1] ?? '';
+    const lineEnd = match.index + match[0].length;
+    const [open, close] = quoted[next] ?? [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+    const heading: Heading = {
+      index: match.index,
+      indented: text.charCodeAt(match.index) === SPACE,
+      quoted: open < match.index || (open === lineEnd - rest.length && close >= lineEnd),
+      text: headingText(rest),
+    };
+    headings.push(heading);
+    const marker = MARKER.exec(rest)?.[0];
+    if (marker === undefined) continue;
+    // Fields written out rather than spread: a long document carries tens of thousands of these.
+    marks.push({
+      index: heading.index,
+      indented: heading.indented,
+      marker: /\t| {2}|[ \t]$/u.test(marker) ? marker.replace(/[ \t]+/gu, ' ').trim() : marker,
+      quoted: heading.quoted,
+      statutory: isStatutory(marker, heading.text),
+    });
+  }
+  return { headings, marks };
+}
+
+/** A heading's offset, the name it is listed under, and whether a quotation holds it. */
+interface NamedMark {
+  readonly index: number;
+  readonly name: string;
   readonly quoted: boolean;
 }
 
-/** Every structural heading in `text`, in document order, each marked quoted or not. */
-function headingMarks(text: string): HeadingMark[] {
-  const quoted = quotations(text);
-  let next = 0; // the first quotation that does not end before the heading being judged
-  return [...text.matchAll(SECTION_HEADING)].map((match) => {
-    while ((quoted[next]?.[1] ?? Number.POSITIVE_INFINITY) < match.index) next += 1;
-    return {
-      index: match.index,
-      marker: (match[1] ?? '').replace(/[ \t]+/gu, ' ').trim(),
-      quoted: (quoted[next]?.[0] ?? Number.POSITIVE_INFINITY) < match.index,
-    };
-  });
-}
-
 /**
- * Name each heading as an entry: a § is qualified by the article or annex heading before it
- * (`Artikel 25 § 39`) so names stay unique across a bill that amends many laws, and any
- * residual collision gets a ` (n)` suffix.
+ * Name each heading by its marker, a § qualified by the article or annex heading before it
+ * (`Artikel 25 § 39`) so names stay apart across a bill that amends many laws.
  */
-function nameHeadings(marks: readonly HeadingMark[]): (HeadingMark & { readonly name: string })[] {
-  const counts = new Map<string, number>();
+function qualifyHeadings(marks: readonly HeadingMark[]): NamedMark[] {
   let container = '';
-  return marks.map((mark) => {
-    const isContainer = /^(?:Art|Anlage)/iu.test(mark.marker);
-    if (isContainer) container = mark.marker;
-    const name = !isContainer && container !== '' ? `${container} ${mark.marker}` : mark.marker;
-    const seen = (counts.get(name) ?? 0) + 1;
-    counts.set(name, seen);
-    return { ...mark, name: seen > 1 ? `${name} (${seen})` : name };
+  return marks.map(({ index, marker, quoted }) => {
+    // A marker opens with § or with an Artikel, Art., or Anlage marker in either case.
+    const isContainer = !marker.startsWith('§');
+    if (isContainer) container = marker;
+    const name = !isContainer && container !== '' ? `${container} ${marker}` : marker;
+    return { index, name, quoted };
   });
 }
 
 /**
- * Segment rendered document text into its §/Artikel/Anlage sections. Each heading starts a
- * section running to the next heading; text before the first heading becomes `Präambel`.
- * A heading inside a „…“ quotation — the replacement text an amending act quotes, new
- * articles and §§ included — is part of the section that quotes it, not a section of its own.
- * Sections are named by {@link nameHeadings}. Returns `[]` when the text carries no structural
- * headings outside quotations (e.g. a raw html/xml rendition) — the caller reads that as
- * "nothing to outline".
+ * Append `suffix(n)` to the n-th occurrence of each name, from the second on, so every entry
+ * carries a name of its own. Where that suffixed name is one an entry already carries — a heading
+ * reading `Allgemeines [2]` with `Allgemeines` repeated before it — n counts on past it; every
+ * name is taken before numbering starts, so a numbered name never takes one an entry further
+ * down carries. A marker carries no suffix, so marker names number exactly as they always have.
+ * Each name's count resumes where its last search stopped, which keeps the pass linear.
+ */
+function numberRepeats<T extends { readonly name: string }>(
+  items: readonly T[],
+  suffix: (n: number) => string,
+): T[] {
+  const taken = new Set(items.map((item) => item.name));
+  const counts = new Map<string, number>();
+  return items.map((item) => {
+    const last = counts.get(item.name);
+    if (last === undefined) {
+      counts.set(item.name, 1);
+      return item;
+    }
+    let n = last + 1;
+    let name = `${item.name}${suffix(n)}`;
+    while (taken.has(name)) {
+      n += 1;
+      name = `${item.name}${suffix(n)}`;
+    }
+    taken.add(name);
+    counts.set(item.name, n);
+    return { ...item, name };
+  });
+}
+
+/**
+ * The headings that open entries, named. A heading repeating the name of the entry heading
+ * right before it continues that entry: a translation prints each heading in German and then
+ * in English, interleaving the two languages paragraph by paragraph, so the repeat is the same
+ * provision and a split would leave each half a fragment. A name repeated further apart takes
+ * ` [n]`, n counting its entries; a marker holds no bracket, so that name is never another
+ * entry's. Brackets, because Austrian citation reads `§ 1 (2)` as § 1 Abs. 2.
+ */
+function entryHeadings(marks: readonly HeadingMark[]): NamedMark[] {
+  const named = qualifyHeadings(marks);
+  return numberRepeats(
+    named.filter((mark, i) => mark.name !== named[i - 1]?.name),
+    (n) => ` [${n}]`,
+  );
+}
+
+/**
+ * The names outlines listed before 0.6.3, which read every marker heading whatever followed the
+ * marker, read no indented heading, and suffixed every repeated name ` (n)` —
+ * {@link quotedSpans} and {@link formerEntries} answer them.
+ */
+function formerNames(marks: readonly HeadingMark[]): NamedMark[] {
+  return numberRepeats(qualifyHeadings(marks.filter((mark) => !mark.indented)), (n) => ` (${n})`);
+}
+
+/**
+ * Segment rendered document text into its §/Artikel/Anlage sections. Each section heading — a
+ * marker heading the heading-shape rule ({@link isStatutory}) reads as one — starts a section
+ * running to the next; text before the first becomes `Präambel`. A heading inside a „…“
+ * quotation — the replacement text an amending act quotes, new articles and §§ included — is part
+ * of the section that quotes it, not a section of its own. Sections are named, and a translation's
+ * second-language headings merged into the sections they repeat, by {@link entryHeadings}.
+ * Returns `[]` when the text carries no section heading outside quotations (e.g. a raw html/xml
+ * rendition) — the caller reads that as "nothing to outline".
  */
 export function segmentDocument(text: string): DocumentSection[] {
-  const marks = nameHeadings(headingMarks(text).filter((mark) => !mark.quoted));
+  return entriesOf(text, markSpans(text, sectionHeadings(scanHeadings(text))), 'section');
+}
+
+/** The headings that open a document's §/Artikel/Anlage sections, named. */
+function sectionHeadings(scan: HeadingScan): NamedMark[] {
+  return entryHeadings(scan.marks.filter((mark) => mark.statutory && !mark.quoted));
+}
+
+/** An entry's name and the code-unit span of its text. */
+interface EntrySpan {
+  readonly end: number;
+  readonly name: string;
+  readonly start: number;
+}
+
+/** Slice `text` into the entries `spans` mark out, each of `kind`. */
+function entriesOf(
+  text: string,
+  spans: readonly EntrySpan[],
+  kind: DocumentSection['kind'],
+): DocumentSection[] {
+  return spans.map(({ name, start, end }) => {
+    const slice = text.slice(start, end);
+    return { kind, name, text: slice, bytes: utf8Length(slice) };
+  });
+}
+
+/**
+ * The span each mark opens, running to the next mark, under the mark's name; text before the
+ * first mark is a `Präambel` span unless it is blank.
+ */
+function markSpans(
+  text: string,
+  marks: readonly { readonly index: number; readonly name: string }[],
+): EntrySpan[] {
   const firstMark = marks[0];
   if (firstMark === undefined) return [];
+  const spans = marks.map((mark, i) => ({
+    name: mark.name,
+    start: mark.index,
+    end: marks[i + 1]?.index ?? text.length,
+  }));
+  return text.slice(0, firstMark.index).trim() !== ''
+    ? [{ name: 'Präambel', start: 0, end: firstMark.index }, ...spans]
+    : spans;
+}
 
-  const encoder = new TextEncoder();
-  const section = (name: string, slice: string): DocumentSection => ({
-    kind: 'section',
-    name,
-    text: slice,
-    bytes: encoder.encode(slice).length,
+/** Where each entry sits in `text`: entries tile it from the first one's offset to its end. */
+function entrySpans(text: string, entries: readonly DocumentSection[]): EntrySpan[] {
+  let cursor = text.length - entries.reduce((sum, entry) => sum + entry.text.length, 0);
+  return entries.map(({ name, text: slice }) => {
+    const start = cursor;
+    cursor += slice.length;
+    return { name, start, end: cursor };
   });
-  const preamble = text.slice(0, firstMark.index);
-  return [
-    ...(preamble.trim() !== '' ? [section('Präambel', preamble)] : []),
-    ...marks.map((mark, i) =>
-      section(mark.name, text.slice(mark.index, marks[i + 1]?.index ?? text.length)),
-    ),
-  ];
+}
+
+/**
+ * The entries 0.6.2's outline listed, with the span each selected, so a `sections:[…]` name
+ * copied from that outline still returns the same passage: its sections — marker headings outside
+ * quotations, named by {@link formerNames} — where there were at least two, else the byte windows
+ * of a markdown rendition, cut only when a `wanted` name is shaped as one ({@link WINDOW_NAME}).
+ * A lone marker heading was never an entry of that outline, so it answers nothing.
+ */
+function formerEntries(
+  text: string,
+  format: DocumentFormat,
+  scan: HeadingScan,
+  wanted: ReadonlySet<string>,
+): EntrySpan[] {
+  const sections = markSpans(text, formerNames(scan.marks.filter((mark) => !mark.quoted)));
+  if (sections.length >= 2) return sections;
+  if (format !== 'markdown' || ![...wanted].some((name) => WINDOW_NAME.test(name))) return [];
+  return entrySpans(text, windowDocument(text, OUTLINE_BUDGET_BYTES));
 }
 
 /**
@@ -988,11 +1242,18 @@ function quotationClose(text: string, from: number, limit: number): number {
  * no heading were quoted — the name an outline listed it under before quotations were read
  * (0.6.1 and earlier) — so a `sections:[…]` name copied from such an outline still selects its
  * passage. Each passage runs from its heading to the next heading, quoted or not, or to the “
- * closing the innermost quotation open at the heading, whichever comes first. Each scan stops
- * at the next heading, so the whole pass reads the text once.
+ * closing the innermost quotation open at the heading, whichever comes first. Headings are read
+ * as 0.6.1 read them — every marker heading, whatever follows the marker — so an indented one
+ * neither names nor ends a passage. Each scan stops at the next heading, so the whole pass reads
+ * the text once.
  */
 export function quotedHeadings(text: string): QuotedHeading[] {
-  const marks = nameHeadings(headingMarks(text));
+  return quotedSpans(text, scanHeadings(text));
+}
+
+/** {@link quotedHeadings} over a scan already read. */
+function quotedSpans(text: string, scan: HeadingScan): QuotedHeading[] {
+  const marks = formerNames(scan.marks);
   return marks.flatMap((mark, i) => {
     if (!mark.quoted) return [];
     const limit = marks[i + 1]?.index ?? text.length;
@@ -1001,11 +1262,15 @@ export function quotedHeadings(text: string): QuotedHeading[] {
 }
 
 /**
- * Shape of a window name. `Part n of N` is the one entry name {@link segmentDocument} can
- * never produce — a section name always opens with a §/Artikel/Anlage marker — so it also
- * identifies a roster's kind on a surface that carries only names and byte sizes.
+ * Shape of a window name. A section name always opens with a §/Artikel/Anlage marker and a
+ * heading roster names the parts of an entry `<heading> (Part n of N)`, so a bare `Part n of N`
+ * identifies a window roster on a surface that carries only names and byte sizes. Only a
+ * heading whose own text reads `Part n of N` could carry one too; no RIS rendition measured does.
  */
 const WINDOW_NAME = /^Part \d+ of \d+$/u;
+
+/** Shape of the name of a part a heading roster cuts an over-budget entry into. */
+const PART_NAME = / \(Part \d+ of \d+\)$/u;
 
 /**
  * Cut rendered document text into near-even windows snapped to line boundaries, named
@@ -1031,15 +1296,12 @@ const WINDOW_NAME = /^Part \d+ of \d+$/u;
  * input, so nothing is dropped or double-counted.
  */
 export function windowDocument(text: string, budget: number): DocumentSection[] {
-  const encoder = new TextEncoder();
-  const total = encoder.encode(text).length;
+  const total = utf8Length(text);
   if (total <= budget) return [];
 
   const lines = text.split('\n');
   if (lines.length < 2) return []; // no line break to cut on
-  const lineBytes = lines.map(
-    (line, i) => encoder.encode(line).length + (i === lines.length - 1 ? 0 : 1),
-  );
+  const lineBytes = lines.map((line, i) => utf8Length(line) + (i === lines.length - 1 ? 0 : 1));
 
   /** Line-index boundaries of `count` runs, each targeting an even share of what is left. */
   const cut = (count: number): number[] => {
@@ -1090,26 +1352,86 @@ export function windowDocument(text: string, budget: number): DocumentSection[] 
     kind: 'window' as const,
     name: `Part ${i + 1} of ${slices.length}`,
     text: slice,
-    bytes: encoder.encode(slice).length,
+    bytes: utf8Length(slice),
   }));
 }
 
 /**
- * The one roster of what a caller can address in a rendition — §/Artikel/Anlage sections
- * where the markdown carries at least two of them, else the byte windows an over-budget
- * document is cut into. Both the outline and the `sections:[…]` selector resolve through
- * here, so every entry the outline advertises is retrievable by name.
+ * The roster of a document addressed by its own headings: every heading outside a quotation that
+ * has text, named by it as the markdown carries it, a heading repeating the one before continuing
+ * its entry as {@link entryHeadings} merges a translation's twins, after a `Präambel` for text
+ * before the first. A heading inside a „…“ quotation stays in the entry quoting it. Names are
+ * numbered ` [n]` where they repeat further down, `Präambel` among them, so a heading reading
+ * `Präambel` is `Präambel [2]` after a preamble. An entry over the budget is cut by
+ * {@link windowDocument} into parts named `<name> (Part n of N)`, since one heading can hold
+ * most of a document — a VfGH decision's `Begründung` runs to 185 KB.
+ * Returns `[]` where fewer than two entries open at a heading.
+ */
+function headingRoster(text: string, headings: readonly Heading[]): DocumentSection[] {
+  const named: { index: number; name: string }[] = [];
+  for (const { index, quoted, text: name } of headings) {
+    if (!quoted && name !== '' && name !== named.at(-1)?.name) named.push({ index, name });
+  }
+  if (named.length < 2) return [];
+  const spans = numberRepeats(markSpans(text, named), (n) => ` [${n}]`);
+  const roster: DocumentSection[] = [];
+  for (const entry of entriesOf(text, spans, 'heading')) {
+    const parts =
+      entry.bytes > OUTLINE_BUDGET_BYTES ? windowDocument(entry.text, OUTLINE_BUDGET_BYTES) : [];
+    if (parts.length === 0) roster.push(entry);
+    for (const part of parts) {
+      roster.push({ ...part, kind: 'heading', name: `${entry.name} (${part.name})` });
+    }
+  }
+  return roster;
+}
+
+/**
+ * The one roster of what a caller can address in a rendition, by the first rule that yields at
+ * least two entries:
  *
- * Markdown only. `html` and `xml` are byte-identical passthroughs of the published artifact
- * and a mid-document slice of either is not well-formed, so they are never addressed in
- * pieces: whole under the budget, a `kind: link` result pointing at `content_urls` over it.
+ * 1. §/Artikel/Anlage sections, a `Präambel` counted — 0.6.2 listed one section and its
+ *    preamble, and a consolidated treaty is often just that, so a heading roster there would
+ *    shadow the section's name with an entry holding its heading line alone;
+ * 2. over the budget, markdown's own headings ({@link headingRoster}) — a draft's Erläuterungen
+ *    (`Zu Z 10 (§ 14 Abs. 3 EU-JZG)`), a decision's `Spruch` and `Begründung`;
+ * 3. the byte windows an over-budget markdown document is cut into.
+ *
+ * Both the outline and the `sections:[…]` selector resolve through here, so every entry the
+ * outline advertises is retrievable by name. Headings name a roster only over the budget: under
+ * it the document returns whole, and a `sections:[…]` selector on it keeps reading what it read
+ * before. Text extracted from a PDF (`textSource: 'pdf'`) is plain text, so a line in it opening
+ * with `#` is no heading and rule 2 never reads one.
+ *
+ * Markdown only, past rule 1. `html` and `xml` are byte-identical passthroughs of the
+ * published artifact and a mid-document slice of either is not well-formed, so they are never
+ * addressed in pieces: whole under the budget, a `kind: link` result pointing at `content_urls`
+ * over it.
  *
  * The two-entry floor matches `outlineOnOverflow`'s own short-circuit: an outline whose only
  * possible `sections` argument returns the same bytes costs a round-trip and buys nothing.
  */
-export function addressableSections(text: string, format: DocumentFormat): DocumentSection[] {
-  const sections = segmentDocument(text);
-  if (sections.length >= 2) return sections;
+export function addressableSections(
+  text: string,
+  format: DocumentFormat,
+  textSource?: TextSource,
+): DocumentSection[] {
+  return rosterOf(text, format, textSource, scanHeadings(text));
+}
+
+/** {@link addressableSections} over a scan already read. */
+function rosterOf(
+  text: string,
+  format: DocumentFormat,
+  textSource: TextSource | undefined,
+  scan: HeadingScan,
+): DocumentSection[] {
+  const spans = markSpans(text, sectionHeadings(scan));
+  if (spans.length >= 2) return entriesOf(text, spans, 'section');
+  if (format === 'markdown' && textSource !== 'pdf' && utf8Length(text) > OUTLINE_BUDGET_BYTES) {
+    const headings = headingRoster(text, scan.headings);
+    if (headings.length > 0) return headings;
+  }
   return format === 'markdown' ? windowDocument(text, OUTLINE_BUDGET_BYTES) : [];
 }
 
@@ -1120,24 +1442,39 @@ export interface QuotedPick {
   readonly within: string | undefined;
 }
 
+/** A requested name that selected the passage 0.6.2's outline listed it for ({@link formerEntries}). */
+export interface FormerPick {
+  /** The roster entries the passage overlaps, in document order; `[]` when the document has no roster. */
+  readonly entries: string[];
+  readonly name: string;
+}
+
 /** Outcome of resolving a `sections:[…]` selector against a rendered document. */
 export interface SectionSelection {
   /**
    * The document's whole entry roster — what the caller can re-pick from. Sections come
-   * largest first; windows keep document order (see {@link outlineDocument}).
+   * largest first; headings and windows keep document order (see {@link outlineDocument}).
    */
   readonly available: SectionMeta[];
-  /** Requested names no entry carries that selected a quoted heading's passage, in document order. */
-  readonly quoted: QuotedPick[];
+  /** Requested names no entry carries that 0.6.2's outline listed, in document order. */
+  readonly former: FormerPick[];
   /**
-   * Text of the matched entries and quoted passages, in document order and each byte once;
-   * `''` when none matched.
+   * Requested names no entry or former entry carries that selected a quoted heading's passage,
+   * in document order.
+   */
+  readonly quoted: QuotedPick[];
+  /** The kind of entry `available` lists ({@link DocumentSection}); `undefined` when it is empty. */
+  readonly roster: DocumentSection['kind'] | undefined;
+  /**
+   * Text of the matched entries and former and quoted passages, in document order and each byte
+   * once; `''` when none matched.
    */
   readonly text: string;
-  /** Requested names that matched neither an entry nor a quoted heading, in the order requested. */
+  /**
+   * Requested names that matched no entry, former entry, or quoted heading, in the order
+   * requested.
+   */
   readonly unmatched: string[];
-  /** Whether `available` lists byte windows rather than §/Artikel/Anlage sections. */
-  readonly windowed: boolean;
 }
 
 /**
@@ -1145,47 +1482,64 @@ export interface SectionSelection {
  * counterpart to the outline, resolving through the same {@link addressableSections} roster
  * so every advertised name retrieves. The handler re-fetches the document (the upstream query
  * is deterministic, so it reproduces the same text) and slices it to the requested entries.
- * A name no entry carries that names a quoted heading the way an outline did before quotations
- * were read selects that heading's passage instead; an entry's name always wins. Reports the
- * unmatched names and the full roster alongside the matched text so the handler can disclose a
- * mismatch instead of silently returning something the caller didn't ask for.
+ * A name no entry carries that an earlier outline listed selects the passage it did: an entry
+ * of 0.6.2's outline ({@link formerEntries}), else a quoted heading under the name outlines gave
+ * it before quotations were read ({@link quotedHeadings}). An entry's name always wins, and a
+ * 0.6.2 entry wins over a quoted heading, as it did in 0.6.2. Reports the unmatched names and
+ * the full roster alongside the matched text so the handler can disclose a mismatch instead of
+ * silently returning something the caller didn't ask for.
  */
 export function selectDocumentSections(
   text: string,
   want: readonly string[],
   format: DocumentFormat,
+  textSource?: TextSource,
 ): SectionSelection {
-  const sections = addressableSections(text, format);
-  const windowed = sections[0]?.kind === 'window';
-  // Entries tile the text from the first one's offset to its end.
-  let cursor = text.length - sections.reduce((sum, section) => sum + section.text.length, 0);
-  const entries = sections.map(({ name, text: slice }) => {
-    const start = cursor;
-    cursor += slice.length;
-    return { name, start, end: cursor };
-  });
+  const scan = scanHeadings(text);
+  const sections = rosterOf(text, format, textSource, scan);
+  const roster = sections[0]?.kind;
+  const entries = entrySpans(text, sections);
   const names = new Set(sections.map((section) => section.name));
   const wanted = new Set(want);
   const requested = [...wanted];
   const missing = new Set(requested.filter((name) => !names.has(name)));
-  const passages =
-    missing.size > 0 ? quotedHeadings(text).filter((heading) => missing.has(heading.name)) : [];
+
+  const formerPassages =
+    missing.size > 0
+      ? formerEntries(text, format, scan, missing).filter((entry) => missing.has(entry.name))
+      : [];
+  let first = 0; // the first entry that does not end before the passage being placed
+  const former = formerPassages.map(({ name, start, end }) => {
+    while ((entries[first]?.end ?? Number.POSITIVE_INFINITY) <= start) first += 1;
+    let last = first; // the first entry that starts at or after the passage's end
+    while ((entries[last]?.start ?? Number.POSITIVE_INFINITY) < end) last += 1;
+    return { name, entries: entries.slice(first, last).map((entry) => entry.name) };
+  });
+  const formerNamed = new Set(formerPassages.map((passage) => passage.name));
+  const stillMissing = new Set([...missing].filter((name) => !formerNamed.has(name)));
+
+  const quotedPassages =
+    stillMissing.size > 0
+      ? quotedSpans(text, scan).filter((heading) => stillMissing.has(heading.name))
+      : [];
   let holder = 0;
-  const quoted = passages.map(({ name, start }) => {
+  const quoted = quotedPassages.map(({ name, start }) => {
     while ((entries[holder]?.end ?? Number.POSITIVE_INFINITY) <= start) holder += 1;
     return { name, within: entries[holder]?.name };
   });
-  const resolved = new Set(passages.map((passage) => passage.name));
+  const quotedNamed = new Set(quotedPassages.map((passage) => passage.name));
 
   // No separator: every entry is a contiguous slice that already carries the line break ending
   // it, so a multi-entry selection reassembles the source byte for byte and its size is the sum
   // of the byte sizes the outline advertised. Inserting one would put bytes on the wire that are
   // not in the document — enough, in a table-heavy RIS body, to split a table at the seam and
-  // orphan its rows from their header row. A quoted passage inside a selected entry is already
-  // in its text, so the spans are merged rather than concatenated.
-  const spans = [...entries.filter((entry) => wanted.has(entry.name)), ...passages].sort(
-    (a, b) => a.start - b.start,
-  );
+  // orphan its rows from their header row. A former or quoted passage overlapping a selected
+  // entry is already in its text, so the spans are merged rather than concatenated.
+  const spans = [
+    ...entries.filter((entry) => wanted.has(entry.name)),
+    ...formerPassages,
+    ...quotedPassages,
+  ].sort((a, b) => a.start - b.start);
   let reach = 0;
   const pieces: string[] = [];
   for (const { start, end } of spans) {
@@ -1196,14 +1550,16 @@ export function selectDocumentSections(
 
   const available = sections.map(({ name, bytes }) => ({ name, bytes }));
   // Same split as the outline's: a section roster is a menu, so largest first puts the
-  // substantial units on top; a window roster is a reading sequence and keeps document order.
-  if (!windowed) available.sort((a, b) => b.bytes - a.bytes);
+  // substantial units on top; a heading or window roster is a reading sequence and keeps
+  // document order.
+  if (roster === 'section') available.sort((a, b) => b.bytes - a.bytes);
   return {
     available,
+    former,
     quoted,
+    roster,
     text: pieces.join(''),
-    unmatched: requested.filter((name) => missing.has(name) && !resolved.has(name)),
-    windowed,
+    unmatched: requested.filter((name) => stillMissing.has(name) && !quotedNamed.has(name)),
   };
 }
 
@@ -1231,6 +1587,16 @@ function quoteNames(names: readonly string[]): string {
 }
 
 /**
+ * Quote roster entry names for a notice, whole: each is a name the caller copies into
+ * `sections:[…]`, so a shortened one would select nothing — and a heading roster's names run
+ * past {@link QUOTED_NAME_MAX}. They come from the document, and the trailer escapes them as it
+ * does every notice.
+ */
+function quoteEntries(names: readonly string[]): string {
+  return names.map((name) => `"${name}"`).join(', ');
+}
+
+/**
  * The notice for names that selected a quoted heading's passage: each name, the entry quoting
  * it, where the passage ends, and where to read it in context. A document has a roster for
  * every pick or for none.
@@ -1241,7 +1607,7 @@ function quotedPassageNotice(picks: readonly QuotedPick[]): string {
     .map(({ name, within }) =>
       within === undefined
         ? quoteNames([name])
-        : `${quoteNames([name])} (in ${quoteNames([within])})`,
+        : `${quoteNames([name])} (in ${quoteEntries([within])})`,
     )
     .join(', ');
   const headings = `${one ? 'a heading' : 'headings'} inside quoted replacement text`;
@@ -1252,6 +1618,34 @@ function quotedPassageNotice(picks: readonly QuotedPick[]): string {
 }
 
 /**
+ * The notice for names 0.6.2's outline listed that this one does not: each name, the entries
+ * now holding its passage, and that it returns the passage it selected then. Where a name
+ * carries a ` (n)` suffix the notice adds that it numbered a repeated heading, since Austrian
+ * citation reads `§ 1 (2)` as § 1 Abs. 2. A document has a roster for every pick or for none.
+ */
+function formerNameNotice(picks: readonly FormerPick[]): string {
+  const one = picks.length === 1;
+  const list = picks
+    .map(({ name, entries }) =>
+      entries.length === 0
+        ? quoteNames([name])
+        : `${quoteNames([name])} (now in ${quoteEntries(entries)})`,
+    )
+    .join(', ');
+  const listed = one
+    ? 'a name an earlier outline of this document listed'
+    : 'names an earlier outline of this document listed';
+  const passage = `so ${one ? 'it returns' : 'each returns'} the passage that name selected then.`;
+  const numbered = picks.some(({ name }) => / \(\d+\)$/u.test(name))
+    ? ' A (n) suffix in an earlier outline numbered a repeated heading, never an Absatz.'
+    : '';
+  const held = picks.length === 1 && picks[0]?.entries.length === 1 ? 'entry' : 'entries';
+  return picks[0]?.entries.length === 0
+    ? `${list}: ${listed}, in a document with no outline entries now, ${passage} Re-call without sections:[…] for the whole document.${numbered}`
+    : `${list}: ${listed}, not ${one ? 'an entry' : 'entries'} of this one, ${passage} Select the ${held} in parentheses for the text around ${one ? 'it' : 'each'}.${numbered}`;
+}
+
+/**
  * Apply the outline-on-overflow contract to rendered document text: whole under the byte
  * budget (or with fewer than two addressable entries), else an outline of `roster`. The
  * caller passes the roster it already resolved through {@link addressableSections}, so the
@@ -1259,9 +1653,10 @@ function quotedPassageNotice(picks: readonly QuotedPick[]): string {
  * builder is caller-specific (each points at its own re-call).
  *
  * `outlineOnOverflow` sorts entries largest first and offers no opt-out. That reads as a menu
- * for a section roster, where the names say what each entry is. A window roster is a reading
- * sequence, and a caller that walks `sections` in array order — the obvious way to read one
- * — would take the document out of order, so document order is restored for it here.
+ * for a section roster, where the names say what each entry is. A heading or window roster is a
+ * reading sequence — notes follow the order of the items they explain, and an entry's parts
+ * follow each other — and a caller that walks `sections` in array order, the obvious way to
+ * read one, would take the document out of order, so document order is restored for it here.
  */
 export function outlineDocument(
   text: string,
@@ -1276,7 +1671,7 @@ export function outlineDocument(
       notice,
     },
   );
-  if (decision.kind === 'full' || roster[0]?.kind !== 'window') return decision;
+  if (decision.kind === 'full' || roster[0]?.kind === 'section') return decision;
   const order = new Map(roster.map((entry, i) => [entry.name, i] as const));
   return {
     ...decision,
@@ -1286,30 +1681,42 @@ export function outlineDocument(
   };
 }
 
-/** Name the three largest sections, quoted, as examples for a re-call notice. */
+/** Name the first three sections of an outline, quoted, as examples for a re-call notice. */
 export function exampleSectionNames(sections: readonly SectionMeta[]): string {
-  return sections
-    .slice(0, 3)
-    .map((section) => `"${section.name}"`)
-    .join(', ');
+  return quoteEntries(sections.slice(0, 3).map((section) => section.name));
+}
+
+/**
+ * How a roster of a document's own headings ({@link headingRoster}) is laid out, for a notice:
+ * its entry count and order, and, where an entry was over the budget, how it was cut.
+ */
+export function headingRosterLayout(roster: readonly DocumentSection[]): string {
+  const parts = roster.some((entry) => PART_NAME.test(entry.name))
+    ? `; an entry over the ${OUTLINE_BUDGET_BYTES}-byte budget is cut at line breaks into parts named "<heading> (Part n of N)", which can open mid-sentence`
+    : '';
+  return `${roster.length} entries for its own headings, in document order${parts}`;
 }
 
 /**
  * Render an outline — the roster the agent picks from — to markdown. Shared by the tool's
  * `format()` (as a content block) and the resource (as its body), so both client surfaces
- * list identical entries. A roster is all sections or all windows ({@link addressableSections}
- * never mixes them), and the heading names which, since this surface carries only names and
- * byte sizes: windows are a reading sequence listed in document order, sections a menu listed
- * largest first. Deliberately says nothing about *why* the outline was returned: the tool
- * emits one both on a byte overflow and on an unmatched `sections` selector, and the
- * accompanying notice is what separates the two.
+ * list identical entries. A roster is of one kind ({@link addressableSections} never mixes
+ * them), and the heading names windows apart from the rest, since this surface carries only
+ * names and byte sizes: windows are a reading sequence listed in document order; sections a
+ * menu listed largest first; a document's own headings, listed in document order, read as
+ * sections here, and the notice beside the outline states their order. Each name is a code span
+ * sized past its longest backtick run, since a heading's text is a name. Deliberately says
+ * nothing about *why* the outline was returned: the tool emits one both on a byte overflow and
+ * on an unmatched `sections` selector, and the accompanying notice is what separates the two.
  */
 export function renderOutlineSections(sections: readonly SectionMeta[]): string {
   return [
     WINDOW_NAME.test(sections[0]?.name ?? '')
       ? `**${sections.length} windows** (retrieve by name, in this order):`
       : `**${sections.length} sections** (retrieve by name):`,
-    ...sections.map((section) => `- \`${section.name}\` — ${section.bytes} bytes`),
+    ...sections.map(
+      (section) => `- ${markdown().inlineCode(section.name).build()} — ${section.bytes} bytes`,
+    ),
   ].join('\n');
 }
 
@@ -1466,7 +1873,7 @@ const ContentUrlsSchema = z
 export const risGetDocument = tool('ris_get_document', {
   title: 'Get RIS Document',
   description:
-    'Fetch one RIS document’s full text or its rendition URLs, with explicit binding status and the amtssigniert authentic PDF surfaced wherever it exists. Address the document exactly one of two ways: document_number plus application (both copied verbatim from a ris_search_* or ris_lookup_citation result), or a document_url — a record’s own document_url or eli (an ELI or Dokument.wxe web view, read for the document it names without fetching the link), one of its content_urls, or, for a draft’s companion documents (Erläuterungen, Textgegenüberstellung, WFA, cover letter, annexes), a ris_search_drafts record’s materials[].url, which is the only route to them. format: markdown (default — the HTML rendition converted to markdown, or the PDF’s extracted text where a PDF is the only rendition), html (raw HTML rendition), xml (the RIS Nutzdaten XML), or urls_only (no fetch — every rendition URL, including the Authentisch PDF). Format availability varies by application and the tool degrades explicitly, never silently: consolidated law, gazettes, case law, drafts, and most sectoral collections carry full text; district and municipal promulgations and court rules (Bvb, GrA, KmGer) publish only the signed authentic PDF; party-transparency decisions and council minutes (Upts, Mrp) are PDF-only; the 1848–1940 imperial gazettes (BgblAlt) are metadata-only. Where a PDF is the only rendition — those PDF-only and authentic-PDF-only applications, and a draft companion filed with no html twin — markdown returns the text extracted from it (text_source: pdf, a "--- Page N of M ---" line before each page, a notice naming the PDF); for an authentic application the signed PDF stays the binding artifact to cite. html and xml there, every format on BgblAlt, and a PDF whose text cannot be extracted (a scan with no text layer — no OCR is performed — or an oversized, unreadable, or unreachable file) return a format_unavailable notice with the usable URL, not an error. Every result carries binding_status; only authentic (amtssigniert) publications are legally binding. This tool returns content, not fresh metadata — the metadata rides the search/lookup step that produced the document number. When the markdown text overflows the 40,000-byte budget the tool returns an outline (kind: outline) instead of truncating: the document’s §/Artikel/Anlage sections where it carries at least two such headings, otherwise contiguous byte windows named Part 1 of N … Part N of N covering the whole text and listed in document order. Re-call with sections:[…] naming outline entries to retrieve just those; a name matching nothing returns the outline again with a notice rather than the whole document. Windows are cut at line breaks, not at sentence or § boundaries, so one can open mid-sentence — read them in order and pull the neighbour when a passage straddles a cut. Raw html and xml renditions are never sliced: at or under the 40,000-byte budget they return whole; over it the result is kind: link — no text, truncated: true, the full byte_size, and content_urls, whose html or xml entry fetches the whole artifact in one GET. Every HTML rendition opens with a 40–70 KB stylesheet, so html practically always returns kind: link — read with markdown, parse with xml, and fetch content_urls.html for the authentic markup. Markdown drops the screen-reader expansions RIS ships alongside each abbreviated citation, keeping the visible citation form, and prints each Absatz, Ziffer, and litera under its own statutory label — (1a), 2., b) — with no generated list number in front; raw html/xml renditions are returned exactly as published.',
+    'Fetch one RIS document’s full text or its rendition URLs, with explicit binding status and the amtssigniert authentic PDF surfaced wherever it exists. Address the document exactly one of two ways: document_number plus application (both copied verbatim from a ris_search_* or ris_lookup_citation result), or a document_url — a record’s own document_url or eli (an ELI or Dokument.wxe web view, read for the document it names without fetching the link), one of its content_urls, or, for a draft’s companion documents (Erläuterungen, Textgegenüberstellung, WFA, cover letter, annexes), a ris_search_drafts record’s materials[].url, which is the only route to them. format: markdown (default — the HTML rendition converted to markdown, or the PDF’s extracted text where a PDF is the only rendition), html (raw HTML rendition), xml (the RIS Nutzdaten XML), or urls_only (no fetch — every rendition URL, including the Authentisch PDF). Format availability varies by application and the tool degrades explicitly, never silently: consolidated law, gazettes, case law, drafts, and most sectoral collections carry full text; district and municipal promulgations and court rules (Bvb, GrA, KmGer) publish only the signed authentic PDF; party-transparency decisions and council minutes (Upts, Mrp) are PDF-only; the 1848–1940 imperial gazettes (BgblAlt) are metadata-only. Where a PDF is the only rendition — those PDF-only and authentic-PDF-only applications, and a draft companion filed with no html twin — markdown returns the text extracted from it (text_source: pdf, a "--- Page N of M ---" line before each page, a notice naming the PDF); for an authentic application the signed PDF stays the binding artifact to cite. html and xml there, every format on BgblAlt, and a PDF whose text cannot be extracted (a scan with no text layer — no OCR is performed — or an oversized, unreadable, or unreachable file) return a format_unavailable notice with the usable URL, not an error. Every result carries binding_status; only authentic (amtssigniert) publications are legally binding. This tool returns content, not fresh metadata — the metadata rides the search/lookup step that produced the document number. When the markdown text overflows the 40,000-byte budget the tool returns an outline (kind: outline) instead of truncating: the document’s §/Artikel/Anlage sections, with text before the first as a Präambel, where that makes at least two entries, listed largest first; otherwise its own headings in document order — a draft’s Erläuterungen by its notes (Zu Z 10 (§ 14 Abs. 3 EU-JZG)), a decision by Spruch and Begründung — with an entry over the budget cut into parts named "<heading> (Part 1 of 2)"; and where it has fewer than two headings, contiguous byte windows named Part 1 of N … Part N of N covering the whole text, in document order. Re-call with sections:[…] naming outline entries to retrieve just those; a name matching nothing returns the outline again with a notice rather than the whole document. Windows and parts are cut at line breaks, not at sentence or § boundaries, so one can open mid-sentence — read them in order and pull the neighbour when a passage straddles a cut. Raw html and xml renditions are never sliced: at or under the 40,000-byte budget they return whole; over it the result is kind: link — no text, truncated: true, the full byte_size, and content_urls, whose html or xml entry fetches the whole artifact in one GET. Every HTML rendition opens with a 40–70 KB stylesheet, so html practically always returns kind: link — read with markdown, parse with xml, and fetch content_urls.html for the authentic markup. Markdown drops the screen-reader expansions RIS ships alongside each abbreviated citation, keeping the visible citation form, and prints each Absatz, Ziffer, and litera under its own statutory label — (1a), 2., b) — with no generated list number in front; raw html/xml renditions are returned exactly as published.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     document_number: z
@@ -1497,7 +1904,7 @@ export const risGetDocument = tool('ris_get_document', {
       .array(z.string())
       .optional()
       .describe(
-        'Entry names to retrieve, each copied verbatim from a prior outline response (kind: outline) — §/Artikel/Anlage section names, or window names of the form "Part 2 of 6". Omit for the full document, which returns an outline instead when the markdown overflows the 40,000-byte budget. A name that matches no entry is never silently ignored: one naming a heading inside quoted replacement text (an amending act’s „…“ wording, which stays inside the entry quoting it) returns that heading’s passage with a notice naming the entry; otherwise a total miss returns the outline (kind: outline) with a notice, a partial miss returns the matched entries with a notice naming others to pick from. Applies to markdown only. html and xml are never sliced — the selector is ignored with a notice, and they return whole under the 40,000-byte budget and as kind: link over it; urls_only carries no text to select from.',
+        'Entry names to retrieve, each copied verbatim from a prior outline response (kind: outline) — §/Artikel/Anlage section names, a document’s own heading names (a part of one ends " (Part 1 of 2)"), or window names of the form "Part 2 of 6". Omit for the full document, which returns an outline instead when the markdown overflows the 40,000-byte budget. A name that matches no entry is never silently ignored: one an earlier outline of the document listed (a "§ 1 (2)" before a translation’s German and English headings shared one entry, a "Part 2 of 3" window before the document was outlined by its own headings) returns the passage it returned then, with a notice naming the entries now holding it; one naming a heading inside quoted replacement text (an amending act’s „…“ wording, which stays inside the entry quoting it) returns that heading’s passage with a notice naming the entry; otherwise a total miss returns the outline (kind: outline) with a notice, a partial miss returns the matched entries with a notice naming others to pick from. Applies to markdown only. html and xml are never sliced — the selector is ignored with a notice, and they return whole under the 40,000-byte budget and as kind: link over it; urls_only carries no text to select from.',
       ),
   }),
   output: z.object({
@@ -1536,12 +1943,12 @@ export const risGetDocument = tool('ris_get_document', {
     sections: z
       .array(
         OUTLINE_VARIANT.shape.sections.element.describe(
-          'A retrievable entry — a §/Artikel/Anlage section or a Part n of N byte window, with its UTF-8 byte size.',
+          'A retrievable entry — a §/Artikel/Anlage section, one of the document’s own headings or a part of one, or a Part n of N byte window — with its UTF-8 byte size.',
         ),
       )
       .optional()
       .describe(
-        'Present when kind = outline: the document’s addressable entries, each with its UTF-8 byte size — §/Artikel/Anlage sections listed largest first, or, when the markdown carries no such headings, Part n of N byte windows listed in document order and summing to byte_size. Copy names into the sections input verbatim to retrieve them; naming several in one call returns their text concatenated in document order, with nothing inserted between them.',
+        'Present when kind = outline: the document’s addressable entries, each with its UTF-8 byte size — §/Artikel/Anlage sections listed largest first; where the markdown is not divided into such sections, its own headings in document order, an entry over the budget split into "<heading> (Part n of N)" parts; where it has fewer than two headings, Part n of N byte windows in document order, summing to byte_size. A translation’s German and English headings for one provision are one section holding both languages; a section name repeated further down the document carries [2], [3] (never an Absatz number). Copy names into the sections input verbatim to retrieve them; naming several in one call returns their text concatenated in document order, with nothing inserted between them.',
       ),
     binding_status: z
       .enum(BINDING_STATUSES)
@@ -1563,7 +1970,7 @@ export const risGetDocument = tool('ris_get_document', {
       .string()
       .optional()
       .describe(
-        'Present when the text was extracted from a PDF (names the PDF and what extraction loses, ahead of any other notice below), when an html rendition carries only page images and its PDF has no extractable text (gives the image count, names content_urls.pdf and why, ahead of any other notice below), when the requested text format is unavailable or a PDF’s text could not be extracted (names why and the usable URL, and that a sections:[…] selector was ignored), when the document overflowed to a section outline (names how to retrieve sections), when an html or xml rendition overflowed to a link (names content_urls.<format> and format: markdown), or when a sections:[…] entry matched no section or was ignored (names the unmatched entries).',
+        'Present when the text was extracted from a PDF (names the PDF and what extraction loses, ahead of any other notice below), when an html rendition carries only page images and its PDF has no extractable text (gives the image count, names content_urls.pdf and why, ahead of any other notice below), when the requested text format is unavailable or a PDF’s text could not be extracted (names why and the usable URL, and that a sections:[…] selector was ignored), when the document overflowed to an outline (names what its entries are, their order, and how to retrieve them), when an html or xml rendition overflowed to a link (names content_urls.<format> and format: markdown), when a sections:[…] entry matched no section or was ignored (names the unmatched entries), or when one selected the passage of a name an earlier outline listed or of a heading inside quoted replacement text (names the entries holding it).',
       ),
   },
   // Notices quote caller text — unmatched sections:[…] names and URLs carrying the
@@ -1694,7 +2101,7 @@ export const risGetDocument = tool('ris_get_document', {
           );
         }
         if (err.code === JsonRpcErrorCode.ServiceUnavailable) {
-          throw ctx.fail('upstream_error', err.message);
+          throw ctx.fail('upstream_error', err.message, unretryableUpstreamData(err));
         }
         // Its own reason, not a widened upstream_error guard: `ctx.fail` resolves the code
         // from the contract entry, so folding a deadline into upstream_error would report
@@ -1765,12 +2172,19 @@ export const risGetDocument = tool('ris_get_document', {
     // roster (driven by the no-match, not by the byte budget) so the caller can tell "your
     // names were wrong" from "that section really is that large".
     if (requestedSections.length > 0) {
-      const selection = selectDocumentSections(rendition.text, requestedSections, format);
-      // How the roster was built — the two kinds want different re-call guidance, and for a
-      // windowed roster the outline exists *because* of the byte budget.
-      const roster = selection.windowed
-        ? `${selection.available.length} contiguous byte windows, since it carries no §/Artikel/Anlage headings and overflows the ${OUTLINE_BUDGET_BYTES}-byte budget`
-        : `${selection.available.length} §/Artikel/Anlage sections`;
+      const selection = selectDocumentSections(
+        rendition.text,
+        requestedSections,
+        format,
+        rendition.textSource,
+      );
+      // How the roster was built — the kinds want different re-call guidance, and a heading or
+      // window roster exists *because* of the byte budget.
+      const count = selection.available.length;
+      const roster =
+        selection.roster === 'section'
+          ? `${count} §/Artikel/Anlage sections`
+          : `${count} ${selection.roster === 'heading' ? 'entries for its own headings, in document order' : 'contiguous byte windows'}, since it is not divided into §/Artikel/Anlage sections and overflows the ${OUTLINE_BUDGET_BYTES}-byte budget`;
       if (selection.text !== '') {
         const skipped = `${selection.unmatched.length === 1 ? 'was' : 'were'} skipped.`;
         // Names candidates from the roster rather than promising an outline on a re-call
@@ -1778,6 +2192,7 @@ export const risGetDocument = tool('ris_get_document', {
         // budget, and returns the whole text for every document under it.
         const notice = joinNotices(
           selection.quoted.length > 0 ? quotedPassageNotice(selection.quoted) : undefined,
+          selection.former.length > 0 ? formerNameNotice(selection.former) : undefined,
           selection.unmatched.length === 0
             ? undefined
             : selection.available.length > 0
@@ -1794,9 +2209,9 @@ export const risGetDocument = tool('ris_get_document', {
       }
       if (selection.available.length > 0) {
         notify(
-          selection.windowed
-            ? `sections:[…] matched nothing — ${quoteNames(selection.unmatched)} named no entry of this document. It is addressed as ${roster}. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`
-            : `sections:[…] matched nothing — ${quoteNames(selection.unmatched)} named no section of this document, so the outline below is a selector mismatch, not a size overflow. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`,
+          selection.roster === 'section'
+            ? `sections:[…] matched nothing — ${quoteNames(selection.unmatched)} named no section of this document, so the outline below is a selector mismatch, not a size overflow. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`
+            : `sections:[…] matched nothing — ${quoteNames(selection.unmatched)} named no entry of this document. It is addressed as ${roster}. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`,
         );
         return {
           ...base,
@@ -1816,13 +2231,21 @@ export const risGetDocument = tool('ris_get_document', {
     }
 
     // Disclosure — whole text under budget (or with nothing addressable), else an outline.
-    const addressable = addressableSections(rendition.text, format);
+    const addressable = addressableSections(rendition.text, format, rendition.textSource);
     const size = byteSize !== undefined ? ` (${byteSize} bytes)` : '';
-    const decision = outlineDocument(rendition.text, addressable, (sections) =>
-      addressable[0]?.kind === 'window'
-        ? `Document too large to return in full${size}. It carries no §/Artikel/Anlage headings, so the outline lists ${sections.length} contiguous windows covering the whole text — read them in the order they are named, and expect a window to open mid-sentence, since the cuts are line breaks rather than sentence or § boundaries. Re-call ris_get_document with the same addressing plus sections:[…] naming entries from the outline — e.g. ${exampleSectionNames(addressable)}.`
-        : `Document too large to return in full${size}. Re-call ris_get_document with the same addressing plus sections:[…] naming entries from the outline — e.g. ${exampleSectionNames(sections)}.`,
-    );
+    const decision = outlineDocument(rendition.text, addressable, (sections) => {
+      const recall =
+        'Re-call ris_get_document with the same addressing plus sections:[…] naming entries from the outline';
+      switch (addressable[0]?.kind) {
+        case 'window':
+          return `Document too large to return in full${size}. It carries no §/Artikel/Anlage headings, so the outline lists ${sections.length} contiguous windows covering the whole text — read them in the order they are named, and expect a window to open mid-sentence, since the cuts are line breaks rather than sentence or § boundaries. ${recall} — e.g. ${exampleSectionNames(addressable)}.`;
+        case 'heading':
+          // The three largest, which `sections` lists first, as for a section roster.
+          return `Document too large to return in full${size}. It is not divided into §/Artikel/Anlage sections, so the outline lists ${headingRosterLayout(addressable)}. ${recall} — e.g. ${exampleSectionNames(sections)}.`;
+        default:
+          return `Document too large to return in full${size}. ${recall} — e.g. ${exampleSectionNames(sections)}.`;
+      }
+    });
     if (decision.kind === 'full') {
       return {
         ...base,

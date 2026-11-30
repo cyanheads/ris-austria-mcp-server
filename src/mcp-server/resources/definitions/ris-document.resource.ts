@@ -7,21 +7,23 @@
  * with a note naming the PDF; metadata-only applications, and a PDF whose text cannot be
  * extracted, return a short note pointing at the usable artifact instead of text — or, for the
  * image-only rendition, its image links followed by that note. Oversized text degrades to the
- * same outline the tool emits — §/Artikel/Anlage sections, or `Part n of N` byte windows where
- * the rendition carries no such headings — plus a note pointing at ris_get_document (which
- * carries the sections selector this bare-string resource cannot). Backed by the shared
- * renderDocument helper from the tool definition.
+ * same outline the tool emits — §/Artikel/Anlage sections; where the rendition is not divided
+ * into such sections, its own headings in document order; with fewer than two headings, `Part n of N`
+ * byte windows — plus a note pointing at ris_get_document (which carries the sections selector
+ * this bare-string resource cannot). Backed by the shared renderDocument helper from the tool
+ * definition.
  * @module mcp-server/resources/definitions/ris-document
  */
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 
-import { foldCodeCase } from '@/mcp-server/tools/definitions/_shared.js';
+import { foldCodeCase, unretryableUpstreamData } from '@/mcp-server/tools/definitions/_shared.js';
 import {
   addressableSections,
   exampleSectionNames,
   fencedText,
+  headingRosterLayout,
   outlineDocument,
   renderDocument,
   renderOutlineSections,
@@ -104,7 +106,7 @@ export const risDocumentResource = resource('ris://document/{application}/{docum
           throw ctx.fail('document_not_found', err.message);
         }
         if (err.code === JsonRpcErrorCode.ServiceUnavailable) {
-          throw ctx.fail('upstream_error', err.message);
+          throw ctx.fail('upstream_error', err.message, unretryableUpstreamData(err));
         }
         // Its own reason, not a widened upstream_error guard: `ctx.fail` resolves the code
         // from the contract entry, so folding a deadline into upstream_error would report
@@ -121,13 +123,18 @@ export const risDocumentResource = resource('ris://document/{application}/{docum
 
     // Oversized markdown degrades to an outline plus a notice pointing at the
     // ris_get_document tool — this bare-string surface carries no section selector.
-    const addressable = addressableSections(rendition.text, 'markdown');
+    const addressable = addressableSections(rendition.text, 'markdown', rendition.textSource);
     const size = rendition.byteSize !== undefined ? ` (${rendition.byteSize} bytes)` : '';
-    const decision = outlineDocument(rendition.text, addressable, (sections) =>
-      addressable[0]?.kind === 'window'
-        ? `Document too large to inline${size}. It carries no §/Artikel/Anlage headings, so it is listed as ${sections.length} contiguous windows cut at line breaks — read them in the order they are named. Use the ris_get_document tool with sections:[…] to retrieve one — e.g. ${exampleSectionNames(addressable)}. This resource carries no selector.`
-        : `Document too large to inline${size}. Use the ris_get_document tool with sections:[…] to retrieve specific sections — e.g. ${exampleSectionNames(sections)}. This resource carries no section selector.`,
-    );
+    const decision = outlineDocument(rendition.text, addressable, (sections) => {
+      switch (addressable[0]?.kind) {
+        case 'window':
+          return `Document too large to inline${size}. It carries no §/Artikel/Anlage headings, so it is listed as ${sections.length} contiguous windows cut at line breaks — read them in the order they are named. Use the ris_get_document tool with sections:[…] to retrieve one — e.g. ${exampleSectionNames(addressable)}. This resource carries no selector.`;
+        case 'heading':
+          return `Document too large to inline${size}. It is not divided into §/Artikel/Anlage sections, so it is listed as ${headingRosterLayout(addressable)}. Use the ris_get_document tool with sections:[…] to retrieve entries — e.g. ${exampleSectionNames(sections)}. This resource carries no selector.`;
+        default:
+          return `Document too large to inline${size}. Use the ris_get_document tool with sections:[…] to retrieve specific sections — e.g. ${exampleSectionNames(sections)}. This resource carries no section selector.`;
+      }
+    });
     // The note on what the text is follows it: where it was extracted from a PDF, or where an
     // image-only rendition's PDF had none.
     const provenance =

@@ -1,10 +1,16 @@
 {
   "extends": ["@cyanheads/mcp-ts-core/biome"],
-  "overrides": [
-    {
-      "includes": ["tests/fixtures/**"],
-      "linter": { "enabled": false },
-      "formatter": { "enabled": false }
-    }
-  ]
+  "files": {
+    "includes": [
+      "src/**",
+      "scripts/**",
+      "tests/**",
+      "!tests/fixtures",
+      "examples/**",
+      "*.json",
+      "*.js",
+      "*.ts",
+      "!**/*.md"
+    ]
+  }
 }

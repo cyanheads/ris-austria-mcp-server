@@ -390,6 +390,42 @@ describe('risDocumentResource — overflow degradation', () => {
     expect(result).not.toContain('xPARAx0x');
   });
 
+  // The resource lists the roster the tool resolves, so a translation's German and English
+  // headings for one provision are one entry here too (#112).
+  it('outlines a translation one entry per provision, as the tool does', async () => {
+    serveRendition(
+      readFileSync(new URL('../fixtures/ris/document-erv-1962-235.html', import.meta.url), 'utf8'),
+    );
+    const result = await readDocument('Erv', 'ERV_1962_235');
+
+    expect(result).toContain('**28 sections** (retrieve by name):');
+    expect(result).toContain('- `§ 1` — 4533 bytes');
+    expect(result).not.toMatch(/ \(\d+\)` —/u);
+  });
+
+  // Oversized Erläuterungen carry no §/Artikel/Anlage section, so the resource lists the roster
+  // the tool resolves: their own headings, in document order (#117).
+  it('outlines oversized Erläuterungen by their own headings, in document order', async () => {
+    serveRendition(
+      readFileSync(
+        new URL('../fixtures/ris/document-begut-f2f0af89-erl.html', import.meta.url),
+        'utf8',
+      ),
+    );
+    const result = await readDocument('Begut', 'BEGUT_F2F0AF89_6E87_449F_A706_0D66F9C28E4A');
+
+    const [header, first, second] = result.split('\n');
+    expect(header).toBe('**29 sections** (retrieve by name):');
+    expect(first).toBe('- `Erläuterungen I. Allgemeiner Teil Allgemeines` — 4851 bytes');
+    expect(second).toBe('- `Verhältnis zu Rechtsvorschriften der Europäischen Union:` — 502 bytes');
+    expect(result).toContain('- `Zu Z 10 (§ 14 Abs. 3 EU-JZG)` — 1280 bytes');
+    expect(result).toContain(
+      'It is not divided into §/Artikel/Anlage sections, so it is listed as 29 entries for its own headings, in document order;',
+    );
+    expect(result).toContain('ris_get_document');
+    expect(result).not.toContain('Part 1 of 3');
+  });
+
   it('returns markdown text in full for a document under the budget', async () => {
     fetchDocumentContent.mockResolvedValue({
       text: '<p>Kurzer <b>Text</b></p>',
@@ -451,6 +487,21 @@ describe('risDocumentResource — error mapping', () => {
     const err = await captureError(risDocumentResource.handler(params, ctx));
     expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
     expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: true });
+  });
+
+  it('maps a redirect RIS repeats on every fetch to upstream_error, not retryable', async () => {
+    fetchDocumentContent.mockRejectedValue(
+      serviceUnavailable('RIS at https://ogd.ris.bka.gv.at answered with a redirect loop.', {
+        reason: 'too_many_redirects',
+        retryable: false,
+      }),
+    );
+    const err = await readError('ris://document/BrKons/NOR40262691');
+    expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+    expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: false });
+    expect(err.data?.recovery).toMatchObject({
+      hint: expect.stringMatching(/^Retrying will not help/u),
+    });
   });
 
   it('maps a content-fetch deadline to upstream_timeout with the cold-render recovery', async () => {

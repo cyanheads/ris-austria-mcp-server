@@ -163,6 +163,27 @@ const DSG_NOVELLE_HTML = fixture('document-bgblauth-2018-i-24.html');
 const WIEN_NOVELLE_HTML = fixture('document-lgblauth-wi-20261109-40.html');
 
 /**
+ * Real Erv translations (captured 2026-11-29, the stylesheet dropped — the markdown is
+ * unchanged), which print every heading in German and then in English, the two languages
+ * interleaved paragraph by paragraph: ERV_1962_235 whole; ERV_1979_140 from § 28 to § 30, where
+ * RIS indents the German § 29 heading one space; and ERV_1999_1_165 from its table of contents,
+ * whose Artikel 1 and Artikel 2 lines are headings too, to the § 4 under the body's Artikel 2.
+ * Each excerpt keeps the table's title row, whose unclosed `<div>` decides how the rows after it
+ * parse, and every passage in it matches the live rendition's byte for byte.
+ */
+const ERV_1962_235_HTML = fixture('document-erv-1962-235.html');
+const ERV_INDENTED_HTML = fixture('document-erv-1979-140-indented.html');
+const ERV_ARTICLES_HTML = fixture('document-erv-1999-1-165-articles.html');
+
+/**
+ * The Erläuterungen of BEGUT_F2F0AF89_6E87_449F_A706_0D66F9C28E4A (captured 2026-11-29, the
+ * stylesheet dropped and line endings LF — the markdown is unchanged): 103,755 bytes of notes
+ * under 28 headings of their own (`Kompetenzgrundlage:`, `Zu Z 10 (§ 14 Abs. 3 EU-JZG)`), none
+ * of them a §/Artikel/Anlage heading.
+ */
+const ERL_HTML = fixture('document-begut-f2f0af89-erl.html');
+
+/**
  * Serve `text` for every rendition fetch, reporting the URL it was asked for as the URL fetched —
  * as the service does, whose `url` is always the rendition's URL on the content host.
  */
@@ -1784,6 +1805,28 @@ describe('risGetDocument — PDF text (#97)', () => {
     expect(windows.join('')).toBe(whole);
   });
 
+  // PDF text is plain text, so a line opening with `#` is no heading there and an oversized one
+  // keeps its windows (#117).
+  it('windows a long PDF text whose lines open with #, never outlining it by them', async () => {
+    servePdf(TEXT_LAYER_PDF);
+    const pages = Array.from({ length: 30 }, (_, p) =>
+      [
+        `# Seite ${p + 1}`,
+        ...Array.from(
+          { length: 30 },
+          () => 'Der Senat hat erwogen, dass die Beschwerde unbegründet ist.',
+        ),
+      ].join('\n'),
+    );
+    vi.spyOn(pdfParser, 'extractText').mockResolvedValue({ totalPages: 30, text: pages });
+
+    const outline = record(await runToolContract(risGetDocument, MRP));
+    expect(outline.kind).toBe('outline');
+    const names = outline.sections?.map((section) => section.name) ?? [];
+    expect(names.length).toBeGreaterThanOrEqual(2);
+    expect(names).toEqual(names.map((_, i) => `Part ${i + 1} of ${names.length}`));
+  });
+
   it('reads a companion filed as a PDF only when its html rendition 404s', async () => {
     const folder = 'https://ogd.ris.bka.gv.at/Dokumente/Begut/BEGUT_COO_2026_100_2_1612831';
     fetchDocumentContent.mockRejectedValue(
@@ -1917,6 +1960,21 @@ describe('risGetDocument — PDF text (#97)', () => {
 
       expectDegraded(await pending, 'the content host failed to return it');
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    // The service follows a redirect loop once and does not retry it; the notice says so.
+    it('for a content host answering the PDF with a redirect loop', async () => {
+      const fetchMock = vi.fn((target: unknown) =>
+        Promise.resolve(new Response(null, { status: 302, headers: { Location: String(target) } })),
+      );
+      overNetwork(fetchMock);
+      vi.useFakeTimers();
+      const pending = runToolContract(risGetDocument, MRP);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      const notice = expectDegraded(await pending, 'so retrying will not help');
+      expect(notice).not.toContain('retry after a short delay');
+      expect(fetchMock).toHaveBeenCalledTimes(128);
     });
 
     it('for a content host answering 429 on every attempt', async () => {
@@ -2851,6 +2909,361 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
   });
 });
 
+// A translation prints every heading twice, German then English, and interleaves the two
+// languages paragraph by paragraph, so each provision is one entry holding both. Names 0.6.2's
+// outline listed for the second-language headings still select the passage they did (#112).
+describe('risGetDocument — a translation’s repeated headings (#112)', () => {
+  const ERV = { document_number: 'ERV_1962_235', application: 'Erv' };
+  const ERV_MARKDOWN = toMarkdown(
+    ERV_1962_235_HTML,
+    'https://ogd.ris.bka.gv.at/Dokumente/Erv/ERV_1962_235/ERV_1962_235.html',
+  ).markdown;
+  const GERMAN_1 = ERV_MARKDOWN.indexOf('### § 1.');
+  const ENGLISH_1 = ERV_MARKDOWN.indexOf('### § 1.', GERMAN_1 + 1);
+  const GERMAN_2 = ERV_MARKDOWN.indexOf('### § 2.');
+  const PARAGRAPH_1 = ERV_MARKDOWN.slice(GERMAN_1, GERMAN_2);
+  // Every § heading of the act, in both languages, outside the two that RIS no longer prints.
+  const ERV_ENTRIES = [
+    'Präambel',
+    ...Array.from({ length: 20 }, (_, i) => `§ ${i + 1}`),
+    '§ 11a',
+    ...[22, 23, 25, 26, 27].map((n) => `§ ${n}`),
+    'Anlage',
+  ];
+  const utf8 = (text: string) => new TextEncoder().encode(text).length;
+
+  it('outlines ERV_1962_235 with one entry per provision and no numbered name', async () => {
+    const { result } = await callTool(ERV_1962_235_HTML, ERV);
+
+    expect(result.kind).toBe('outline');
+    expect(result.byte_size).toBe(85_657);
+    const sections = result.sections ?? [];
+    expect(sections).toHaveLength(28);
+    expect(sections.map((section) => section.name).toSorted()).toEqual(ERV_ENTRIES.toSorted());
+    expect(sections.find((section) => section.name === '§ 1')?.bytes).toBe(4_533);
+    expect(sections.reduce((sum, section) => sum + section.bytes, 0)).toBe(85_657);
+    for (const { name } of sections) expect(name).not.toMatch(/ [([]\d+[)\]]$/u);
+  });
+
+  it('returns § 1 whole, Abs. 1–4 in German and in English', async () => {
+    const { ctx, result } = await callTool(ERV_1962_235_HTML, { ...ERV, sections: ['§ 1'] });
+
+    expect(result.kind).toBe('full');
+    expect(result.byte_size).toBe(4_533);
+    expect(result.text).toBe(PARAGRAPH_1);
+    const labels = (result.text as string)
+      .split('\n')
+      .flatMap((line) => /^\(\d\) /u.exec(line) ?? []);
+    expect(labels).toEqual(['(1) ', '(1) ', '(2) ', '(2) ', '(3) ', '(3) ', '(4) ', '(4) ']);
+    expect(getEnrichment(ctx).notice).toBeUndefined();
+  });
+
+  const FORMER_1 =
+    '"§ 1 (2)" (now in "§ 1"): a name an earlier outline of this document listed, not an entry of this one, so it returns the passage that name selected then. Select the entry in parentheses for the text around it. A (n) suffix in an earlier outline numbered a repeated heading, never an Absatz.';
+
+  it('selects the former name § 1 (2) as the passage it returned, naming § 1', async () => {
+    const { ctx, result } = await callTool(ERV_1962_235_HTML, { ...ERV, sections: ['§ 1 (2)'] });
+
+    expect(result.kind).toBe('full');
+    expect(result.byte_size).toBe(4_239);
+    expect(result.text).toBe(ERV_MARKDOWN.slice(ENGLISH_1, GERMAN_2));
+    expect(utf8(ERV_MARKDOWN.slice(GERMAN_1, ENGLISH_1))).toBe(294);
+    expect(getEnrichment(ctx).notice).toBe(FORMER_1);
+  });
+
+  it('returns a former name inside a selected entry once', async () => {
+    const { ctx, result } = await callTool(ERV_1962_235_HTML, {
+      ...ERV,
+      sections: ['§ 1 (2)', '§ 1'],
+    });
+    expect(result.text).toBe(PARAGRAPH_1);
+    expect(result.byte_size).toBe(4_533);
+    expect(getEnrichment(ctx).notice).toBe(FORMER_1);
+  });
+
+  it('names a former name beside one that matches nothing', async () => {
+    const { ctx, result } = await callTool(ERV_1962_235_HTML, {
+      ...ERV,
+      sections: ['§ 2 (2)', '§ 1 (2)', '§ 99'],
+    });
+
+    expect(result.kind).toBe('full');
+    const notice = getEnrichment(ctx).notice ?? '';
+    expect(notice).toContain(
+      '"§ 1 (2)" (now in "§ 1"), "§ 2 (2)" (now in "§ 2"): names an earlier outline of this document listed, not entries of this one, so each returns the passage that name selected then. Select the entries in parentheses for the text around each.',
+    );
+    expect(notice).toContain(
+      '"§ 99" named no entry of this document and was skipped. This document has 28 §/Artikel/Anlage sections',
+    );
+    expect(result.text).toBe(
+      ERV_MARKDOWN.slice(ENGLISH_1, GERMAN_2) +
+        ERV_MARKDOWN.slice(
+          ERV_MARKDOWN.indexOf('### § 2.', GERMAN_2 + 1),
+          ERV_MARKDOWN.indexOf('### § 3.'),
+        ),
+    );
+  });
+
+  it('returns a former name and its notice on both surfaces', async () => {
+    serveRendition(ERV_1962_235_HTML);
+    const result = await runToolContract(risGetDocument, { ...ERV, sections: ['§ 1 (2)'] });
+    const { kind, notice, text } = result.structuredContent as {
+      kind: string;
+      notice?: string;
+      text?: string;
+    };
+    expect(kind).toBe('full');
+    expect(text).toBe(ERV_MARKDOWN.slice(ENGLISH_1, GERMAN_2));
+    expect(notice).toBe(FORMER_1);
+    expect(result.content).toHaveLength(2);
+    expect(contentText(result)).toContain((text as string).trim());
+    const trailer = result.content[1];
+    if (trailer?.type !== 'text') throw new Error('expected a text trailer in content[]');
+    expect(readCommonMark(trailer.text)).toBe(
+      ['⟨blockquote_open⟩', notice, '⟨blockquote_close⟩'].join('\n\n'),
+    );
+  });
+
+  // The table of contents names both articles before the body does, so the body's are repeats
+  // further apart and take [n].
+  it('names ERV_1999_1_165’s articles repeated apart with [2]', async () => {
+    const addressing = { document_number: 'ERV_1999_1_165', application: 'Erv' };
+    const { result } = await callTool(ERV_ARTICLES_HTML, { ...addressing, sections: ['?'] });
+    expect(result.kind).toBe('outline');
+    expect(result.sections?.map((section) => section.name).toSorted()).toEqual(
+      [
+        'Präambel',
+        'Artikel 1',
+        'Artikel 2',
+        'Artikel 1 [2]',
+        'Artikel 1 § 1',
+        'Artikel 2 [2]',
+        'Artikel 2 § 4',
+      ].toSorted(),
+    );
+
+    const { result: entry } = await callTool(ERV_ARTICLES_HTML, {
+      ...addressing,
+      sections: ['Artikel 1 [2]'],
+    });
+    const { ctx, result: former } = await callTool(ERV_ARTICLES_HTML, {
+      ...addressing,
+      sections: ['Artikel 1 (2)'],
+    });
+    expect(entry.text?.startsWith('## Artikel 1\n')).toBe(true);
+    expect(former.text).toBe(entry.text);
+    expect(getEnrichment(ctx).notice).toContain('"Artikel 1 (2)" (now in "Artikel 1 [2]")');
+  });
+
+  // RIS indents some translation headings one space, which CommonMark still reads as a heading.
+  describe('a heading indented one space (ERV_1979_140)', () => {
+    const addressing = { document_number: 'ERV_1979_140', application: 'Erv' };
+    const MARKDOWN = toMarkdown(
+      ERV_INDENTED_HTML,
+      'https://ogd.ris.bka.gv.at/Dokumente/Erv/ERV_1979_140/ERV_1979_140.html',
+    ).markdown;
+    const GERMAN_29 = MARKDOWN.indexOf(' ### § 29.');
+    const ENGLISH_29 = MARKDOWN.indexOf('### § 29.', GERMAN_29 + 2);
+    const ENGLISH_28A = MARKDOWN.lastIndexOf('### § 28a.', GERMAN_29);
+    const GERMAN_TEXT = 'Der Anspruch kann von der Wirtschaftskammer Österreich';
+
+    it('opens § 29 at the indented German heading', async () => {
+      const { result } = await callTool(ERV_INDENTED_HTML, { ...addressing, sections: ['?'] });
+      expect(result.sections?.map((section) => section.name).toSorted()).toEqual(
+        ['Präambel', '§ 28', '§ 28a', '§ 29', '§ 30'].toSorted(),
+      );
+
+      const { ctx, result: paragraph } = await callTool(ERV_INDENTED_HTML, {
+        ...addressing,
+        sections: ['§ 29'],
+      });
+      expect(paragraph.text).toBe(MARKDOWN.slice(GERMAN_29, MARKDOWN.indexOf('### § 30.')));
+      expect(paragraph.text).toContain(GERMAN_TEXT);
+      // 0.6.2 listed § 29 for the English half alone; the entry the outline lists wins.
+      expect(getEnrichment(ctx).notice).toBeUndefined();
+
+      const { result: previous } = await callTool(ERV_INDENTED_HTML, {
+        ...addressing,
+        sections: ['§ 28a'],
+      });
+      expect(previous.text).not.toContain(GERMAN_TEXT);
+    });
+
+    it('selects the former § 28a (2), which held the German § 29, naming both entries', async () => {
+      const { ctx, result } = await callTool(ERV_INDENTED_HTML, {
+        ...addressing,
+        sections: ['§ 28a (2)'],
+      });
+      expect(result.text).toBe(MARKDOWN.slice(ENGLISH_28A, ENGLISH_29));
+      expect(result.text).toContain(GERMAN_TEXT);
+      expect(getEnrichment(ctx).notice).toContain(
+        '"§ 28a (2)" (now in "§ 28a", "§ 29"): a name an earlier outline of this document listed, not an entry of this one, so it returns the passage that name selected then. Select the entries in parentheses for the text around it.',
+      );
+    });
+  });
+});
+
+// A draft's Erläuterungen carry no §/Artikel/Anlage heading of their own — their headings name
+// the amendment items they explain — so an oversized one outlines by those headings (#117).
+describe('risGetDocument — a document outlined by its own headings (#117)', () => {
+  const ERL = {
+    document_number: 'BEGUT_F2F0AF89_6E87_449F_A706_0D66F9C28E4A',
+    application: 'Begut',
+  };
+  const ERL_MARKDOWN = toMarkdown(
+    ERL_HTML,
+    'https://ogd.ris.bka.gv.at/Dokumente/Begut/BEGUT_F2F0AF89_6E87_449F_A706_0D66F9C28E4A/x.html',
+  ).markdown;
+  const ZU_Z_6 =
+    'Zu Z 6, 19, 26 und 29 (§ 2 Abs. 2 Z 2, § 56 bis § 56j und § 140 Abs. 23 EU-JZG) Hintergrund der e-evidence VO';
+  // Its 28 headings in document order, the one over the budget in two parts.
+  const ERL_ENTRIES = [
+    'Erläuterungen I. Allgemeiner Teil Allgemeines',
+    'Verhältnis zu Rechtsvorschriften der Europäischen Union:',
+    'Kompetenzgrundlage:',
+    'Besonderheiten des Normerzeugungsverfahrens',
+    'II. Besonderer Teil Artikel 1 (Änderung des Bundesgesetzes über die justizielle Zusammenarbeit in Strafsachen mit den Mitgliedstaaten der Europäischen Union (EU-JZG)) Zu Z 7 (§ 2 Abs. 2 EU-JZG)',
+    'Zu Z 8, 9 und 29 (§ 5 – Verfassungsbestimmung, § 5a und § 140 Abs. 24 – Verfassungsbestimmung – EU-JZG)',
+    'Zu Z 10 (§ 14 Abs. 3 EU-JZG)',
+    'Zu Z 11 (§ 21 Abs. 1 EU-JZG)',
+    'Zu Z 12 (§ 23 EU-JZG)',
+    'Zu Z 13 (§§ 38a und 38b EU-JZG)',
+    'Zu Z 14 (§ 41j EU-JZG)',
+    'Zu Z 15 (§ 42b Abs. 4 EU-JZG)',
+    'Zu Z 16 und 17 (§ 46 Abs. 4 EU-JZG)',
+    'Zu Z 18 (§ 47 Abs. 1 Z 3 EU-JZG)',
+    'Zu Z 20 und 22 (§ 55a Abs. 3 und § 55d Abs. 7 EU-JZG)',
+    'Zu Z 23 und 27 (§ 55o Abs. 1 und § 57 Abs. 1 EU-JZG)',
+    'Zu Z 25 und 28 (§ 55q und § 140 Abs. 16 EU-JZG)',
+    `${ZU_Z_6} (Part 1 of 2)`,
+    `${ZU_Z_6} (Part 2 of 2)`,
+    'Zu Artikel 2 (Änderung des Auslieferungs- und Rechtshilfegesetzes (ARHG)) Zu Z 1 (§ 50 Abs. 4 ARHG)',
+    'Zu Z 2 (§ 67a ARHG)',
+    'Zu Z 3 (§ 71a ARHG)',
+    'Zu Z 4 (§ 74 Abs. 2 ARHG)',
+    'Zu Z 5 (§ 76 Abs. 1a ARHG)',
+    'Zu Z 6 (§ 76 Abs. 6 ARHG)',
+    'Zu Z 7 (§ 76 Abs. 10 ARHG)',
+    'Zu Artikel 3 (Änderung des Europäischen Staatsanwaltschafts-Durchführungsgesetzes (EUStA-DG)) Zu Z 1 und 2 (§ 8 EUStA-DG samt Überschrift )',
+    'Zu Z 3 und 4 (§ 20 Abs. 1 und 2 EUStA-DG)',
+    'Zu Z 5 (§ 21 Abs. 1 EUStA-DG)',
+  ];
+  const ZU_Z_10 = 'Zu Z 10 (§ 14 Abs. 3 EU-JZG)';
+  const PART_2_OF_3 = `"Part 2 of 3" (now in "Zu Z 20 und 22 (§ 55a Abs. 3 und § 55d Abs. 7 EU-JZG)", "Zu Z 23 und 27 (§ 55o Abs. 1 und § 57 Abs. 1 EU-JZG)", "Zu Z 25 und 28 (§ 55q und § 140 Abs. 16 EU-JZG)", "${ZU_Z_6} (Part 1 of 2)", "${ZU_Z_6} (Part 2 of 2)"): a name an earlier outline of this document listed, not an entry of this one, so it returns the passage that name selected then. Select the entries in parentheses for the text around it.`;
+
+  it('outlines BEGUT_F2F0AF89’s Erläuterungen by their 28 headings, in document order', async () => {
+    const { ctx, result } = await callTool(ERL_HTML, ERL);
+
+    expect(result.kind).toBe('outline');
+    expect(result.byte_size).toBe(103_755);
+    const sections = result.sections ?? [];
+    expect(sections.map((section) => section.name)).toEqual(ERL_ENTRIES);
+    expect(sections.find((section) => section.name === ZU_Z_10)?.bytes).toBe(1_280);
+    expect(
+      sections.filter((section) => section.name.startsWith(ZU_Z_6)).map(({ bytes }) => bytes),
+    ).toEqual([27_278, 25_686]);
+    expect(sections.every((section) => section.bytes <= OUTLINE_BUDGET_BYTES)).toBe(true);
+    expect(sections.reduce((sum, section) => sum + section.bytes, 0)).toBe(103_755);
+    expect(getEnrichment(ctx).notice).toBe(
+      `Document too large to return in full (103755 bytes). It is not divided into §/Artikel/Anlage sections, so the outline lists 29 entries for its own headings, in document order; an entry over the 40000-byte budget is cut at line breaks into parts named "<heading> (Part n of N)", which can open mid-sentence. Re-call ris_get_document with the same addressing plus sections:[…] naming entries from the outline — e.g. "${ZU_Z_6} (Part 1 of 2)", "${ZU_Z_6} (Part 2 of 2)", "Zu Z 13 (§§ 38a und 38b EU-JZG)".`,
+    );
+  });
+
+  it('returns the notes on one amendment item by its heading', async () => {
+    const { ctx, result } = await callTool(ERL_HTML, { ...ERL, sections: [ZU_Z_10] });
+
+    expect(result.kind).toBe('full');
+    expect(result.byte_size).toBe(1_280);
+    expect(result.text).toBe(
+      ERL_MARKDOWN.slice(
+        ERL_MARKDOWN.indexOf(`## ${ZU_Z_10}`),
+        ERL_MARKDOWN.indexOf('## Zu Z 11 ('),
+      ),
+    );
+    expect(getEnrichment(ctx).notice).toBeUndefined();
+  });
+
+  it('returns both parts of the heading over the budget, which reassemble its entry', async () => {
+    const { result } = await callTool(ERL_HTML, {
+      ...ERL,
+      sections: [`${ZU_Z_6} (Part 2 of 2)`, `${ZU_Z_6} (Part 1 of 2)`],
+    });
+    const start = ERL_MARKDOWN.indexOf(`## ${ZU_Z_6}`);
+    expect(result.byte_size).toBe(52_964);
+    expect(result.text).toBe(ERL_MARKDOWN.slice(start, ERL_MARKDOWN.indexOf('## Zu Artikel 2 (')));
+  });
+
+  // 0.6.2 cut the same text into Part 1 of 3 … Part 3 of 3; a name copied from that outline
+  // returns the window it did.
+  it('selects the window 0.6.2 listed as Part 2 of 3, naming the entries it overlaps', async () => {
+    const { ctx, result } = await callTool(ERL_HTML, { ...ERL, sections: ['Part 2 of 3'] });
+
+    expect(result.kind).toBe('full');
+    expect(result.byte_size).toBe(34_710);
+    expect(result.text).toBe(windowDocument(ERL_MARKDOWN, OUTLINE_BUDGET_BYTES)[1]?.text);
+    expect(getEnrichment(ctx).notice).toBe(PART_2_OF_3);
+  });
+
+  it('answers a window name 0.6.2 never listed with the heading outline', async () => {
+    const { ctx, result } = await callTool(ERL_HTML, { ...ERL, sections: ['Part 4 of 3'] });
+
+    expect(result.kind).toBe('outline');
+    expect(result.sections?.map((section) => section.name)).toEqual(ERL_ENTRIES);
+    expect(getEnrichment(ctx).notice).toBe(
+      'sections:[…] matched nothing — "Part 4 of 3" named no entry of this document. It is addressed as 29 entries for its own headings, in document order, since it is not divided into §/Artikel/Anlage sections and overflows the 40000-byte budget. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. "Erläuterungen I. Allgemeiner Teil Allgemeines", "Verhältnis zu Rechtsvorschriften der Europäischen Union:", "Kompetenzgrundlage:".',
+    );
+  });
+
+  it('names its heading entries beside a name that matches nothing', async () => {
+    const { ctx, result } = await callTool(ERL_HTML, {
+      ...ERL,
+      sections: [ZU_Z_10, 'Artikel 77'],
+    });
+    expect(result.byte_size).toBe(1_280);
+    expect(getEnrichment(ctx).notice).toContain(
+      '"Artikel 77" named no entry of this document and was skipped. This document has 29 entries for its own headings, in document order, since it is not divided into §/Artikel/Anlage sections and overflows the 40000-byte budget;',
+    );
+  });
+
+  it('serves the heading outline and a former window on both surfaces', async () => {
+    serveRendition(ERL_HTML);
+    const outline = await runToolContract(risGetDocument, ERL);
+    const { sections } = outline.structuredContent as { sections: { name: string }[] };
+    expect(sections.map((section) => section.name)).toEqual(ERL_ENTRIES);
+    const text = readCommonMark(contentText(outline));
+    expect(text).toContain('⟨strong⟩29 sections⟨/strong⟩ (retrieve by name):');
+    for (const name of ERL_ENTRIES) expect(text).toContain(`⟨code_inline:${name}⟩ — `);
+    expect(text).toContain(`⟨code_inline:${ZU_Z_10}⟩ — 1280 bytes`);
+
+    const former = await runToolContract(risGetDocument, { ...ERL, sections: ['Part 2 of 3'] });
+    const { notice, text: window } = former.structuredContent as { notice?: string; text?: string };
+    expect(notice).toBe(PART_2_OF_3);
+    expect(window).toBe(windowDocument(ERL_MARKDOWN, OUTLINE_BUDGET_BYTES)[1]?.text);
+    const trailer = former.content[1];
+    if (trailer?.type !== 'text') throw new Error('expected a text trailer in content[]');
+    expect(readCommonMark(trailer.text)).toBe(
+      ['⟨blockquote_open⟩', notice, '⟨blockquote_close⟩'].join('\n\n'),
+    );
+  });
+
+  // A heading's text is the entry's name, so content[] writes each name as a code span sized
+  // past its longest backtick run.
+  it('writes a heading holding backticks as a code span they cannot end', async () => {
+    const sentence = '<p>Die Bestimmung dient der Umsetzung der Richtlinie.</p>\n';
+    const html = `<h2>Zu <code>Z</code> 1</h2>${sentence.repeat(500)}<h2>Zu Z 2</h2>${sentence.repeat(500)}`;
+    serveRendition(html);
+    const result = await runToolContract(risGetDocument, {
+      document_number: 'BEGUT_X',
+      application: 'Begut',
+    });
+    const { sections } = result.structuredContent as { sections: { name: string }[] };
+    expect(sections.map((section) => section.name)).toEqual(['Zu `Z` 1', 'Zu Z 2']);
+    expect(contentText(result)).toContain('- ``Zu `Z` 1`` — ');
+    const text = readCommonMark(contentText(result));
+    for (const { name } of sections) expect(text).toContain(`⟨code_inline:${name}⟩ — `);
+  });
+});
+
 describe('segmentDocument — „…“ quotations', () => {
   const names = (markdown: string) => segmentDocument(markdown).map((section) => section.name);
 
@@ -2967,6 +3380,290 @@ describe('segmentDocument — „…“ quotations', () => {
   });
 });
 
+describe('segmentDocument — repeated and indented headings (#112)', () => {
+  const names = (markdown: string) => segmentDocument(markdown).map((section) => section.name);
+
+  it.each([
+    ['a twin continues the entry it repeats', '## § 1\nDE\n## § 1\nEN\n## § 2\nDE', ['§ 1', '§ 2']],
+    // ERV_1984_448 prints § 23 four times in a row.
+    [
+      'a run of any length is one entry',
+      '## § 23\na\n## § 23\nb\n## § 23\nc\n## § 23\nd',
+      ['§ 23'],
+    ],
+    [
+      'a repeat further apart takes [2]',
+      '## § 1\na\n## § 2\nb\n## § 1\nc\n## § 1\nd\n## § 2\ne',
+      ['§ 1', '§ 2', '§ 1 [2]', '§ 2 [2]'],
+    ],
+    [
+      'each later repeat takes the next number',
+      '## § 1\n## § 2\n## § 1\n## § 2\n## § 1',
+      ['§ 1', '§ 2', '§ 1 [2]', '§ 2 [2]', '§ 1 [3]'],
+    ],
+    [
+      'the qualified name is what repeats',
+      '## Artikel 1\n## § 1\n## § 1\n## Artikel 2\n## § 1\n## § 1',
+      ['Artikel 1', 'Artikel 1 § 1', 'Artikel 2', 'Artikel 2 § 1'],
+    ],
+    [
+      'a quoted heading between twins does not part them',
+      '## § 1\nDE „Text\n## § 5\nzitiert“\n## § 1\nEN',
+      ['§ 1'],
+    ],
+    [
+      'the first heading pair after a preamble',
+      'Titel\n## § 1\nDE\n## § 1\nEN',
+      ['Präambel', '§ 1'],
+    ],
+  ])('%s', (_label, markdown, expected) => {
+    expect(names(markdown)).toEqual(expected);
+    // Merged or not, the entries are the text.
+    expect(
+      segmentDocument(markdown)
+        .map((section) => section.text)
+        .join(''),
+    ).toBe(markdown);
+  });
+
+  it('keeps a merged entry’s text and size as the sum of its halves', () => {
+    const markdown = '## § 1\nDeutsch\n## § 1\nEnglish\n## § 2\nzwei';
+    expect(segmentDocument(markdown).map(({ name, text, bytes }) => [name, text, bytes])).toEqual([
+      ['§ 1', '## § 1\nDeutsch\n## § 1\nEnglish\n', 32],
+      ['§ 2', '## § 2\nzwei', 12],
+    ]);
+  });
+
+  it('opens an entry at a heading indented up to three spaces, its indentation included', () => {
+    const markdown = 'Vorspann\n ## § 1\neins\n  ### § 2\nzwei\n   # Anlage 1\ndrei';
+    expect(segmentDocument(markdown).map(({ name, text }) => [name, text])).toEqual([
+      ['Präambel', 'Vorspann\n'],
+      ['§ 1', ' ## § 1\neins\n'],
+      ['§ 2', '  ### § 2\nzwei\n'],
+      ['Anlage 1', '   # Anlage 1\ndrei'],
+    ]);
+  });
+
+  // Four spaces open an indented code block, and a tab counts as four.
+  it.each([
+    ['four spaces', '## § 1\neins\n    ## § 2\nzwei'],
+    ['a tab', '## § 1\neins\n\t## § 2\nzwei'],
+  ])('reads no heading behind %s', (_label, markdown) => {
+    expect(names(`Vorspann\n${markdown}`)).toEqual(['Präambel', '§ 1']);
+  });
+
+  it('merges an indented heading with the twin it repeats', () => {
+    expect(names('## § 7\nDE\n## § 7\nEN\n ### § 7a.\nDE\n### § 7a.\nEN\n## § 8')).toEqual([
+      '§ 7',
+      '§ 7a',
+      '§ 8',
+    ]);
+  });
+});
+
+// Statutory text writes a § or Artikel heading as the marker alone, or the marker and a period
+// or a quoted title; notes on a law name a provision and go on (#117).
+describe('segmentDocument — the heading-shape rule (#117)', () => {
+  const names = (markdown: string) => segmentDocument(markdown).map((section) => section.name);
+
+  it.each([
+    [
+      'a marker that ends its line',
+      '## § 1\neins\n### Artikel 2\nzwei\n## Art. 3\ndrei',
+      ['§ 1', 'Artikel 2', 'Art. 3'],
+    ],
+    [
+      'a marker and a period',
+      '## § 5a.\neins\n## § 12 a.\nzwei\n## Artikel IV.\ndrei',
+      ['§ 5a', '§ 12 a', 'Artikel IV'],
+    ],
+    [
+      'a marker and a quotation mark',
+      '## § 1 „Begriff“\neins\n## § 2 "Ziel"\nzwei\n## § 3 “Zweck”\ndrei',
+      ['§ 1', '§ 2', '§ 3'],
+    ],
+    [
+      'a marker behind trailing blanks or a closing # run',
+      '## § 1   \neins\n## § 2 ##\nzwei',
+      ['§ 1', '§ 2'],
+    ],
+    [
+      'an Anlage, with its title or without',
+      '## Anlage 1 Formular\neins\n## Anlage\nzwei',
+      ['Anlage 1', 'Anlage'],
+    ],
+  ])('counts %s', (_label, markdown, expected) => {
+    expect(names(markdown)).toEqual(expected);
+  });
+
+  // `Art. 33 B` and `§ 12 A` are what the marker pattern read from these before the rule.
+  it.each([
+    ['a word after the marker', '## Art. 33 Betrieb des Systems\n'],
+    ['an Absatz after the marker', '## § 12 Abs. 6:\n'],
+    ['a parenthesis after the marker', '## Artikel 2 (Änderung des ABGB)\n'],
+  ])('leaves a heading with %s in the section before it', (_label, heading) => {
+    const markdown = `## § 1\neins\n${heading}Anmerkung\n## § 2\nzwei`;
+    expect(names(markdown)).toEqual(['§ 1', '§ 2']);
+    expect(segmentDocument(markdown)[0]?.text).toBe(`## § 1\neins\n${heading}Anmerkung\n`);
+  });
+});
+
+// Over the budget, a markdown rendition with fewer than two §/Artikel/Anlage entries and at least
+// two headings of its own is addressed by those headings (#117).
+describe('addressableSections — a document’s own headings (#117)', () => {
+  /** Notes of at least `bytes` UTF-8 bytes, one 36-byte sentence per line. */
+  const notes = (bytes: number) =>
+    'Die Bestimmung dient der Umsetzung.\n'.repeat(Math.ceil(bytes / 36));
+  const roster = (markdown: string) =>
+    addressableSections(markdown, 'markdown').map(({ kind, name }) => [kind, name]);
+  const headings = (...names: string[]) => names.map((name) => ['heading', name]);
+
+  it('lists the preamble, then one entry per heading, in document order', () => {
+    const markdown = `Titel des Entwurfs\n# Zu Z 2\n${notes(24_000)}## Allgemeines\n${notes(24_000)}`;
+    const entries = addressableSections(markdown, 'markdown');
+    expect(entries.map(({ kind, name }) => [kind, name])).toEqual(
+      headings('Präambel', 'Zu Z 2', 'Allgemeines'),
+    );
+    expect(entries[1]?.text.startsWith('# Zu Z 2\n')).toBe(true);
+    expect(entries.map((entry) => entry.text).join('')).toBe(markdown);
+  });
+
+  it.each([
+    [
+      'a heading inside a „…“ quotation stays in the entry quoting it',
+      `# Zu Z 1\nDer Abs. 2 lautet:\n„\n## Neue Überschrift\nText“\n${notes(24_000)}# Zu Z 2\n${notes(24_000)}`,
+      ['Zu Z 1', 'Zu Z 2'],
+    ],
+    // An amending gazette opens each quoted replacement on its first heading's line
+    // (`## „Notifizierung …`, BGBLA_2015_I_129), so that heading is quoted text too.
+    [
+      'a heading whose own line opens the quotation stays in the entry quoting it',
+      `# Zu Z 1\n11. Nach § 7 wird folgender § 7a samt Überschrift eingefügt:\n## „Notifizierung\n### § 7a.\nText.“\n12. § 10 lautet:\n### „§ 10.\nText.“\n${notes(24_000)}# Zu Z 2\n${notes(24_000)}`,
+      ['Zu Z 1', 'Zu Z 2'],
+    ],
+    [
+      'a heading quoting a phrase that closes on its own line opens an entry',
+      `# „Begriff“\n${notes(24_000)}# Zu Z 2\n${notes(24_000)}`,
+      ['„Begriff“', 'Zu Z 2'],
+    ],
+    [
+      'a heading repeating the one before continues its entry',
+      `# Zu Z 1\nDE\n# Zu Z 1\nEN\n${notes(24_000)}# Zu Z 2\n${notes(24_000)}`,
+      ['Zu Z 1', 'Zu Z 2'],
+    ],
+    [
+      'a name repeated apart takes the first number no other entry carries',
+      `# Allgemeines\n${notes(12_000)}# Kosten\n${notes(12_000)}# Allgemeines\n${notes(12_000)}# Allgemeines [2]\n${notes(12_000)}`,
+      ['Allgemeines', 'Kosten', 'Allgemeines [3]', 'Allgemeines [2]'],
+    ],
+    [
+      'a heading named Präambel after a preamble is numbered',
+      `Vorspann\n# Präambel\n${notes(24_000)}# Zu Z 1\n${notes(24_000)}`,
+      ['Präambel', 'Präambel [2]', 'Zu Z 1'],
+    ],
+    [
+      'an empty heading opens no entry',
+      `# Zu Z 1\n${notes(24_000)}#\n##   \n## ##\nweiter\n# Zu Z 2\n${notes(24_000)}`,
+      ['Zu Z 1', 'Zu Z 2'],
+    ],
+    [
+      'a closing # run is no part of the name',
+      `# Zu Z 1 ##\n${notes(24_000)}## Zu Z 2 #  \n${notes(24_000)}### Zu Z 3#\nEnde`,
+      ['Zu Z 1', 'Zu Z 2', 'Zu Z 3#'],
+    ],
+    [
+      'a heading indented up to three spaces opens an entry, four spaces none',
+      `Vorspann\n # Text\n${notes(24_000)}   ## Begründung\n${notes(24_000)}    # Kein Titel\nEnde\n`,
+      ['Präambel', 'Text', 'Begründung'],
+    ],
+    [
+      'a notes heading opening with a marker is named by its text',
+      `## Art. 33 Betrieb des Systems\n${notes(24_000)}## § 12 Abs. 6:\n${notes(24_000)}`,
+      ['Art. 33 Betrieb des Systems', '§ 12 Abs. 6:'],
+    ],
+    [
+      'one § with no text before it is one heading among them',
+      `## § 1\n${notes(24_000)}## Begründung\n${notes(24_000)}`,
+      ['§ 1', 'Begründung'],
+    ],
+  ])('%s', (_label, markdown, expected) => {
+    expect(roster(markdown)).toEqual(headings(...expected));
+    // A heading opening no entry stays in the text of the entry before it.
+    expect(
+      addressableSections(markdown, 'markdown')
+        .map((entry) => entry.text)
+        .join(''),
+    ).toBe(markdown);
+  });
+
+  it('cuts an entry over the budget into parts named after its heading', () => {
+    const markdown = `# Zu Z 1\n${notes(90_000)}# Zu Z 2\n${notes(1_000)}`;
+    const entries = addressableSections(markdown, 'markdown');
+    expect(entries.map(({ kind, name }) => [kind, name])).toEqual(
+      headings('Zu Z 1 (Part 1 of 3)', 'Zu Z 1 (Part 2 of 3)', 'Zu Z 1 (Part 3 of 3)', 'Zu Z 2'),
+    );
+    expect(entries[0]?.text.startsWith('# Zu Z 1\n')).toBe(true);
+    expect(entries.every((entry) => entry.bytes <= OUTLINE_BUDGET_BYTES)).toBe(true);
+    expect(entries.map((entry) => entry.text).join('')).toBe(markdown);
+  });
+
+  it('keeps a §/Artikel/Anlage roster where two such entries remain', () => {
+    const markdown = `## § 1\n${notes(24_000)}## Begründung\n${notes(24_000)}## § 2\n${notes(1_000)}`;
+    expect(roster(markdown)).toEqual([
+      ['section', '§ 1'],
+      ['section', '§ 2'],
+    ]);
+  });
+
+  // A consolidated treaty is often a preamble and one Anlage holding the whole text. 0.6.2 listed
+  // the two; outlined by its headings instead, `Anlage` would name the heading line alone
+  // (NOR40255368: 115,029 B → 11 B).
+  it('keeps one Anlage and its preamble as two sections, the Anlage whole', () => {
+    const markdown = `## Kurztitel\nAbkommen\n## Text\nPräambel\n## Anlage\n### Teil 1\n${notes(24_000)}### Teil 2\n${notes(24_000)}`;
+    expect(roster(markdown)).toEqual([
+      ['section', 'Präambel'],
+      ['section', 'Anlage'],
+    ]);
+    const selection = selectDocumentSections(markdown, ['Anlage'], 'markdown');
+    expect(selection.text).toBe(markdown.slice(markdown.indexOf('## Anlage')));
+    expect(selection.former).toEqual([]);
+  });
+
+  // Characterization: the shapes the heading roster does not reach keep what they had.
+  it.each([
+    [
+      'a single heading over the budget',
+      `# Zu Z 1\n${notes(90_000)}`,
+      ['Part 1 of 3', 'Part 2 of 3', 'Part 3 of 3'].map((name) => ['window', name]),
+    ],
+    ['headings under the budget', '# Zu Z 1\nkurz\n# Zu Z 2\nkurz', []],
+    [
+      'one § and a preamble under the budget',
+      'Titel\n## § 1\nText\n## Begründung\nText',
+      [
+        ['section', 'Präambel'],
+        ['section', '§ 1'],
+      ],
+    ],
+    [
+      'one § and a preamble over the budget',
+      `Titel\n## § 1\n${notes(24_000)}## Begründung\n${notes(24_000)}`,
+      [
+        ['section', 'Präambel'],
+        ['section', '§ 1'],
+      ],
+    ],
+  ])('keeps %s as before', (_label, markdown, expected) => {
+    expect(roster(markdown)).toEqual(expected);
+  });
+
+  it('never addresses a raw rendition by its headings', () => {
+    const markdown = `# Zu Z 1\n${notes(24_000)}# Zu Z 2\n${notes(24_000)}`;
+    expect(addressableSections(markdown, 'html')).toEqual([]);
+    expect(addressableSections(markdown, 'xml')).toEqual([]);
+  });
+});
+
 // The names an outline gave quoted headings before quotations were read, and the passage each
 // spans: to the next heading, quoted or not, or to the “ closing the innermost quotation open at
 // the heading, whichever comes first.
@@ -3024,6 +3721,12 @@ describe('quotedHeadings', () => {
   it('lists nothing for a document with no quoted heading', () => {
     expect(quotedHeadings('## § 1\nText „Zitat“\n## § 2\nText')).toEqual([]);
     expect(quotedHeadings('kein Titel')).toEqual([]);
+  });
+
+  // 0.6.1 read no indented heading, so one neither names a quoted heading nor ends its passage.
+  it('reads the headings 0.6.1 read, an indented one not among them', () => {
+    const markdown = '## Artikel 1\n„\n ### Artikel 7\nsieben\n### § 5\nfünf\n ### § 6\nsechs“';
+    expect(spans(markdown)).toEqual([['Artikel 1 § 5', '### § 5\nfünf\n ### § 6\nsechs']]);
   });
 });
 
@@ -3989,7 +4692,7 @@ describe('selectDocumentSections', () => {
     expect(selection.text).toContain('xTWOx');
     expect(selection.text).not.toContain('xONEx');
     expect(selection.unmatched).toEqual(['Artikel 7']);
-    expect(selection.windowed).toBe(false);
+    expect(selection.roster).toBe('section');
     // Largest first — Artikel 2 carries the bigger body.
     expect(selection.available.map((section) => section.name)).toEqual(['Artikel 2', 'Artikel 1']);
   });
@@ -4011,7 +4714,7 @@ describe('selectDocumentSections', () => {
     expect(selection.available).toEqual([]);
     expect(selection.text).toBe('');
     expect(selection.unmatched).toEqual(['Artikel 1']);
-    expect(selection.windowed).toBe(false);
+    expect(selection.roster).toBeUndefined();
   });
 
   // The over-budget counterpart of the case above: the same heading-free shape is addressable
@@ -4020,7 +4723,7 @@ describe('selectDocumentSections', () => {
     const text = `${'Der Beschwerdeführer brachte vor.\n'.repeat(2000)}`;
     const selection = selectDocumentSections(text, ['Part 2 of 2'], 'markdown');
 
-    expect(selection.windowed).toBe(true);
+    expect(selection.roster).toBe('window');
     expect(selection.available.map((entry) => entry.name).sort()).toEqual([
       'Part 1 of 2',
       'Part 2 of 2',
@@ -4086,6 +4789,90 @@ describe('selectDocumentSections', () => {
     expect(selection.available).toEqual([]);
     expect(selection.text).toBe('### § 3\ndrei');
     expect(selection.quoted).toEqual([{ name: '§ 3', within: undefined }]);
+  });
+
+  // 0.6.2 read headings at column 0 only and numbered every repeat ` (n)`; a name its outline
+  // listed that this one does not selects the passage it selected then (#112).
+  const bilingual = '## § 1\nDE\n## § 1\nEN\n## § 2\nDE2\n## § 2\nEN2';
+
+  it('resolves a name 0.6.2’s outline listed to its passage, naming the entry holding it', () => {
+    const selection = selectDocumentSections(bilingual, ['§ 2 (2)', '§ 1 (2)'], 'markdown');
+    expect(selection.text).toBe('## § 1\nEN\n## § 2\nEN2');
+    expect(selection.former).toEqual([
+      { name: '§ 1 (2)', entries: ['§ 1'] },
+      { name: '§ 2 (2)', entries: ['§ 2'] },
+    ]);
+    expect(selection.unmatched).toEqual([]);
+    expect(selection.quoted).toEqual([]);
+    expect(selection.available.map((entry) => entry.name)).toEqual(['§ 2', '§ 1']);
+  });
+
+  it('names every entry a former passage now overlaps', () => {
+    const markdown = '## § 7\nDE\n## § 7\nEN\n ## § 7a\nDE7a\n## § 8\nacht';
+    const selection = selectDocumentSections(markdown, ['§ 7 (2)'], 'markdown');
+    expect(selection.text).toBe('## § 7\nEN\n ## § 7a\nDE7a\n');
+    expect(selection.former).toEqual([{ name: '§ 7 (2)', entries: ['§ 7', '§ 7a'] }]);
+
+    // The entry carrying a name wins over the passage 0.6.2 gave it.
+    const entry = selectDocumentSections(markdown, ['§ 7'], 'markdown');
+    expect(entry.text).toBe('## § 7\nDE\n## § 7\nEN\n');
+    expect(entry.former).toEqual([]);
+  });
+
+  it('follows a § an indented article now qualifies', () => {
+    const selection = selectDocumentSections(
+      '## § 1\neins\n ## Artikel 2\n## § 1\nzwei',
+      ['§ 1 (2)'],
+      'markdown',
+    );
+    expect(selection.text).toBe('## § 1\nzwei');
+    expect(selection.former).toEqual([{ name: '§ 1 (2)', entries: ['Artikel 2 § 1'] }]);
+  });
+
+  // In 0.6.2 the act's own § 1 (2) was an entry, which beat the quoted heading 0.6.1 had named so.
+  it('prefers 0.6.2’s entry over a quoted heading’s 0.6.1 name', () => {
+    const markdown = '## § 1\neins\n„\n## § 1\nzitiert“\n## § 2\nzwei\n## § 1\nwieder';
+    expect(quotedHeadings(markdown).map((heading) => heading.name)).toEqual(['§ 1 (2)']);
+    const selection = selectDocumentSections(markdown, ['§ 1 (2)'], 'markdown');
+    expect(selection.text).toBe('## § 1\nwieder');
+    expect(selection.former).toEqual([{ name: '§ 1 (2)', entries: ['§ 1 [2]'] }]);
+    expect(selection.quoted).toEqual([]);
+  });
+
+  it('returns a former passage where merging leaves no roster, naming no entry', () => {
+    const selection = selectDocumentSections('## § 1\nDE\n## § 1\nEN', ['§ 1 (2)'], 'markdown');
+    expect(selection.available).toEqual([]);
+    expect(selection.text).toBe('## § 1\nEN');
+    expect(selection.former).toEqual([{ name: '§ 1 (2)', entries: [] }]);
+  });
+
+  // 0.6.2 windowed a document with fewer than two §/Artikel/Anlage entries; one with headings of
+  // its own is outlined by them now, and a window name copied from 0.6.2 selects its window (#117).
+  it('selects a window 0.6.2 listed, naming the heading entries it overlaps', () => {
+    const notes = (lines: number) => 'Die Bestimmung dient der Umsetzung.\n'.repeat(lines);
+    const markdown = `# Zu Z 1\n${notes(500)}# Zu Z 2\n${notes(600)}# Zu Z 3\n${notes(900)}`;
+    const windows = windowDocument(markdown, OUTLINE_BUDGET_BYTES);
+    expect(windows.map((window) => window.name)).toEqual(['Part 1 of 2', 'Part 2 of 2']);
+
+    const selection = selectDocumentSections(markdown, ['Part 2 of 2'], 'markdown');
+    expect(selection.roster).toBe('heading');
+    expect(selection.text).toBe(windows[1]?.text);
+    expect(selection.former).toEqual([{ name: 'Part 2 of 2', entries: ['Zu Z 2', 'Zu Z 3'] }]);
+    expect(selection.unmatched).toEqual([]);
+    // A heading roster is a reading sequence, so it keeps document order, as windows do.
+    expect(selection.available.map((entry) => entry.name)).toEqual(['Zu Z 1', 'Zu Z 2', 'Zu Z 3']);
+
+    const unlisted = selectDocumentSections(markdown, ['Part 3 of 3'], 'markdown');
+    expect(unlisted.former).toEqual([]);
+    expect(unlisted.unmatched).toEqual(['Part 3 of 3']);
+  });
+
+  // 0.6.2 listed a lone heading as no entry: it returned the document whole, or windowed it.
+  it('selects no passage for a lone heading 0.6.2’s outline never listed', () => {
+    const selection = selectDocumentSections('## § 1 Titel\nText', ['§ 1 T'], 'markdown');
+    expect(selection.former).toEqual([]);
+    expect(selection.text).toBe('');
+    expect(selection.unmatched).toEqual(['§ 1 T']);
   });
 });
 
@@ -4174,6 +4961,20 @@ describe('windowDocument', () => {
     expect(windows.length).toBeLessThan(2 * Math.ceil(total / OUTLINE_BUDGET_BYTES));
     expect(windows.reduce((sum, window) => sum + window.bytes, 0)).toBe(total);
     expect(windows.filter((window) => window.bytes > OUTLINE_BUDGET_BYTES)).toHaveLength(1);
+  });
+
+  // Sizes are counted, not encoded: an astral character is four bytes, and a lone surrogate the
+  // three of the U+FFFD that encoding writes for it.
+  it('sizes windows exactly as UTF-8 encodes them, surrogates included', () => {
+    const text = 'Österreich 𝔄 § \uD800 \uDC00 x\n'.repeat(3_000);
+    const windows = windowDocument(text, OUTLINE_BUDGET_BYTES);
+    expect(windows.length).toBeGreaterThanOrEqual(2);
+    expect(windows.reduce((sum, window) => sum + window.bytes, 0)).toBe(
+      new TextEncoder().encode(text).length,
+    );
+    for (const window of windows) {
+      expect(window.bytes).toBe(new TextEncoder().encode(window.text).length);
+    }
   });
 
   it('prefers §/Artikel/Anlage sections over windows when the markdown has both', () => {
@@ -4350,8 +5151,84 @@ describe('markdown post-passes — time on adversarial input', () => {
     ['a quoted heading in every closed pair', (size) => '„\n## § 1\n“'.repeat(size / 10)],
     ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
     ['line breaks throughout', (size) => `x${'  \r\n'.repeat(size / 4)}`],
+    // The heading pattern reads up to three spaces before the `#`, merges a heading into the
+    // entry it repeats, and numbers a name repeated apart.
+    ['indented twins of one name throughout', (size) => '   ### § 1.\n'.repeat(size / 12)],
+    ['one name repeated apart throughout', (size) => '## § 1\n## § 2\n'.repeat(size / 14)],
+    ['four-space lines that are no heading', (size) => '    ## § 1\n'.repeat(size / 11)],
+    ['three-space lines with no hash', (size) => '   \n'.repeat(size / 4)],
+    ['a § opener, then a blank run', (size) => `   ## §${' '.repeat(size)}x`],
+    ['an Art. opener, then a numeral run', (size) => `   ## Art. ${'I'.repeat(size)}`],
+    ['an Anlage opener, then a blank run', (size) => `   ## Anlage${' '.repeat(size)}`],
+    [
+      'indented openers with a blank run on every line',
+      (size) =>
+        `\n ## §${' '.repeat(28)}x\n  ## Art.${' '.repeat(28)}\n   ## Anlage${' '.repeat(28)}`.repeat(
+          size / 108,
+        ),
+    ],
+    // Every ATX heading is read now, its text trimmed and a closing # run dropped (#117).
+    ['a hash, then a blank run', (size) => `# ${' '.repeat(size)}`],
+    ['a heading, then a long # run', (size) => `# x ${'#'.repeat(size)}`],
+    ['a run of hash and carriage return', (size) => '#\r'.repeat(size / 2)],
+    ['a heading on every line', (size) => '## Zu Z 1\n'.repeat(size / 10)],
+    ['seven-hash lines', (size) => '####### x\n'.repeat(size / 10)],
+    ['a § marker, then a blank run and a word', (size) => `## § 1${' '.repeat(size)}Abs. 2`],
   ])('segmentDocument stays linear on %s', (_shape, make) => {
     expectLinear(make, segmentDocument);
+  });
+
+  // The heading roster fires over the budget only, so every shape here opens with ~40 KB of
+  // preamble; it names, merges, numbers, and windows the headings after it (#117).
+  const PREAMBLE = 'Vorbemerkung.\n'.repeat(2_900);
+  it.each<[string, (size: number) => string]>([
+    [
+      'twins of two names throughout',
+      (size) => `${PREAMBLE}${'## A\nx\n## A\ny\n## B\nx\n## B\ny\n'.repeat(size / 32)}`,
+    ],
+    [
+      'two names repeated apart throughout',
+      (size) => `${PREAMBLE}${'## A\nx\n## B\nx\n'.repeat(size / 16)}`,
+    ],
+    [
+      'a numbered chain every repeat must skip',
+      (size) =>
+        `${PREAMBLE}${Array.from({ length: size / 20 }, (_, i) => `## A [${i + 2}]\nx\n`).join('')}${'## A\nx\n## B\nx\n'.repeat(size / 32)}`,
+    ],
+    [
+      'one entry over the budget',
+      (size) => `${PREAMBLE}## A\nx\n## B\n${'Satz.\n'.repeat(size / 6)}`,
+    ],
+    [
+      'empty headings throughout',
+      (size) => `${PREAMBLE}## A\n## B\n${'#\n## ##\n'.repeat(size / 8)}`,
+    ],
+  ])('the heading roster stays linear on %s', (_shape, make) => {
+    expect(addressableSections(make(SIZES[0] ?? 0), 'markdown')[1]?.kind).toBe('heading');
+    expectLinear(make, (markdown) => addressableSections(markdown, 'markdown'));
+    // A miss reads 0.6.2's outline too: its window roster, since none of these has two § entries.
+    expectLinear(make, (markdown) =>
+      selectDocumentSections(markdown, ['Part 9 of 9', 'A [9999999]'], 'markdown'),
+    );
+  });
+
+  // A name no entry carries reads 0.6.2's outline and 0.6.1's quoted headings as well, three
+  // rosters in all, so a heading opens every line pair here rather than every line.
+  it.each<[string, (size: number) => string]>([
+    [
+      'one name repeated apart throughout',
+      (size) => '## § 1\nText\n## § 2\nText\n'.repeat(size / 24),
+    ],
+    ['twins of one name throughout', (size) => '## § 1\nText\n'.repeat(size / 12)],
+    [
+      'indented headings between column-0 ones',
+      (size) => '## § 1\nText\n ## § 2\nText\n'.repeat(size / 25),
+    ],
+    ['a quoted heading in every closed pair', (size) => '## § 1\n„\n## § 1\n“'.repeat(size / 17)],
+    ['one long line ending in a break', (size) => `## § 1\n## § 2\n${'§1 x'.repeat(size / 4)}\ny`],
+    ['line breaks throughout', (size) => `## § 1\n## § 2\nx${'  \r\n'.repeat(size / 4)}`],
+  ])('a selector miss stays linear on %s', (_shape, make) => {
+    expectLinear(make, (markdown) => selectDocumentSections(markdown, ['§ 9 (9)'], 'markdown'));
   });
 
   // quotedHeadings also reads from each quoted heading on to the close of its quotation.
@@ -4421,6 +5298,24 @@ describe('risGetDocument — error mapping', () => {
     const err = await captureError(risGetDocument.handler(input, ctx));
     expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
     expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: true });
+  });
+
+  it('maps a redirect RIS repeats on every fetch to upstream_error, not retryable', async () => {
+    fetchDocumentContent.mockRejectedValue(
+      serviceUnavailable('RIS at https://ogd.ris.bka.gv.at answered with a redirect loop.', {
+        reason: 'too_many_redirects',
+        retryable: false,
+      }),
+    );
+    const err = await contractError(risGetDocument, {
+      document_number: 'NOR40262691',
+      application: 'BrKons',
+    });
+    expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
+    expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: false });
+    expect(err.data?.recovery).toMatchObject({
+      hint: expect.stringMatching(/^Retrying will not help/u),
+    });
   });
 
   it('maps a content-fetch deadline to upstream_timeout with the cold-render recovery', async () => {
