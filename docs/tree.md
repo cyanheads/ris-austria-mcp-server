@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-11-09 21:26:23
+Generated on: 2026-11-30 06:33:25
 
 ```text
 ris-austria-mcp-server/
@@ -196,12 +196,16 @@ ris-austria-mcp-server/
 │   │   └── ris/
 │   │       ├── document-avsv-images.html
 │   │       ├── document-begut-companion-text-layer.pdf
+│   │       ├── document-begut-f2f0af89-erl.html
 │   │       ├── document-begut-nutzdaten.xml
 │   │       ├── document-bgblauth-2012-i-51.html
 │   │       ├── document-bgblauth-2018-i-24.html
 │   │       ├── document-bgblauth-ordinals.html
 │   │       ├── document-brkons-absatz-lists.html
 │   │       ├── document-brkons-sr-only.html
+│   │       ├── document-erv-1962-235.html
+│   │       ├── document-erv-1979-140-indented.html
+│   │       ├── document-erv-1999-1-165-articles.html
 │   │       ├── document-lgblauth-wi-20261109-40.html
 │   │       ├── document-no-text-layer.pdf
 │   │       ├── document-regv-artikel-sections.html
@@ -321,6 +325,7 @@ ris-austria-mcp-server/
 │   │       ├── search-vfgh-vfslg-8-both.json
 │   │       ├── search-vfgh.json
 │   │       ├── search-vwgh-collection-span.json
+│   │       ├── search-vwgh-ra-2023-21-0160-both.json
 │   │       ├── search-vwgh-ra-2025-07-0289-both.json
 │   │       ├── search-vwgh-vwslg-18000-a.json
 │   │       ├── search-vwgh-vwslg-1809.json
@@ -377,6 +382,7 @@ ris-austria-mcp-server/
 ├── bun.lock
 ├── bunfig.toml
 ├── CHANGELOG.md
+├── CITATION.cff
 ├── CLAUDE.md
 ├── devcheck.config.json
 ├── Dockerfile
