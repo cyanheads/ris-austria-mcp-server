@@ -736,9 +736,9 @@ export const risSearchLegislation = tool('ris_search_legislation', {
         keptHits = matching;
         const droppedStates = [...droppedStateSet].sort();
         const verb = droppedCount === 1 ? 'was' : 'were';
-        const singlePage = result.page === 1 && result.total <= result.pageSize;
+        const singlePage = result.total <= result.pageSize;
         const hasWildcard = municipality?.includes('*') === true;
-        if (matching.length === 0 && (!hasWildcard || singlePage)) {
+        if (matching.length === 0 && result.page === 1 && (!hasWildcard || singlePage)) {
           effectiveTotal = 0;
           crossStateEmptied = true;
           crossStateNotice =

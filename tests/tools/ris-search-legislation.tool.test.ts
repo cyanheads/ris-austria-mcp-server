@@ -1295,6 +1295,27 @@ describe('risSearchLegislation — municipal-law (Gr) state handling (#123)', ()
     expect((multiPage.structuredContent as Record<string, unknown>).notice).toContain('totalCount');
   });
 
+  it('keeps totalCount and truncated when page > 1 of an exact municipality name is emptied by cross-state filtering', async () => {
+    searchLegislation.mockResolvedValue(grEnvelope([LIVE_GR_GRAZ_REF], 55, 2, 20));
+    const result = await runToolContract(risSearchLegislation, {
+      municipality: 'Neukirchen',
+      page: 2,
+      scope: 'oberoesterreich',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      page: 2,
+      pageSize: 20,
+      results: [],
+      totalCount: 55,
+      truncated: true,
+    });
+    const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+    expect(notice).toContain('steiermark');
+    expect(notice).toContain('totalCount (55)');
+    expect(notice).not.toContain('0 documents matched');
+  });
+
   it('describes 7-Bundesländer municipal coverage across tool and municipality descriptions', () => {
     expect(risSearchLegislation.description).toContain('7 Bundesländer');
     expect(risSearchLegislation.description).not.toContain('6 Bundesländer');
