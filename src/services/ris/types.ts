@@ -117,6 +117,8 @@ export interface RawTechnisch {
   readonly Applikation?: string;
   readonly Einbringer?: string;
   readonly ID?: string;
+  /** History import timestamp (`YYYY-MM-DDTHH:MM:SS`); non-History search hits send `{"@xsi:nil":"true"}`. */
+  readonly ImportTimestamp?: string | { readonly '@xsi:nil': string };
   readonly Organ?: string;
 }
 
@@ -720,6 +722,8 @@ export interface RisHit {
   readonly documentNumber: string;
   /** RIS web view of the document (Allgemein.DokumentUrl). */
   readonly documentUrl?: string;
+  /** History import timestamp (Technisch.ImportTimestamp, verbatim); absent on non-History search hits. */
+  readonly imported?: string;
   /** Normalized controller-class metadata. */
   readonly metadata: RisHitMetadata;
   /** Issuing organ (Technisch.Organ). */

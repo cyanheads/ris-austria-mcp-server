@@ -27,6 +27,7 @@ import type { RisChange } from '@/services/ris/types.js';
 import {
   contentText,
   contractError,
+  expectArgumentRejection,
   expectReadBack,
   HOSTILE_TEXT,
   readCommonMark,
@@ -76,6 +77,7 @@ describe('risTrackChanges — deletion records', () => {
     const first = deletions.find((r) => r.document_number === 'NOR30003318');
     expect(first).toBeDefined();
     expect(first?.deleted_at).toBe('2026-06-17T14:46:31');
+    expect(first).not.toHaveProperty('imported');
     expect(first?.content_urls).toEqual({});
     // Deletion records carry the issuing Organ too (RawDeletedNode.Organ).
     expect(first?.organ).toBe('BKA');
@@ -123,6 +125,7 @@ describe('risTrackChanges — changed-document record shape', () => {
     expect(record?.short_title).toBe('Grundausbildungsverordnung BMLV – M BUO 2017');
     expect(record?.title).toBeUndefined();
     expect(record?.changed).toBe('2026-06-17');
+    expect(record?.imported).toBe('2026-06-17T15:50:17');
     expect(record?.published).toBe('2026-06-17');
     expect(record?.document_url).toBe(
       'https://www.ris.bka.gv.at/eli/bgbl/ii/2016/442/P7/NOR40278538',
@@ -318,6 +321,7 @@ describe('risTrackChanges — format() parity', () => {
       if (record.organ !== undefined) expect(text).toContain(record.organ);
       if (record.title !== undefined) expect(text).toContain(record.title);
       if (record.changed !== undefined) expect(text).toContain(record.changed);
+      if (record.imported !== undefined) expect(text).toContain(record.imported);
       if (record.published !== undefined) expect(text).toContain(record.published);
       if (record.deleted_at !== undefined) expect(text).toContain(record.deleted_at);
       if (record.document_url !== undefined) expect(text).toContain(record.document_url);
@@ -361,7 +365,7 @@ describe('risTrackChanges — row identity: section label, law id, case numbers 
       'document_number',
       'organ',
     ]);
-    // Gr rows carry a Geschaeftszahl, but only court-decision rows gain case_numbers.
+    // Gr rows carry a Geschaeftszahl, but only Judikatur and Sonstige rows gain case_numbers (#56, #124).
     const gr = await callWire('history-gr.json', { application: 'Gr' });
     expect(Object.keys(gr.byId.get('GEMRE_KA_20914_902_2_2_2026')!).sort()).toEqual([
       'binding_status',
@@ -370,6 +374,7 @@ describe('risTrackChanges — row identity: section label, law id, case numbers 
       'deleted',
       'document_number',
       'document_url',
+      'imported',
       'organ',
       'short_title',
       'title',
@@ -585,7 +590,7 @@ describe('risTrackChanges — in-force window on consolidated-law rows (#69)', (
       '**In force:** 2025-01-17 → 2026-10-16',
       '**Organ:** BKA (Bundeskanzleramt)',
       '**Binding:** consolidated_informational',
-      '**Changed:** 2026-10-16 | **Published:** 2024-07-23',
+      '**Changed:** 2026-10-16 | **Imported:** 2026-10-16T16:15:34 | **Published:** 2024-07-23',
       '**Deleted:** no',
       `**RIS view:** [${view}](<${view}>)`,
       expect.stringMatching(/^\*\*Text:\*\* \[HTML\]\(<https:/u),
@@ -691,6 +696,7 @@ describe('risTrackChanges — content[] reads back the RIS strings (#79)', () =>
         documentNumber: 'NOR_~~1~~',
         documentUrl:
           'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Bundesnormen&Dokumentnummer=NOR_1',
+        imported: '*2026-10-16T16:15:34*',
         metadata: {
           celexReferences: [],
           controller: 'Bundesrecht',
@@ -724,13 +730,29 @@ describe('risTrackChanges — content[] reads back the RIS strings (#79)', () =>
       kind: 'document',
     },
     {
+      hit: {
+        contentReferences: [],
+        contentUrls: {},
+        documentNumber: 'UPTS_X',
+        imported: '_2026-11-12_ [x](y)',
+        metadata: {
+          caseNumbers: ['`2026-0.647.799/UPTS`'],
+          controller: 'Sonstige',
+          decisionDate: '~~2026-11-03~~',
+          issuers: [],
+          normsCited: [],
+        },
+      },
+      kind: 'document',
+    },
+    {
       kind: 'deleted',
       record: { deletedAt: '*2026*', documentNumber: '`DEL`', organ: '# Organ' },
     },
   ];
 
   async function run() {
-    trackChanges.mockResolvedValue({ changes, page: 1, pageSize: 20, total: 3 });
+    trackChanges.mockResolvedValue({ changes, page: 1, pageSize: 20, total: 4 });
     const result = await runToolContract(risTrackChanges, {
       application: 'BrKons',
       include_deleted: true,
@@ -749,6 +771,7 @@ describe('risTrackChanges — content[] reads back the RIS strings (#79)', () =>
     expect(readFormatBlock(result).headings).toEqual([
       'NOR_~~1~~',
       `${HOSTILE_TEXT.inline} (+1 more)`,
+      '`2026-0.647.799/UPTS`',
       '`DEL` — deleted',
     ]);
   });
@@ -773,5 +796,720 @@ describe('risTrackChanges — content[] reads back the RIS strings (#79)', () =>
       '⟨strong⟩Document:⟨/strong⟩ JWR_X',
       `⟨strong⟩Case numbers:⟨/strong⟩ ${HOSTILE_TEXT.inline}, ${HOSTILE_TEXT.listOpener}`,
     ]);
+  });
+});
+
+// Verbatim live RIS History payloads captured 2026-12-06 covering Sonstige and Geaendert-less applications.
+const LIVE_HISTORY_UPTS = {
+  OgdSearchResult: {
+    OgdDocumentResults: {
+      Hits: { '@pageNumber': '1', '@pageSize': '10', '#text': '2' },
+      OgdDocumentReference: [
+        {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'UPTS_20261103_2026_0_647_799_UPTS_MFG',
+                Applikation: 'Upts',
+                Organ: 'BKA (Bundeskanzleramt)',
+                ImportTimestamp: '2026-11-12T13:56:14',
+              },
+              Allgemein: {
+                DokumentUrl:
+                  'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Upts&Dokumentnummer=UPTS_20261103_2026_0_647_799_UPTS_MFG',
+              },
+              Sonstige: {
+                Schlagworte:
+                  'Geldbuße; verspätete Übermittlung; Rechenschaftsbericht; verspätete Spendenmeldung; Geldspende; erstmaliger Verstoß',
+                Upts: {
+                  Partei: 'Andere Parteien',
+                  GZ: '2026-0.647.799/UPTS/MFG',
+                  Norm: 'PartG §2 Z1 \r\nPartG §2 Z5 \r\nPartG §5 Abs1 \r\nPartG §5 Abs2 \r\nPartG §5 Abs4a Z3 \r\nPartG §5 Abs7 \r\nPartG §6 Abs2 \r\nPartG §11 Abs1 \r\nPartG §11 Abs8 \r\nPartG §12 Abs1 \r\nPartG §12 Abs3 \r\nPartG §12 Abs5',
+                  Entscheidungsdatum: '2026-11-03',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: {
+                    DataType: 'Pdf',
+                    Url: 'https://ogd.ris.bka.gv.at/Dokumente/Upts/UPTS_20261103_2026_0_647_799_UPTS_MFG/UPTS_20261103_2026_0_647_799_UPTS_MFG.pdf',
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'UPTS_20261103_2026_0_495_016_UPTS_KPÖ',
+                Applikation: 'Upts',
+                Organ: 'BKA (Bundeskanzleramt)',
+                ImportTimestamp: '2026-11-12T13:44:54',
+              },
+              Allgemein: {
+                DokumentUrl:
+                  'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Upts&Dokumentnummer=UPTS_20261103_2026_0_495_016_UPTS_KP%c3%96',
+              },
+              Sonstige: {
+                Schlagworte:
+                  'Geldbuße; verspätete Übermittlung; Rechenschaftsbericht; verspätete Spendenmeldung; verspätete Weiterleitung; unzulässige Spende; Geldspende; Verlassenschaft; erstmaliger Verstoß',
+                Upts: {
+                  Partei: 'KPÖ (Kommunistische Partei Österreichs)',
+                  GZ: '2026-0.495.016/UPTS/KPÖ',
+                  Norm: 'PartG §2 Z1\r\nPartG §2 Z5\r\nPartG §2 Z5b\r\nPartG §5 Abs1\r\nPartG §5 Abs4a Z3\r\nPartG §5 Abs7\r\nPartG §6 Abs2\r\nPartG §6 Abs5\r\nPartG §6 Abs7\r\nPartG §11 Abs1\r\nPartG §11 Abs8\r\nPartG §12 Abs1\r\nPartG §12 Abs3\r\nPartG §12 Abs5',
+                  Entscheidungsdatum: '2026-11-03',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: {
+                    DataType: 'Pdf',
+                    Url: 'https://ogd.ris.bka.gv.at/Dokumente/Upts/UPTS_20261103_2026_0_495_016_UPTS_KPÖ/UPTS_20261103_2026_0_495_016_UPTS_KPÖ.pdf',
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+  },
+};
+
+const LIVE_HISTORY_BGBLAUTH = {
+  OgdSearchResult: {
+    OgdDocumentResults: {
+      Hits: { '@pageNumber': '1', '@pageSize': '10', '#text': '2' },
+      OgdDocumentReference: [
+        {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'BGBLA_2026_II_360',
+                Applikation: 'BgblAuth',
+                Organ:
+                  'BMASGPK (Bundesministerium für Arbeit, Soziales, Gesundheit, Pflege und Konsumentenschutz)',
+                Einbringer:
+                  'BMASGPK (Bundesministerium für Arbeit, Soziales, Gesundheit, Pflege und Konsumentenschutz)',
+                ImportTimestamp: '2026-12-04T16:33:47',
+              },
+              Allgemein: {
+                DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/bgbl/II/2026/360/20261204',
+              },
+              Bundesrecht: {
+                Kurztitel:
+                  'Feststellung der Ausgleichstaxe nach dem Behinderteneinstellungsgesetz für das Kalenderjahr 2027',
+                Titel:
+                  'Verordnung der Bundesministerin für Arbeit, Soziales, Gesundheit, Pflege und Konsumentenschutz über die Feststellung der Ausgleichstaxe nach dem Behinderteneinstellungsgesetz für das Kalenderjahr 2027',
+                Eli: 'https://www.ris.bka.gv.at/eli/bgbl/II/2026/360/20261204',
+                BgblAuth: {
+                  Bgblnummer: 'BGBl. II Nr. 360/2026',
+                  Teil: 'Teil2',
+                  Ausgabedatum: '2026-12-04',
+                  Typ: 'Verordnung',
+                  AlteDokumentnummer: 'BGBLA_2026_II_360',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: [
+                    {
+                      DataType: 'Xml',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_360/BGBLA_2026_II_360.xml',
+                    },
+                    {
+                      DataType: 'Html',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_360/BGBLA_2026_II_360.html',
+                    },
+                    {
+                      DataType: 'Rtf',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_360/BGBLA_2026_II_360.rtf',
+                    },
+                    {
+                      DataType: 'Authentisch',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_360/BGBLA_2026_II_360.pdf',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+        {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'BGBLA_2026_II_359',
+                Applikation: 'BgblAuth',
+                Organ: 'BMF (Bundesministerium für Finanzen)',
+                Einbringer: 'BMF (Bundesministerium für Finanzen)',
+                ImportTimestamp: '2026-12-04T15:26:09',
+              },
+              Allgemein: {
+                DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/bgbl/II/2026/359/20261204',
+              },
+              Bundesrecht: {
+                Kurztitel:
+                  'Änderung der Verordnung über das Versehen der Genehmigungsdaten oder Typendaten bestimmter Fahrzeuge oder Fahrzeugkategorien mit einer Zulassungssperre in der Genehmigungsdatenbank',
+                Titel:
+                  'Verordnung des Bundesministers für Finanzen, mit der die Verordnung über das Versehen der Genehmigungsdaten oder Typendaten bestimmter Fahrzeuge oder Fahrzeugkategorien mit einer Zulassungssperre in der Genehmigungsdatenbank geändert wird',
+                Eli: 'https://www.ris.bka.gv.at/eli/bgbl/II/2026/359/20261204',
+                BgblAuth: {
+                  Bgblnummer: 'BGBl. II Nr. 359/2026',
+                  Teil: 'Teil2',
+                  Ausgabedatum: '2026-12-04',
+                  Typ: 'Verordnung',
+                  AlteDokumentnummer: 'BGBLA_2026_II_359',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: [
+                    {
+                      DataType: 'Xml',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_359/BGBLA_2026_II_359.xml',
+                    },
+                    {
+                      DataType: 'Html',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_359/BGBLA_2026_II_359.html',
+                    },
+                    {
+                      DataType: 'Rtf',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_359/BGBLA_2026_II_359.rtf',
+                    },
+                    {
+                      DataType: 'Authentisch',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_359/BGBLA_2026_II_359.pdf',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+  },
+};
+
+function singleHistoryEnvelope(ref: unknown): unknown {
+  return {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '10', '#text': '1' },
+        OgdDocumentReference: ref,
+      },
+    },
+  };
+}
+
+const LIVE_SONSTIGE_REFS = {
+  Avn: {
+    Data: {
+      Metadaten: {
+        Technisch: {
+          ID: 'AVN_20261201_AVN_2026_28',
+          Applikation: 'Avn',
+          Organ:
+            'BMSGPK (Bundesministerium für Soziales, Gesundheit, Pflege und Konsumentenschutz)',
+          ImportTimestamp: '2026-12-01T10:12:06',
+        },
+        Allgemein: {
+          DokumentUrl:
+            'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Avn&Dokumentnummer=AVN_20261201_AVN_2026_28',
+        },
+        Sonstige: {
+          Kurztitel: 'Kundmachung über die Festlegung eines vektorfreien Zeitraumes',
+          Titel: 'Kundmachung über die Festlegung eines vektorfreien Zeitraumes',
+          Kundmachungsdatum: '2026-12-01',
+          Schlagworte: 'BTV, Blauzungenkrankheit, Vektorfrei, Gnitzen',
+          Avn: {
+            Avnnummer: 'AVN 2026/28',
+            Typ: 'Kundmachung',
+            Inkrafttretensdatum: '2026-12-01',
+            Geschaeftszahl: '2026-1.007.801',
+            Normen: {
+              item: 'Blauzungenkrankheit-Bekämpfungsverordnung (BZK-BV), BGBl. II Nr. 248/2024, in Verbindung mit Anhang IX Teil 2 der delegierten Verordnung (EU) 2020/688',
+            },
+            Kurzinformation: 'Kundmachung über die Festlegung eines vektorfreien Zeitraumes',
+          },
+        },
+      },
+      Dokumentliste: {
+        ContentReference: {
+          ContentType: 'MainDocument',
+          Name: 'Hauptdokument',
+          Urls: {
+            ContentUrl: {
+              DataType: 'Authentisch',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Avn/AVN_20261201_AVN_2026_28/AVN_20261201_AVN_2026_28.pdf',
+            },
+          },
+        },
+      },
+    },
+  },
+  Avsv: {
+    Data: {
+      Metadaten: {
+        Technisch: {
+          ID: 'AVSV_2026_0074',
+          Applikation: 'Avsv',
+          Organ: 'DVSV Gesamtvertrag',
+          ImportTimestamp: '2026-11-26T15:48:53',
+        },
+        Allgemein: {
+          DokumentUrl:
+            'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Avsv&Dokumentnummer=AVSV_2026_0074',
+        },
+        Sonstige: {
+          Kurztitel: 'Änderung zum Eltern-Kind-Pass-Ärzte-Gesamtvertrag',
+          Titel: 'Änderung zum Eltern-Kind-Pass-Ärzte-Gesamtvertrag',
+          Kundmachungsdatum: '2026-11-26',
+          Avsv: {
+            Urheber: 'DVSV Gesamtvertrag',
+            Avsvnummer: 'avsv Nr. 74/2026',
+            Dokumentart: 'DVSV Eltern-Kind-Pass-Ärzte-Gesamtvertrag',
+            Beschluesse: { Organ: 'Vertragspartner', Datum: '2026-11-09', GZ: '' },
+            Kurzinformation: 'Änderung zum Eltern-Kind-Pass-Ärzte-Gesamtvertrag',
+          },
+        },
+      },
+      Dokumentliste: {
+        ContentReference: {
+          ContentType: 'MainDocument',
+          Name: 'Hauptdokument',
+          Urls: {
+            ContentUrl: {
+              DataType: 'Authentisch',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Avsv/AVSV_2026_0074/AVSV_2026_0074.pdf',
+            },
+          },
+        },
+      },
+    },
+  },
+  Erlaesse: {
+    Data: {
+      Metadaten: {
+        Technisch: {
+          ID: 'ERL_BMJ_20261124_2026_0_833_525',
+          Applikation: 'Erlaesse',
+          Organ: 'Bundesministerium für Justiz',
+          Einbringer: 'Bundesministerium für Justiz',
+          ImportTimestamp: '2026-12-01T14:11:13',
+        },
+        Allgemein: {
+          Geaendert: '2026-12-01',
+          DokumentUrl:
+            'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Erlaesse&Dokumentnummer=ERL_BMJ_20261124_2026_0_833_525',
+        },
+        Sonstige: {
+          Kurztitel: 'Richtlinien zur Strafverfolgung bei Delikten im sozialen Nahraum, 4. Auflage',
+          Titel: 'Richtlinien zur Strafverfolgung bei Delikten im sozialen Nahraum, 4. Auflage',
+          Erlaesse: {
+            Bundesministerium: 'Bundesministerium für Justiz',
+            Genehmigungsdatum: '2026-11-24',
+            Inkrafttretensdatum: '2026-12-01',
+            Abteilung: 'V 3',
+            Typ: 'Erlass',
+            Geschaeftszahl: { item: '2026-0.833.525' },
+            Fundstelle: 'eJABl Nr. 20/2026',
+            Normen: { item: '§§ 4, 8 DV-StAG' },
+            Kurzinformation:
+              'Richtlinien zur Strafverfolgung bei Delikten im sozialen Nahraum, 4. Auflage',
+          },
+        },
+      },
+      Dokumentliste: {
+        ContentReference: {
+          ContentType: 'MainDocument',
+          Name: 'Hauptdokument',
+          Urls: {
+            ContentUrl: {
+              DataType: 'Pdf',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Erlaesse/ERL_BMJ_20261124_2026_0_833_525/ERL_BMJ_20261124_2026_0_833_525.pdf',
+            },
+          },
+        },
+      },
+    },
+  },
+  KmGer: {
+    Data: {
+      Metadaten: {
+        Technisch: {
+          ID: 'KMGER_LVWGVO_20260930_LVwG_0201',
+          Applikation: 'KmGer',
+          Organ: 'LVwG Vorarlberg',
+          ImportTimestamp: '2026-09-30T08:52:48',
+        },
+        Allgemein: {
+          DokumentUrl:
+            'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=KmGer&Dokumentnummer=KMGER_LVWGVO_20260930_LVwG_0201',
+        },
+        Sonstige: {
+          Kurztitel: 'GV 2026',
+          Titel: 'Geschäftsverteilung 2026',
+          Kundmachungsdatum: '2026-09-30',
+          KmGer: {
+            Gericht: 'LVwG Vorarlberg',
+            GZ: 'LVwG-0201',
+            Typ: 'Geschaeftsverteilung',
+            Kurzinformation: 'Geschäftsverteilung 2026',
+            Inkrafttretensdatum: '2026-10-01',
+          },
+        },
+      },
+      Dokumentliste: {
+        ContentReference: {
+          ContentType: 'MainDocument',
+          Name: 'Hauptdokument',
+          Urls: {
+            ContentUrl: {
+              DataType: 'Authentisch',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/KmGer/KMGER_LVWGVO_20260930_LVwG_0201/KMGER_LVWGVO_20260930_LVwG_0201.pdf',
+            },
+          },
+        },
+      },
+    },
+  },
+  Mrp: {
+    Data: {
+      Metadaten: {
+        Technisch: {
+          ID: 'MRP_20261127_72a',
+          Applikation: 'Mrp',
+          Organ: 'BKA (Bundeskanzleramt)',
+          Einbringer: 'BMB (Bundesministerium für Bildung)',
+          ImportTimestamp: '2026-11-30T09:05:29',
+        },
+        Allgemein: {
+          DokumentUrl:
+            'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Mrp&Dokumentnummer=MRP_20261127_72a',
+        },
+        Sonstige: {
+          Mrp: {
+            Einbringer: { item: 'BMB (Bundesministerium für Bildung)' },
+            Sitzungsdatum: '2026-11-27',
+            Sitzungsnummer: '72a',
+            Gesetzgebungsperiode: 'XXVIII',
+          },
+        },
+      },
+      Dokumentliste: {
+        ContentReference: {
+          ContentType: 'MainDocument',
+          Name: 'Hauptdokument',
+          Urls: {
+            ContentUrl: {
+              DataType: 'Pdf',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Mrp/MRP_20261127_72a/MRP_20261127_72a.pdf',
+            },
+          },
+        },
+      },
+    },
+  },
+  PruefGewO: {
+    Data: {
+      Metadaten: {
+        Technisch: {
+          ID: 'PRUEF_20261119_2026_0_794_659',
+          Applikation: 'PruefGewO',
+          Organ: 'BMDW (Bundesministerium für Digitalisierung und Wirtschaftsstandort)',
+          ImportTimestamp: '2026-11-23T09:39:45',
+        },
+        Allgemein: {
+          DokumentUrl:
+            'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=PruefGewO&Dokumentnummer=PRUEF_20261119_2026_0_794_659',
+        },
+        Sonstige: {
+          Kurztitel: 'Hufschmied:in vertieft – Validierungs- und Prüfungsverordnung',
+          Titel:
+            'Verordnung der Bundesinnung der Metalltechniker über die Einführung und den Erwerb\r\ndes Fachdiploms Hufschmied:in vertieft – zur nachhaltigen Gesundheit von Huf- und\r\nKlauentieren',
+          Kundmachungsdatum: '2026-11-19',
+          Schlagworte:
+            'Hufschmied, Huf, Klauenbeschlag, Hufeisen, Tierwohl, Huf- und Klauenversorgung',
+          PruefGewO: {
+            Typ: 'Fachdiplom',
+            Kurzinformation: 'Hufschmied:in vertieft – Validierungs- und Prüfungsverordnung',
+            Inkrafttretensdatum: '2027-01-01',
+            GZ: '2026-0.794.659',
+          },
+        },
+      },
+      Dokumentliste: {
+        ContentReference: {
+          ContentType: 'MainDocument',
+          Name: 'Hauptdokument',
+          Urls: {
+            ContentUrl: {
+              DataType: 'Authentisch',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/PruefGewO/PRUEF_20261119_2026_0_794_659/PRUEF_20261119_2026_0_794_659.pdf',
+            },
+          },
+        },
+      },
+    },
+  },
+  Spg: {
+    Data: {
+      Metadaten: {
+        Technisch: {
+          ID: 'SPG_AT_OSG_V_20261031_9_2026',
+          Applikation: 'Spg',
+          Organ: 'BMSGPK Oesterreich',
+          ImportTimestamp: '2026-10-30T15:25:38',
+        },
+        Allgemein: {
+          DokumentUrl:
+            'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Spg&Dokumentnummer=SPG_AT_OSG_V_20261031_9_2026',
+        },
+        Sonstige: {
+          Kurztitel:
+            'Verordnung der Gesundheitsplanungs GmbH zur Verbindlichmachung von Teilen des Österreichischen Strukturplans Gesundheit (ÖSG VO 2026)',
+          Titel:
+            'Verordnung der Gesundheitsplanungs GmbH zur Verbindlichmachung von Teilen des Österreichischen Strukturplans Gesundheit (ÖSG VO 2026)',
+          Kundmachungsdatum: '2026-10-30',
+          Schlagworte: 'Überregionale Versorgungsplanung, Expertisezentren, Großgeräte\r\n',
+          Spg: {
+            Spgnummer: '9/2026',
+            Typ: 'OsgVerordnung',
+            Land: 'Oesterreich',
+            Kurzinformation:
+              'Verordnung der Gesundheitsplanungs GmbH zur Verbindlichmachung von Teilen des Österreichischen Strukturplans Gesundheit (ÖSG VO 2026)',
+            Inkrafttretensdatum: '2026-10-31',
+          },
+        },
+      },
+      Dokumentliste: {
+        ContentReference: {
+          ContentType: 'MainDocument',
+          Name: 'Hauptdokument',
+          Urls: {
+            ContentUrl: {
+              DataType: 'Authentisch',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Spg/SPG_AT_OSG_V_20261031_9_2026/SPG_AT_OSG_V_20261031_9_2026.pdf',
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+async function callHistoryWire(payload: unknown, input: Record<string, unknown>) {
+  trackChanges.mockResolvedValue(parseHistoryResponse(payload));
+  const result = await runToolContract(risTrackChanges, input as never);
+  expect(result.isError).not.toBe(true);
+  const { results } = risTrackChanges.output.parse(result.structuredContent);
+  const text = contentText(result);
+  const blockFor = (documentNumber: string) =>
+    text.split('\n\n').find((block) => block.includes(`**Document:** ${documentNumber}`)) ?? '';
+  return { blockFor, byId: new Map(results.map((r) => [r.document_number, r])), result, results };
+}
+
+describe('risTrackChanges — Sonstige case_numbers and decision_date (#124)', () => {
+  it('populates case_numbers and decision_date on Upts rows on both surfaces', async () => {
+    const { blockFor, byId } = await callHistoryWire(LIVE_HISTORY_UPTS, {
+      application: 'Upts',
+      changed_from: '2026-11-12',
+      changed_to: '2026-11-12',
+    });
+    expect(byId.get('UPTS_20261103_2026_0_647_799_UPTS_MFG')).toMatchObject({
+      binding_status: 'decision',
+      case_numbers: ['2026-0.647.799/UPTS/MFG'],
+      decision_date: '2026-11-03',
+      deleted: false,
+      imported: '2026-11-12T13:56:14',
+    });
+    expect(byId.get('UPTS_20261103_2026_0_495_016_UPTS_KPÖ')).toMatchObject({
+      case_numbers: ['2026-0.495.016/UPTS/KPÖ'],
+      decision_date: '2026-11-03',
+      imported: '2026-11-12T13:44:54',
+    });
+    const mfg = blockFor('UPTS_20261103_2026_0_647_799_UPTS_MFG');
+    expect(mfg).toContain('## 2026-0.647.799/UPTS/MFG\n');
+    expect(mfg).toContain('**Decided:** 2026-11-03');
+    expect(mfg).toContain('**Imported:** 2026-11-12T13:56:14');
+    const kpo = blockFor('UPTS_20261103_2026_0_495_016_UPTS_KPÖ');
+    expect(kpo).toContain('## 2026-0.495.016/UPTS/KPÖ\n');
+    expect(kpo).toContain('**Decided:** 2026-11-03');
+    expect(kpo).toContain('**Imported:** 2026-11-12T13:44:54');
+    expect(kpo).toContain(
+      '[PDF](<https://ogd.ris.bka.gv.at/Dokumente/Upts/UPTS_20261103_2026_0_495_016_UPTS_KPÖ/UPTS_20261103_2026_0_495_016_UPTS_KPÖ.pdf>)',
+    );
+    // CommonMark percent-encodes the non-ASCII Ö in KPÖ's PDF href, so verify strict readback on MFG.
+    const mfgOnly = await callHistoryWire(
+      singleHistoryEnvelope(
+        LIVE_HISTORY_UPTS.OgdSearchResult.OgdDocumentResults.OgdDocumentReference[0],
+      ),
+      { application: 'Upts', changed_from: '2026-11-12', changed_to: '2026-11-12' },
+    );
+    expectReadBack(mfgOnly.result, mfgOnly.results);
+  });
+
+  it.each([
+    ['Erlaesse', 'ERL_BMJ_20261124_2026_0_833_525', ['2026-0.833.525']],
+    ['Avn', 'AVN_20261201_AVN_2026_28', ['2026-1.007.801']],
+    ['KmGer', 'KMGER_LVWGVO_20260930_LVwG_0201', ['LVwG-0201']],
+    ['PruefGewO', 'PRUEF_20261119_2026_0_794_659', ['2026-0.794.659']],
+  ] as const)(
+    'surfaces case_numbers (and no decision_date) on %s rows',
+    async (application, documentNumber, expectedCases) => {
+      const { blockFor, byId, result, results } = await callHistoryWire(
+        singleHistoryEnvelope(LIVE_SONSTIGE_REFS[application]),
+        { application },
+      );
+      const row = byId.get(documentNumber)!;
+      expect(row.case_numbers).toEqual(expectedCases);
+      expect(row).not.toHaveProperty('decision_date');
+      const block = blockFor(documentNumber);
+      expect(block).toContain(`## ${expectedCases[0]}\n**Title:** `);
+      expect(block).not.toContain('**Decided:**');
+      expectReadBack(result, results);
+    },
+  );
+
+  it.each([
+    ['Mrp', 'MRP_20261127_72a'],
+    ['Avsv', 'AVSV_2026_0074'],
+    ['Spg', 'SPG_AT_OSG_V_20261031_9_2026'],
+  ] as const)(
+    'keeps %s rows without case_numbers or decision_date',
+    async (application, documentNumber) => {
+      const { blockFor, byId, result, results } = await callHistoryWire(
+        singleHistoryEnvelope(LIVE_SONSTIGE_REFS[application]),
+        { application },
+      );
+      const row = byId.get(documentNumber)!;
+      expect(row).not.toHaveProperty('case_numbers');
+      expect(row).not.toHaveProperty('decision_date');
+      expect(blockFor(documentNumber)).toContain(`## ${documentNumber}\n`);
+      expectReadBack(result, results);
+    },
+  );
+
+  it('describes case_numbers, decision_date, and tool coverage accurately', () => {
+    const { shape } = risTrackChanges.output.shape.results.element;
+    expect(shape.case_numbers.description).not.toContain('which carry no title');
+    expect(shape.case_numbers.description).toContain('Upts');
+    expect(shape.case_numbers.description).toContain('Erlaesse');
+    expect(shape.decision_date.description).toContain('Upts');
+    expect(shape.decision_date.description).toContain('Judikatur');
+    expect(risTrackChanges.description).toContain('Upts');
+    expect(risTrackChanges.description).toContain('Sonstige');
+  });
+});
+
+describe('risTrackChanges — History import timestamp (#128)', () => {
+  it('surfaces imported verbatim without changed or "**Changed:** unknown" on BgblAuth and Upts', async () => {
+    const bgbl = await callHistoryWire(LIVE_HISTORY_BGBLAUTH, {
+      application: 'BgblAuth',
+      changed_from: '2026-12-04',
+      changed_to: '2026-12-04',
+    });
+    const row = bgbl.byId.get('BGBLA_2026_II_360')!;
+    expect(row.imported).toBe('2026-12-04T16:33:47');
+    expect(row).not.toHaveProperty('changed');
+    expect(row).not.toHaveProperty('published');
+    const bgblBlock = bgbl.blockFor('BGBLA_2026_II_360');
+    expect(bgblBlock).toContain('**Imported:** 2026-12-04T16:33:47');
+    expect(bgblBlock).not.toContain('**Changed:**');
+    expect(bgblBlock).not.toContain('unknown');
+    expectReadBack(bgbl.result, bgbl.results);
+
+    const upts = await callHistoryWire(LIVE_HISTORY_UPTS, {
+      application: 'Upts',
+      changed_from: '2026-11-12',
+      changed_to: '2026-11-12',
+    });
+    const uptsRow = upts.byId.get('UPTS_20261103_2026_0_647_799_UPTS_MFG')!;
+    expect(uptsRow.imported).toBe('2026-11-12T13:56:14');
+    expect(uptsRow).not.toHaveProperty('changed');
+    expect(upts.blockFor('UPTS_20261103_2026_0_647_799_UPTS_MFG')).not.toContain('**Changed:**');
+  });
+
+  it('joins Changed, Imported, and Published only for present fields and never emits "**Changed:** unknown"', () => {
+    const base = {
+      binding_status: 'authentic',
+      content_urls: {},
+      deleted: false,
+      document_number: 'DOC_1',
+    } as const;
+    const render = (extra: Record<string, string>) =>
+      (risTrackChanges.format!({ results: [{ ...base, ...extra }] })[0] as { text: string }).text;
+
+    expect(render({ imported: '2026-12-04T16:33:47' })).toContain(
+      '\n**Imported:** 2026-12-04T16:33:47\n',
+    );
+    expect(render({ imported: '2026-12-04T16:33:47' })).not.toContain('**Changed:**');
+    expect(render({ published: '2024-07-23' })).toContain('\n**Published:** 2024-07-23\n');
+    expect(render({ published: '2024-07-23' })).not.toContain('**Changed:**');
+    expect(render({ imported: '2026-12-04T16:33:47', published: '2024-07-23' })).toContain(
+      '\n**Imported:** 2026-12-04T16:33:47 | **Published:** 2024-07-23\n',
+    );
+    expect(
+      render({
+        changed: '2026-10-16',
+        imported: '2026-10-16T16:15:34',
+        published: '2024-07-23',
+      }),
+    ).toContain(
+      '\n**Changed:** 2026-10-16 | **Imported:** 2026-10-16T16:15:34 | **Published:** 2024-07-23\n',
+    );
+    expect(render({ changed: '2026-12-01', imported: '2026-12-01T14:11:13' })).toContain(
+      '\n**Changed:** 2026-12-01 | **Imported:** 2026-12-01T14:11:13\n',
+    );
+    const bare = render({});
+    expect(bare).not.toContain('**Changed:**');
+    expect(bare).not.toContain('**Imported:**');
+    expect(bare).not.toContain('**Published:**');
+  });
+
+  it('returns an empty page with guidance when History matches no imports in the window', async () => {
+    const { result, results } = await callHistoryWire(fixture('search-zero-hits.json'), {
+      application: 'Upts',
+      changed_from: '2026-11-03',
+      changed_to: '2026-11-03',
+    });
+    expect(results).toEqual([]);
+    const text = contentText(result);
+    expect(text).toContain('_No changes on this page._');
+    expect(text).toContain('0 changes in Upts between 2026-11-03 and 2026-11-03.');
+  });
+
+  it('documents imported and no longer promises changed on every row', () => {
+    const { shape } = risTrackChanges.output.shape.results.element;
+    expect(shape.imported.description).toContain('ImportTimestamp');
+    expect(shape.changed.description).toContain('when RIS records it');
+    expect(risTrackChanges.description).toContain('imported');
+    expect(risTrackChanges.description).not.toContain('plus its last-changed date');
+  });
+
+  it('rejects an invalid application code before hitting RIS', async () => {
+    const result = await runToolContract(risTrackChanges, { application: 'NotARealApp' } as never);
+    expectArgumentRejection(result, ['application']);
+    expect(trackChanges).not.toHaveBeenCalled();
   });
 });

@@ -110,8 +110,8 @@ function cleanText(value: string | undefined): string | undefined {
   return cleaned === '' ? undefined : cleaned;
 }
 
-/** Pass a raw scalar through unchanged, mapping empty strings to `undefined`. */
-function rawText(value: string | undefined): string | undefined {
+/** Pass a raw scalar through unchanged, mapping empty strings and `@xsi:nil` nodes to `undefined`. */
+function rawText(value: string | { readonly '@xsi:nil': string } | undefined): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
@@ -753,6 +753,7 @@ export function normalizeHit(ref: RawDocumentReference): RisHit {
     contentUrls: mainReference?.urls ?? {},
     documentNumber,
     documentUrl: rawText(metadaten?.Allgemein?.DokumentUrl),
+    imported: rawText(metadaten?.Technisch?.ImportTimestamp),
     metadata,
     organ: rawText(metadaten?.Technisch?.Organ),
     published: rawText(metadaten?.Allgemein?.Veroeffentlicht),

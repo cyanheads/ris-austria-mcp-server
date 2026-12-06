@@ -1188,6 +1188,100 @@ describe('parseHistoryResponse', () => {
   });
 });
 
+describe('History import timestamp (Technisch.ImportTimestamp, #128)', () => {
+  // Verbatim live History payload (2026-12-06): Upts omits Allgemein.Geaendert and sets Technisch.ImportTimestamp.
+  const HISTORY_UPTS = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '10', '#text': '1' },
+        OgdDocumentReference: {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'UPTS_20261103_2026_0_647_799_UPTS_MFG',
+                Applikation: 'Upts',
+                Organ: 'BKA (Bundeskanzleramt)',
+                ImportTimestamp: '2026-11-12T13:56:14',
+              },
+              Allgemein: {
+                DokumentUrl:
+                  'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Upts&Dokumentnummer=UPTS_20261103_2026_0_647_799_UPTS_MFG',
+              },
+              Sonstige: {
+                Schlagworte:
+                  'Geldbuße; verspätete Übermittlung; Rechenschaftsbericht; verspätete Spendenmeldung; Geldspende; erstmaliger Verstoß',
+                Upts: {
+                  Partei: 'Andere Parteien',
+                  GZ: '2026-0.647.799/UPTS/MFG',
+                  Norm: 'PartG §2 Z1 \r\nPartG §2 Z5',
+                  Entscheidungsdatum: '2026-11-03',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: {
+                    DataType: 'Pdf',
+                    Url: 'https://ogd.ris.bka.gv.at/Dokumente/Upts/UPTS_20261103_2026_0_647_799_UPTS_MFG/UPTS_20261103_2026_0_647_799_UPTS_MFG.pdf',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  it('leaves imported absent on non-History search hits whose ImportTimestamp is @xsi:nil', () => {
+    for (const name of [
+      'search-brkons-multi.json',
+      'search-upts-single.json',
+      'search-erlaesse.json',
+    ]) {
+      expect(rawFixture(name)).toMatch(/"@xsi:nil":\s*"true"/u);
+      for (const hit of parseSearchResponse(fixture(name)).hits) {
+        expect(hit).not.toHaveProperty('imported');
+      }
+    }
+    const empty = parseSearchResponse(
+      withMetadata('search-brkons-multi.json', 'NOR11013238', ['Technisch'], {
+        ImportTimestamp: '',
+      }),
+    ).hits.find((hit) => hit.documentNumber === 'NOR11013238')!;
+    expect(empty).not.toHaveProperty('imported');
+  });
+
+  it('keeps deletion records on deletedAt with no imported key', () => {
+    const result = parseHistoryResponse(fixture('history-with-deleted.json'));
+    for (const change of result.changes) {
+      if (change.kind !== 'deleted') continue;
+      expect(change.record.deletedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/u);
+      expect(change.record).not.toHaveProperty('imported');
+    }
+  });
+
+  it('reads string Technisch.ImportTimestamp verbatim on History hits without backfilling changed', () => {
+    const brkons = parseHistoryResponse(fixture('history-brkons.json')).changes;
+    const first = brkons[0]!;
+    if (first.kind !== 'document') throw new Error('expected changed document');
+    expect(first.hit.imported).toBe('2026-10-16T16:15:34');
+    expect(first.hit.changed).toBe('2026-10-16');
+
+    const gr = parseHistoryResponse(fixture('history-gr.json')).changes[0]!;
+    if (gr.kind !== 'document') throw new Error('expected changed document');
+    expect(gr.hit.imported).toBe('2026-10-16T11:39:29');
+
+    const upts = parseHistoryResponse(HISTORY_UPTS).changes[0]!;
+    if (upts.kind !== 'document') throw new Error('expected changed document');
+    expect(upts.hit.imported).toBe('2026-11-12T13:56:14');
+    expect(upts.hit).not.toHaveProperty('changed');
+  });
+});
+
 describe('text helpers', () => {
   it('coerceWrappedList handles every upstream list shape', () => {
     expect(coerceWrappedList(undefined)).toEqual([]);

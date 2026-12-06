@@ -4,8 +4,9 @@
  * date window, optionally including deletions. The delta-sync and monitoring primitive the
  * coarse, additive-only `changed_since` (ImRisSeit) intervals cannot express. History
  * responses reuse the standard normalized envelope, so each changed document surfaces in a
- * cross-class record shape (identity, label, dates, binding, renditions) plus `changed`;
- * removed documents surface as `deleted` records. The service maps the four History
+ * cross-class record shape (identity, label, dates, binding, renditions) with `imported`
+ * (`Technisch.ImportTimestamp`) and `changed` where RIS records it; removed documents
+ * surface as `deleted` records. The service maps the four History
  * application-name aliases (BrKons→Bundesnormen, LrKons→Landesnormen, Gr→Gemeinderecht,
  * GrA→GemeinderechtAuth) internally.
  * @module mcp-server/tools/definitions/ris-track-changes
@@ -94,12 +95,14 @@ const ChangeRecordSchema = z
       .array(z.string().describe('One case number (Geschäftszahl).'))
       .optional()
       .describe(
-        'Case numbers (Geschäftszahl), one per element in upstream order — a headnote row lists every decision it covers, the leading decision first. Court-decision rows only, which carry no title.',
+        'Case numbers (Geschäftszahl), one per element in upstream order — a headnote row lists every decision it covers, the leading decision first. Present on decision rows (Judikatur courts and Upts) and Sonstige decrees and announcements that carry one (Erlaesse, Avn, KmGer, PruefGewO).',
       ),
     decision_date: z
       .string()
       .optional()
-      .describe('Decision date (Entscheidungsdatum) — court-decision rows only.'),
+      .describe(
+        'Decision date (Entscheidungsdatum) — decision rows only (Judikatur courts and Upts).',
+      ),
     organ: z
       .string()
       .optional()
@@ -107,7 +110,15 @@ const ChangeRecordSchema = z
     changed: z
       .string()
       .optional()
-      .describe('Date this document last changed in RIS (Allgemein.Geaendert).'),
+      .describe(
+        'Date this document last changed in RIS (Allgemein.Geaendert), present only when RIS records it — gazette, promulgation, sectoral, and PDF applications (such as BgblAuth and Upts) omit it and report imported instead.',
+      ),
+    imported: z
+      .string()
+      .optional()
+      .describe(
+        'History import timestamp (Technisch.ImportTimestamp, e.g. 2026-11-12T13:56:14) — the timestamp the History window filters on; non-deleted records only.',
+      ),
     published: z
       .string()
       .optional()
@@ -164,8 +175,10 @@ function toRecord(change: RisChange, bindingStatus: RisBindingStatus): ChangeRec
   const lawId = consolidated ? md.lawId : undefined;
   const inForceFrom = consolidated ? md.inForceFrom : undefined;
   const inForceUntil = consolidated ? md.inForceUntil : undefined;
-  const caseNumbers = md.controller === 'Judikatur' ? md.caseNumbers : [];
-  const decisionDate = md.controller === 'Judikatur' ? md.decisionDate : undefined;
+  const caseNumbers =
+    md.controller === 'Judikatur' || md.controller === 'Sonstige' ? md.caseNumbers : [];
+  const decisionDate =
+    md.controller === 'Judikatur' || md.controller === 'Sonstige' ? md.decisionDate : undefined;
   const { html, pdf, rtf, xml } = hit.contentUrls;
   return {
     binding_status: bindingStatus,
@@ -188,6 +201,7 @@ function toRecord(change: RisChange, bindingStatus: RisBindingStatus): ChangeRec
     }),
     ...(hit.changed !== undefined && { changed: hit.changed }),
     ...(hit.documentUrl !== undefined && { document_url: hit.documentUrl }),
+    ...(hit.imported !== undefined && { imported: hit.imported }),
     ...(hit.organ !== undefined && { organ: hit.organ }),
     ...(hit.published !== undefined && { published: hit.published }),
     ...(shortTitle !== undefined && { short_title: shortTitle }),
@@ -198,7 +212,7 @@ function toRecord(change: RisChange, bindingStatus: RisBindingStatus): ChangeRec
 export const risTrackChanges = tool('ris_track_changes', {
   title: 'Track RIS Changes',
   description:
-    'Track every document added or changed in one RIS application within an exact date window (changed_from/changed_to), optionally including deletions (include_deleted) — the delta-sync and monitoring primitive for mirrors and watchers, and the only surface that reports removals. Unlike the search tools’ coarse, additive-only changed_since intervals, this is exact-dated and deletion-aware. application accepts every RIS application code listed by ris_list_reference topic applications, including BrKons, LrKons, Dsk, and BgblAuth. Each changed document comes back in a compact cross-class record — document_number (for ris_get_document), title, the section_label, law_id, and in-force window (in_force_from/in_force_until) of a consolidated-law row or the case_numbers and decision_date of a court decision, dates, binding_status, and rendition URLs — plus its last-changed date; removed documents come back as deleted records with a deletion timestamp. One application per call; page explicitly for large windows.',
+    'Track every document added or changed in one RIS application within an exact date window (changed_from/changed_to), optionally including deletions (include_deleted) — the delta-sync and monitoring primitive for mirrors and watchers, and the only surface that reports removals. Unlike the search tools’ coarse, additive-only changed_since intervals, this is exact-dated and deletion-aware. application accepts every RIS application code listed by ris_list_reference topic applications, including BrKons, LrKons, Dsk, and BgblAuth. Each changed document comes back in a compact cross-class record — document_number (for ris_get_document), title, the section_label, law_id, and in-force window (in_force_from/in_force_until) of a consolidated-law row, case_numbers (decisions and Sonstige decrees/announcements that carry a Geschäftszahl) and decision_date (Judikatur and Upts decisions), imported (the History import timestamp the window filters on), changed and published where RIS records them, binding_status, and rendition URLs; removed documents come back as deleted records with a deletion timestamp. One application per call; page explicitly for large windows.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     application: foldCodeCase(z.enum(APPLICATION_CODES), {
@@ -358,9 +372,10 @@ export const risTrackChanges = tool('ris_track_changes', {
     const esc = escapeMarkdownInline;
     const blocks = result.results.map((r) => {
       // The heading holds only a line-free identifier — a title carries line breaks, which end an
-      // ATX heading at its first line. A court-decision row is named by its leading case number,
-      // with a count of the rest (a headnote row can list 50 decisions); every other row by its
-      // document number. Titles, labels, and the full case list follow on their own lines.
+      // ATX heading at its first line. A row with case numbers (decisions and Sonstige decrees or
+      // announcements) is named by its leading case number, with a count of the rest (a headnote
+      // row can list 50 decisions); every other row by its document number. Titles, labels, and
+      // the full case list follow on their own lines.
       const [leadCase, ...otherCases] = r.case_numbers ?? [];
       const heading =
         leadCase !== undefined
@@ -387,11 +402,12 @@ export const risTrackChanges = tool('ris_track_changes', {
       field('Decided', r.decision_date);
       field('Organ', r.organ);
       lines.push(`**Binding:** ${r.binding_status}`);
-      if (r.changed !== undefined || r.published !== undefined) {
-        lines.push(
-          `**Changed:** ${r.changed !== undefined ? esc(r.changed) : 'unknown'}${r.published !== undefined ? ` | **Published:** ${esc(r.published)}` : ''}`,
-        );
-      }
+      const dates = [
+        r.changed !== undefined ? `**Changed:** ${esc(r.changed)}` : undefined,
+        r.imported !== undefined ? `**Imported:** ${esc(r.imported)}` : undefined,
+        r.published !== undefined ? `**Published:** ${esc(r.published)}` : undefined,
+      ].filter((part) => part !== undefined);
+      if (dates.length > 0) lines.push(dates.join(' | '));
       lines.push(
         `**Deleted:** ${r.deleted ? `yes${r.deleted_at !== undefined ? ` (${esc(r.deleted_at)})` : ''}` : 'no'}`,
       );
