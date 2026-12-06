@@ -249,6 +249,26 @@ describe('risListReference', () => {
     expect(via('case_number')).toContain('where the decision text wins');
   });
 
+  it('states in gazette_parts that BgblAlt has no full text and how to narrow it (#122)', async () => {
+    const result = await run('gazette_parts');
+    const bgblalt = result.entries.find((e) => e.value === 'BgblAlt');
+    const note = bgblalt?.details.find((d) => d.key === 'Note')?.value ?? '';
+    expect(note).toContain('no full text');
+    expect(note).toContain('title');
+    expect(note).toContain('number');
+    expect(note).toContain('published_from/published_to');
+    const notes = result.notes.join(' ');
+    expect(notes).toContain('BgblAlt');
+    expect(notes).toContain('no full text');
+    expect(notes).toContain('title');
+    expect(notes).toContain('number');
+    expect(notes).toContain('published_from/published_to');
+    expect(notes).toContain('query');
+    const text = readCommonMark(formatText(result));
+    expect(text).toContain('no full text');
+    expect(text).toContain('published_from/published_to');
+  });
+
   it('makes no Kundmachung.Periode claim for changed_since (#37)', async () => {
     const result = await run('changed_since_intervals');
     expect(result.notes.join(' ')).not.toContain('Kundmachung.Periode');

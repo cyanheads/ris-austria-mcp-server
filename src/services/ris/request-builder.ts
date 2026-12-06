@@ -328,12 +328,23 @@ function expandSocialInsuranceIssuer(input: string): string {
 /** Applications reachable through the legislation surface. */
 export type LegislationApplication = 'BrKons' | 'Erv' | 'Gr' | 'LrKons';
 
+/** States with no municipal norms in RIS (Gr) — sending `Bundesland` returns HTTP 500. */
+export const GR_UNCOVERED_STATES: readonly RisStateCode[] = ['burgenland', 'tirol'];
+
+/**
+ * States carrying Gr norms where RIS returns HTTP 500 when `Bundesland` is sent — the builder
+ * omits `Bundesland`, requires `municipality`, and the tool filters returned hits by state.
+ */
+export const GR_CLIENT_FILTERED_STATES: readonly RisStateCode[] = ['oberoesterreich', 'vorarlberg'];
+
 /** Search params for consolidated law and English translations. */
 export interface LegislationSearchParams extends RisPagingParams {
   readonly application: LegislationApplication;
   readonly changedSince?: ChangedSinceCode;
   readonly enteredForceFrom?: string;
   readonly enteredForceTo?: string;
+  readonly gazetteNumber?: string;
+  readonly gazetteOrgan?: string;
   readonly index?: string;
   readonly inForceAsOf?: string;
   readonly lawId?: string;
@@ -362,8 +373,29 @@ export function buildLegislationRequest(params: LegislationSearchParams): RisReq
   if (params.state !== undefined) {
     const state = stateByCode(params.state);
     if (app === 'LrKons') bag.set(`Bundesland.${state.flagParam}`, 'true');
-    else if (app === 'Gr') bag.set('Bundesland', state.flatAscii);
-    else unsupported('state', app);
+    else if (app === 'Gr') {
+      if (GR_UNCOVERED_STATES.includes(params.state)) {
+        throw validationError(
+          `Municipal law (Gr) in RIS does not cover ${state.name} — Burgenland and Tirol carry no municipal norms in RIS.`,
+          {
+            application: app,
+            param: 'state',
+            state: params.state,
+            uncoveredStates: [...GR_UNCOVERED_STATES],
+          },
+        );
+      }
+      if (GR_CLIENT_FILTERED_STATES.includes(params.state)) {
+        if (params.municipality === undefined || params.municipality.trim() === '') {
+          throw validationError(
+            `Municipal law (Gr) for ${state.name} requires municipality — RIS returns HTTP 500 when Bundesland=${state.flatAscii} is sent, so filtering by state alone is not possible.`,
+            { application: app, param: 'municipality', state: params.state },
+          );
+        }
+      } else {
+        bag.set('Bundesland', state.flatAscii);
+      }
+    } else unsupported('state', app);
   }
   if (params.municipality !== undefined) {
     if (app !== 'Gr') unsupported('municipality', app);
@@ -397,6 +429,14 @@ export function buildLegislationRequest(params: LegislationSearchParams): RisReq
   if (params.lawId !== undefined) {
     if (!consolidated) unsupported('lawId', app);
     bag.set('Gesetzesnummer', params.lawId);
+  }
+  if (params.gazetteNumber !== undefined) {
+    if (!consolidated) unsupported('gazetteNumber', app);
+    bag.set('KundmachungsorganNummer', params.gazetteNumber);
+  }
+  if (params.gazetteOrgan !== undefined) {
+    if (!consolidated) unsupported('gazetteOrgan', app);
+    bag.set('Kundmachungsorgan', params.gazetteOrgan);
   }
   if (params.index !== undefined) {
     if (!consolidated) unsupported('index', app);
@@ -689,7 +729,10 @@ export function buildGazetteRequest(params: GazetteSearchParams): RisRequest {
   const app = params.application;
   const bag = new ParamBag(app);
 
-  bag.setIf('Suchworte', params.query);
+  if (params.query !== undefined) {
+    if (app === 'BgblAlt') unsupported('query', app);
+    bag.setIf('Suchworte', params.query);
+  }
   bag.setIf('Titel', params.title);
   if (params.number !== undefined) {
     const name = GAZETTE_NUMBER_PARAMS[app];

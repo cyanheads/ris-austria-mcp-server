@@ -225,3 +225,90 @@ describe('RIS_FOLD_INPUT_SPELLINGS=false — strict validation for every fold', 
     expect(recorded).toEqual([countAt('ris_search_case_law', 'court')]);
   });
 });
+
+describe('section-prefix folding in ris_search_legislation (#125)', () => {
+  async function loadLegislationWithMockService(foldEnv?: string) {
+    if (foldEnv !== undefined) vi.stubEnv('RIS_FOLD_INPUT_SPELLINGS', foldEnv);
+    vi.resetModules();
+    const searchLegislation = vi.fn().mockResolvedValue({
+      hits: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+    });
+    vi.doMock('@/services/ris/ris-service.js', () => ({
+      getRisService: () => ({ searchLegislation }),
+    }));
+    const utils = await import('@cyanheads/mcp-ts-core/utils');
+    info = vi.spyOn(utils.logger, 'info');
+    const { risSearchLegislation: legislation } = await import(
+      '@/mcp-server/tools/definitions/ris-search-legislation.tool.js'
+    );
+    return { legislation, searchLegislation };
+  }
+
+  afterEach(() => {
+    vi.doUnmock('@/services/ris/ris-service.js');
+  });
+
+  it('counts and logs once per folded section field without logging raw caller text', async () => {
+    const { legislation, searchLegislation } = await loadLegislationWithMockService();
+    const result = await runToolContract(legislation, {
+      section_from: '§ 6',
+      section_to: '§ 10',
+      title: 'DSG',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(recorded).toEqual([
+      countAt('ris_search_legislation', 'section_from'),
+      countAt('ris_search_legislation', 'section_to'),
+    ]);
+    const foldLogs = info.mock.calls.filter(
+      ([msg]) =>
+        typeof msg === 'string' && msg.startsWith('Folded ris_search_legislation section_'),
+    );
+    expect(foldLogs).toHaveLength(2);
+    expect(foldLogs[0]![0]).toContain('"6"');
+    expect(foldLogs[0]![0]).not.toContain('§');
+    expect(foldLogs[1]![0]).toContain('"10"');
+    expect(foldLogs[1]![0]).not.toContain('§');
+  });
+
+  it('neither folds nor counts on scope_filter_mismatch or reversed force window', async () => {
+    const { legislation, searchLegislation } = await loadLegislationWithMockService();
+    const mismatch = await runToolContract(legislation, {
+      language: 'english',
+      section_from: '§ 6',
+    });
+    expect(mismatch.isError).toBe(true);
+
+    const reversed = await runToolContract(legislation, {
+      entered_force_from: '2026-06-30',
+      entered_force_to: '2026-01-01',
+      section_from: '§ 6',
+    });
+    expect(reversed.isError).not.toBe(true);
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(recorded).toEqual([]);
+  });
+
+  it('leaves prefixed section values untouched with no notice, log, or count when RIS_FOLD_INPUT_SPELLINGS=false', async () => {
+    const { legislation, searchLegislation } = await loadLegislationWithMockService('false');
+    const result = await runToolContract(legislation, {
+      section_from: '§ 6',
+      section_to: 'Art. 10',
+      title: 'DSG',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      sectionFrom: '§ 6',
+      sectionTo: 'Art. 10',
+    });
+    expect(searchLegislation.mock.calls[0]![0]).not.toHaveProperty('sectionType');
+    const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+    expect(notice).not.toContain('section_from');
+    expect(notice).not.toContain('Stripped');
+    expect(recorded).toEqual([]);
+  });
+});

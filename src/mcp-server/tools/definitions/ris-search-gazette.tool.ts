@@ -10,7 +10,9 @@
  * Lgbl/LgblNO series) — orthogonal axes, with `legacy` under `ordinance_gazette` rejected
  * locally since Vbl has no legacy counterpart. Conditional filters are guarded locally before
  * any upstream call. Ordinance gazettes (Vbl) currently cover Tirol only — a non-Tirol request
- * short-circuits to a zero-hit notice rather than a server error.
+ * short-circuits to a zero-hit notice rather than a server error. On metadata-only BgblAlt
+ * (1848–1940), which has no full text, `query` is routed to `Titel` when `title` is omitted or
+ * omitted in favor of `title` when both are supplied, with a notice disclosing what ran.
  * @module mcp-server/tools/definitions/ris-search-gazette
  */
 
@@ -75,6 +77,12 @@ const PART_ROMAN: Partial<Record<NonNullable<GazetteSearchParams['part']>, strin
 
 /** States the Verordnungsblätter (Vbl) backend actually resolves — currently Tirol only. */
 const VBL_COVERED = new Set<string>(['tirol']);
+
+/** Enrichment notices for `query` on metadata-only BgblAlt (1848–1940), which has no full text. */
+const BGBL_ALT_QUERY_TO_TITLE_NOTICE =
+  'BgblAlt (1848–1940) is metadata-only with no full text, so query searched titles (Titel, which uses German boolean operators UND/ODER/NICHT, not English AND/OR/NOT).';
+const BGBL_ALT_QUERY_DROPPED_NOTICE =
+  'BgblAlt (1848–1940) is metadata-only with no full text, so title was applied and query was not applied.';
 
 type GazetteEra = 'current' | 'imperial' | 'postwar';
 
@@ -516,7 +524,7 @@ export function toRecord(hit: RisHit, application: GazetteApplication): GazetteR
 export const risSearchGazette = tool('ris_search_gazette', {
   title: 'Search Austrian Gazettes',
   description:
-    'Browse Austria’s promulgation record — the authentic, legally binding gazettes — at every level of government. scope picks the jurisdiction: federal (default; the Bundesgesetzblatt across three era tiers auto-routed by year — BgblAuth 2004+ authentic, BgblPdf 1945–2003, BgblAlt 1848–1940 metadata-only ÖNB scans; one call serves one tier, so a published_from/published_to interval crossing 2004-01-01 or 1945-01-01 is rejected with the boundaries to split at, and RIS carries no federal gazette for 1941–1944), one Bundesland (its Landesgesetzblatt), district (Bezirke promulgations), or municipal (Gemeinde promulgations). For a state scope, series selects law gazettes (law_gazette, the default → LGBl) vs ordinance gazettes (ordinance_gazette → Verordnungsblätter, currently Tirol only), and state_era picks which era of that series to search: current (the default → the authentic LGBl) or legacy (the state’s earlier non-authentic series — Niederösterreich’s systematic LgblNO, or the older Lgbl elsewhere; Wien carries neither, and ordinance gazettes have no legacy series). Filter by query (full text), title, number ("171/2026" — a pre-2004 number auto-routes to the right era tier), part (federal I/II/III or pre_1997), type (laws/regulations/announcements/other), published_from/to, issuer (federal or ordinance gazettes only), district_authority (district only), or municipality (municipal only). Every result carries a binding label (authentic vs historical_record vs consolidated_informational) and the amtssigniert authentic PDF wherever it exists — the binding artifact, never a paraphrase. For one known gazette number, ris_lookup_citation resolves it directly. Coverage windows, era tiers, and part semantics: ris_list_reference topic applications or gazette_parts.',
+    'Browse Austria’s promulgation record — the authentic, legally binding gazettes — at every level of government. scope picks the jurisdiction: federal (default; the Bundesgesetzblatt across three era tiers auto-routed by year — BgblAuth 2004+ authentic, BgblPdf 1945–2003, BgblAlt 1848–1940 metadata-only ÖNB scans; one call serves one tier, so a published_from/published_to interval crossing 2004-01-01 or 1945-01-01 is rejected with the boundaries to split at, and RIS carries no federal gazette for 1941–1944), one Bundesland (its Landesgesetzblatt), district (Bezirke promulgations), or municipal (Gemeinde promulgations). For a state scope, series selects law gazettes (law_gazette, the default → LGBl) vs ordinance gazettes (ordinance_gazette → Verordnungsblätter, currently Tirol only), and state_era picks which era of that series to search: current (the default → the authentic LGBl) or legacy (the state’s earlier non-authentic series — Niederösterreich’s systematic LgblNO, or the older Lgbl elsewhere; Wien carries neither, and ordinance gazettes have no legacy series). Filter by query (full text; on metadata-only BgblAlt 1848–1940, which has no full text, query searches titles unless title is also set — narrow BgblAlt with title, number, and published_from/published_to), title, number ("171/2026" — a pre-2004 number auto-routes to the right era tier), part (federal I/II/III or pre_1997), type (laws/regulations/announcements/other), published_from/to, issuer (federal or ordinance gazettes only), district_authority (district only), or municipality (municipal only). Every result carries a binding label (authentic vs historical_record vs consolidated_informational) and the amtssigniert authentic PDF wherever it exists — the binding artifact, never a paraphrase. For one known gazette number, ris_lookup_citation resolves it directly. Coverage windows, era tiers, and part semantics: ris_list_reference topic applications or gazette_parts.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     scope: foldStateNames(z.enum(GAZETTE_SCOPE_VALUES).default('federal'), {
@@ -540,7 +548,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT or AND/OR/NOT, parentheses, quoted phrases; wildcard * is trailing-only. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT or AND/OR/NOT, parentheses, quoted phrases; wildcard * is trailing-only. BgblAlt (1848–1940) has no full text: query searches titles (Titel, German operators UND/ODER/NICHT only) when title is omitted and is not applied when title is also set — narrow BgblAlt with title, number, and published_from/published_to. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
       ),
     title: filterText
       .optional()
@@ -626,7 +634,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size, then zero-hit guidance — the likely cause and the concrete next call. A reversed window (published_from later than published_to) is answered without a RIS request: 0 entries, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size, then a BgblAlt query-handling note when query is passed on the metadata-only 1848–1940 tier (routed to titles, or not applied when title is also set), then zero-hit guidance — the likely cause and the concrete next call. A reversed window (published_from later than published_to) is answered without a RIS request: 0 entries, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   errors: [
@@ -777,10 +785,29 @@ export const risSearchGazette = tool('ris_search_gazette', {
     const stateForBuilder: RisStateCode | undefined =
       isStateScope(scope) && application !== 'LgblNO' ? scope : undefined;
 
+    /**
+     * BgblAlt (1848–1940) is metadata-only with no document text, so RIS silently ignores
+     * Suchworte there and buildGazetteRequest rejects query for BgblAlt. Route query to Titel
+     * when title is absent, or keep title and omit query when both are supplied, disclosing
+     * what ran in the notice.
+     */
+    let effectiveQuery = query;
+    let effectiveTitle = title;
+    let bgblAltQueryNotice: string | undefined;
+    if (application === 'BgblAlt' && query !== undefined) {
+      effectiveQuery = undefined;
+      if (title === undefined) {
+        effectiveTitle = query;
+        bgblAltQueryNotice = BGBL_ALT_QUERY_TO_TITLE_NOTICE;
+      } else {
+        bgblAltQueryNotice = BGBL_ALT_QUERY_DROPPED_NOTICE;
+      }
+    }
+
     const params: GazetteSearchParams = {
       application,
-      ...(query !== undefined && { query }),
-      ...(title !== undefined && { title }),
+      ...(effectiveQuery !== undefined && { query: effectiveQuery }),
+      ...(effectiveTitle !== undefined && { title: effectiveTitle }),
       ...(number !== undefined && { number }),
       ...(input.part !== undefined && { part: input.part }),
       ...(input.type !== undefined && { type: input.type }),
@@ -874,7 +901,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
       }
       zeroHit = fragments.join(' ');
     }
-    const notice = joinNotices(served.notice, zeroHit);
+    const notice = joinNotices(served.notice, bgblAltQueryNotice, zeroHit);
     if (notice !== undefined) ctx.enrich.notice(notice);
 
     return { results: result.hits.map((hit) => toRecord(hit, application)) };

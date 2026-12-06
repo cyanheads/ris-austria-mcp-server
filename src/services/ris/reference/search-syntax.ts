@@ -60,9 +60,9 @@ export const RIS_SEARCH_SYNTAX = [
   {
     element: '* (phrase fields)',
     appliesTo:
-      'Phrase fields: title (Titel), number fields (Bgblnummer, Lgblnummer, Avnnummer), issuer (EinbringendeStelle), Kundmachungsorgan, municipality (Gemeinde)',
+      'Phrase fields: title (Titel), number fields (Bgblnummer, Lgblnummer, Avnnummer), issuer (EinbringendeStelle), gazette_organ (Kundmachungsorgan), municipality (Gemeinde)',
     description:
-      'Wildcard allowed leading or trailing; at least two literal characters must adjoin the star.',
+      'Wildcard allowed leading or trailing; at least two literal characters must adjoin the star. For consolidated-law gazette filtering, gazette_number (KundmachungsorganNummer) validates standard "<number>/<YYYY>" or Niederösterreich systematic ("6075-1", "8240/2-0") shapes without wildcards.',
     example: 'DSG* or *gesetz',
   },
   {

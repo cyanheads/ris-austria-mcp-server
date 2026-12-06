@@ -1196,3 +1196,237 @@ describe('risSearchGazette — content[] reads back RIS text verbatim (#79)', ()
     );
   });
 });
+
+describe('risSearchGazette — BgblAlt query-to-title routing and notice (#122)', () => {
+  const QUERY_TO_TITLE_NOTICE =
+    'BgblAlt (1848–1940) is metadata-only with no full text, so query searched titles (Titel, which uses German boolean operators UND/ODER/NICHT, not English AND/OR/NOT).';
+  const QUERY_DROPPED_NOTICE =
+    'BgblAlt (1848–1940) is metadata-only with no full text, so title was applied and query was not applied.';
+
+  it.each([
+    [
+      'BgblAuth',
+      'search-bgblauth-2004-01.json',
+      { published_from: '2004-01-01', published_to: '2004-01-31', query: 'Datenschutz' },
+    ],
+    [
+      'BgblPdf',
+      'search-bgblpdf-2003-12.json',
+      { published_from: '2003-12-01', published_to: '2003-12-31', query: 'Datenschutz' },
+    ],
+  ] as const)(
+    'forwards query as Suchworte unchanged on %s with no BgblAlt notice',
+    async (application, fixtureName, input) => {
+      let builtParams: Readonly<Record<string, string>> | undefined;
+      searchGazette.mockImplementation(async (params: GazetteSearchParams) => {
+        builtParams = buildGazetteRequest(params).params;
+        return parseSearchResponse(fixture(fixtureName));
+      });
+
+      const result = await runToolContract(risSearchGazette, input);
+      expect(result.isError).not.toBe(true);
+      expect(searchGazette).toHaveBeenCalledTimes(1);
+      expect(builtParams).toMatchObject({
+        Applikation: application,
+        Suchworte: 'Datenschutz',
+      });
+      expect(builtParams?.['Titel']).toBeUndefined();
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(contentText(result)).not.toContain('metadata-only');
+    },
+  );
+
+  it('routes query to Titel with a notice on BgblAlt when title is omitted (one upstream request)', async () => {
+    let builtParams: Readonly<Record<string, string>> | undefined;
+    searchGazette.mockImplementation(async (params: GazetteSearchParams) => {
+      builtParams = buildGazetteRequest(params).params;
+      return parseSearchResponse(fixture('search-bgblalt.json'));
+    });
+
+    const result = await runToolContract(risSearchGazette, {
+      published_from: '1914-08-01',
+      published_to: '1918-11-30',
+      query: 'Geschwornengerichte',
+      sort_by: 'published',
+      sort_direction: 'ascending',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(builtParams).toMatchObject({
+      Applikation: 'BgblAlt',
+      'Kundgemacht.Bis': '1918-11-30',
+      'Kundgemacht.Von': '1914-08-01',
+      'Sortierung.SortDirection': 'Ascending',
+      'Sortierung.SortedByColumn': 'Kundmachungsdatum',
+      Titel: 'Geschwornengerichte',
+    });
+    expect(builtParams?.['Suchworte']).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      notice: QUERY_TO_TITLE_NOTICE,
+      page: 1,
+      pageSize: 10,
+      servedApplication: 'BgblAlt',
+      totalCount: 28547,
+      truncated: true,
+    });
+    const text = contentText(result);
+    expect(text.split('\n')).toContain(`> ${QUERY_TO_TITLE_NOTICE}`);
+    expect(readCommonMark(text)).toContain(QUERY_TO_TITLE_NOTICE);
+  });
+
+  it('also routes query to Titel when a pre-1941 number selects BgblAlt', async () => {
+    let builtParams: Readonly<Record<string, string>> | undefined;
+    searchGazette.mockImplementation(async (params: GazetteSearchParams) => {
+      builtParams = buildGazetteRequest(params).params;
+      return parseSearchResponse(fixture('search-bgblalt-1-1930.json'));
+    });
+
+    const result = await runToolContract(risSearchGazette, {
+      number: '1/1930',
+      query: 'Wiederverlautbarung',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(builtParams).toMatchObject({
+      Applikation: 'BgblAlt',
+      Gesetzblattnummer: '1/1930',
+      Titel: 'Wiederverlautbarung',
+    });
+    expect(builtParams?.['Suchworte']).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      notice: QUERY_TO_TITLE_NOTICE,
+      servedApplication: 'BgblAlt',
+    });
+  });
+
+  it('keeps title, omits Suchworte, and emits a not-applied notice when both title and query are set on BgblAlt', async () => {
+    let builtParams: Readonly<Record<string, string>> | undefined;
+    searchGazette.mockImplementation(async (params: GazetteSearchParams) => {
+      builtParams = buildGazetteRequest(params).params;
+      return parseSearchResponse(fixture('search-bgblalt.json'));
+    });
+
+    const result = await runToolContract(risSearchGazette, {
+      published_from: '1914-08-01',
+      published_to: '1918-11-30',
+      query: '**[raw](https://example.invalid)** xyzqqq',
+      title: 'Geschwornengerichte',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(builtParams).toMatchObject({
+      Applikation: 'BgblAlt',
+      Titel: 'Geschwornengerichte',
+    });
+    expect(builtParams?.['Suchworte']).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      notice: QUERY_DROPPED_NOTICE,
+      servedApplication: 'BgblAlt',
+    });
+    const text = contentText(result);
+    expect(text.split('\n')).toContain(`> ${QUERY_DROPPED_NOTICE}`);
+    expect(text).not.toContain('xyzqqq');
+    expect(text).not.toContain('example.invalid');
+    expect(readCommonMark(text)).toContain(QUERY_DROPPED_NOTICE);
+  });
+
+  it('joins page_size, BgblAlt query, and zero-hit notices in order without overwriting', async () => {
+    searchGazette.mockImplementation(async (params: GazetteSearchParams) => {
+      buildGazetteRequest(params);
+      return parseSearchResponse(fixture('search-zero-hits.json'));
+    });
+
+    const result = await runToolContract(risSearchGazette, {
+      page_size: 5,
+      published_from: '1914-08-01',
+      published_to: '1918-11-30',
+      query: 'Geschwornengerichte',
+    });
+
+    expect(result.isError).not.toBe(true);
+    const expectedNotice = [
+      'page_size 5 served as 10 — this server serves pages of 10 or 20 documents, so page steps through pages of 10.',
+      QUERY_TO_TITLE_NOTICE,
+      '0 gazette entries matched. Range served by BgblAlt 1848–1940; pre-1848 gazettes are not in RIS. BgblAlt is metadata-only — hits carry no content_urls, and the scans are ÖNB-hosted, linked as alex_url.',
+    ].join(' ');
+    expect(result.structuredContent).toMatchObject({
+      notice: expectedNotice,
+      results: [],
+      servedApplication: 'BgblAlt',
+      totalCount: 0,
+    });
+    const text = contentText(result);
+    expect(text.split('\n')).toContain(`> ${expectedNotice}`);
+    expect(readCommonMark(text)).toContain(expectedNotice);
+  });
+
+  it('emits no BgblAlt query notice when title is set without query', async () => {
+    searchGazette.mockImplementation(async (params: GazetteSearchParams) => {
+      buildGazetteRequest(params);
+      return parseSearchResponse(fixture('search-bgblalt.json'));
+    });
+
+    const result = await runToolContract(risSearchGazette, {
+      published_from: '1914-08-01',
+      published_to: '1918-11-30',
+      title: 'Geschwornengerichte',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('keeps the reversed-window short-circuit without adding a BgblAlt query notice', async () => {
+    const result = await runToolContract(risSearchGazette, {
+      published_from: '1930-01-01',
+      published_to: '1920-01-01',
+      query: 'Geschwornengerichte',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({
+      servedApplication: 'BgblAlt',
+      totalCount: 0,
+    });
+    expect((result.structuredContent as { notice: string }).notice).not.toContain('metadata-only');
+  });
+
+  it('preserves out-of-range page recovery when query is routed on BgblAlt', async () => {
+    searchGazette.mockRejectedValue(
+      validationError('Die Seitennummer ist höher als die Anzahl der verfügbaren Seiten', {}),
+    );
+    const err = await contractError(risSearchGazette, {
+      page: 99,
+      published_from: '1914-08-01',
+      published_to: '1918-11-30',
+      query: 'Geschwornengerichte',
+    });
+    expect(err.data).toMatchObject({ reason: 'invalid_query' });
+    expect(err.data?.recovery).toMatchObject({
+      hint: expect.stringMatching(/^For a page past the end, request a lower page/u),
+    });
+  });
+
+  it('rejects a blank query on BgblAlt at input validation before routing', async () => {
+    const result = await runToolContract(risSearchGazette, {
+      published_from: '1914-08-01',
+      published_to: '1918-11-30',
+      query: '   ',
+    });
+    expectArgumentRejection(result, ['query: ', 'omit the field to leave it unfiltered']);
+    expect(searchGazette).not.toHaveBeenCalled();
+  });
+
+  it('documents BgblAlt no-full-text behavior in tool, query, and notice descriptions', () => {
+    expect(risSearchGazette.description).toContain('no full text');
+    expect(risSearchGazette.description).toContain('published_from/published_to');
+    expect(risSearchGazette.input.shape.query.description).toContain('BgblAlt');
+    expect(risSearchGazette.input.shape.query.description).toContain('no full text');
+    expect(risSearchGazette.input.shape.query.description).toContain('UND/ODER/NICHT');
+    expect(risSearchGazette.enrichment?.notice?.description).toContain('BgblAlt');
+  });
+});

@@ -276,6 +276,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
       'A "BGBl. II" number filtered to part1 returns nothing — verify part and year together.',
       'One ris_search_gazette call serves one era tier. A published_from/published_to interval crossing 2004-01-01 or 1945-01-01 is rejected — split it at the boundary and issue one call per tier.',
       'RIS carries no federal gazette for 1941–1944: BgblAlt ends in 1940 (GBlÖ) and BgblPdf resumes in 1945 (StGBl).',
+      'BgblAlt (1848–1940) is metadata-only with no full text: title, number, and published_from/published_to narrow results, and query searches titles (Titel, German operators UND/ODER/NICHT) when title is omitted or is not applied when title is set.',
     ],
   }),
   law_types: () => ({

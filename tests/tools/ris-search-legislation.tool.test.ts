@@ -339,6 +339,13 @@ describe('risSearchLegislation — zero-hit notices', () => {
     expect(notice).toContain('wildcards are trailing-only');
   });
 
+  it("preserves 'Datenschutz*' unescaped in content[] on zero-hit query guidance", async () => {
+    const result = await runToolContract(risSearchLegislation, { query: 'Datenschutz*' });
+    expect(result.isError).not.toBe(true);
+    expect(contentText(result)).toContain("'Datenschutz*'");
+    expect(contentText(result)).not.toContain(String.raw`Datenschutz\*`);
+  });
+
   it('includes the title guidance fragment when title is set', async () => {
     const ctx = createMockContext({ errors: risSearchLegislation.errors });
     const input = risSearchLegislation.input.parse({ title: 'DSG' });
@@ -352,7 +359,7 @@ describe('risSearchLegislation — zero-hit notices', () => {
     const input = risSearchLegislation.input.parse({ municipality: 'Graz', scope: 'wien' });
     await risSearchLegislation.handler(input, ctx);
     const notice = getEnrichment(ctx).notice as string;
-    expect(notice).toContain('Municipal coverage is selected norms in 6 Bundesländer');
+    expect(notice).toContain('Municipal coverage is selected norms in 7 Bundesländer');
   });
 
   it('includes the Erv coverage caveat for language: english', async () => {
@@ -539,6 +546,7 @@ describe('risSearchLegislation — text filters: blank rejected, non-blank passe
     ['section_from', {}, '6', 'sectionFrom'],
     ['section_to', {}, '1a', 'sectionTo'],
     ['law_id', {}, '10001597', 'lawId'],
+    ['gazette_organ', {}, 'BGBl. I Nr.', 'gazetteOrgan'],
     ['index', {}, '10/10 Datenschutz', 'index'],
   ] as const;
 
@@ -989,5 +997,551 @@ describe('risSearchLegislation — content[] reads back RIS text verbatim (#79)'
       /^⟨heading_open⟩\n\nNOR40262691\n\n⟨heading_close⟩\n\n⟨strong⟩Title:⟨\/strong⟩ /u,
     );
     expect(readCommonMark(block!)).toContain(`⟨strong⟩Title:⟨/strong⟩ ${results[0]!.title}\n`);
+  });
+});
+
+// Live RIS Gr document references captured 2026-12-06 (FassungVom=2026-12-06, no Bundesland param).
+const LIVE_GR_LINZ_REF = {
+  Data: {
+    Metadaten: {
+      Technisch: {
+        ID: 'GEMRE_OB_40101_0002853_2010',
+        Applikation: 'Gr',
+        Organ: 'Linz',
+      },
+      Allgemein: {
+        Geaendert: '2017-07-10',
+        DokumentUrl:
+          'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Gemeinderecht&Dokumentnummer=GEMRE_OB_40101_0002853_2010',
+      },
+      Gemeinden: {
+        Kurztitel: 'Karl-Kautsky-Weg, Anrainerpflichten',
+        Titel: 'Karl-Kautsky-Weg (Bereich Rückseite Commendastraße 4-12), Pflichten der Anrainer',
+        Bundesland: 'Oberösterreich',
+        Gemeinde: 'Linz',
+        Typ: 'Verordnung',
+        Geschaeftszahl: { item: '0002853/2010' },
+        Gr: {
+          Inkrafttretensdatum: '2010-03-23',
+          Indizes: {
+            item: [
+              '0 Vertretungskörper und allgemeine Verwaltung',
+              '6 Straßen- und Wasserbau, Verkehr',
+            ],
+          },
+        },
+      },
+    },
+    Dokumentliste: {
+      ContentReference: {
+        ContentType: 'MainDocument',
+        Name: 'Hauptdokument',
+        Urls: {
+          ContentUrl: [
+            {
+              DataType: 'Html',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Gemeinderecht/GEMRE_OB_40101_0002853_2010/GEMRE_OB_40101_0002853_2010.html',
+            },
+          ],
+        },
+      },
+    },
+  },
+};
+
+const LIVE_GR_FUSSACH_REF = {
+  Data: {
+    Metadaten: {
+      Technisch: {
+        ID: 'GEMRE_VO_80213_1_2023',
+        Applikation: 'Gr',
+        Organ: 'Fußach',
+      },
+      Allgemein: {
+        Geaendert: '2023-11-06',
+        DokumentUrl:
+          'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Gemeinderecht&Dokumentnummer=GEMRE_VO_80213_1_2023',
+      },
+      Gemeinden: {
+        Kurztitel: 'Änderung der Marktordnung',
+        Titel:
+          'Verordnung des Gemeindevorstandes der Gemeinde Fußach über eine Änderung der Marktordnung',
+        Bundesland: 'Vorarlberg',
+        Gemeinde: 'Fußach',
+        Typ: 'Verordnung',
+        Geschaeftszahl: { item: '1/2023' },
+        Gr: {
+          Inkrafttretensdatum: '2023-11-06',
+          Indizes: { item: '1 Öffentliche Ordnung und Sicherheit' },
+        },
+      },
+    },
+    Dokumentliste: {
+      ContentReference: {
+        ContentType: 'MainDocument',
+        Name: 'Hauptdokument',
+        Urls: {
+          ContentUrl: [
+            {
+              DataType: 'Html',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Gemeinderecht/GEMRE_VO_80213_1_2023/GEMRE_VO_80213_1_2023.html',
+            },
+          ],
+        },
+      },
+    },
+  },
+};
+
+const LIVE_GR_GRAZ_REF = {
+  Data: {
+    Metadaten: {
+      Technisch: {
+        ID: 'GEMRE_ST_60101_A_14_070647_2021_0014',
+        Applikation: 'Gr',
+        Organ: 'Graz',
+      },
+      Allgemein: {
+        Geaendert: '2022-10-10',
+        DokumentUrl:
+          'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Gemeinderecht&Dokumentnummer=GEMRE_ST_60101_A_14_070647_2021_0014',
+      },
+      Gemeinden: {
+        Kurztitel:
+          '05.43.0 Bebauungsplan Stadlgasse – Lagergasse – Hermann-Bahr-Gasse – Rankengasse',
+        Titel: '05.43.0 Bebauungsplan Stadlgasse – Lagergasse – Hermann-Bahr-Gasse – Rankengasse',
+        Bundesland: 'Steiermark',
+        Gemeinde: 'Graz',
+        Typ: 'Verordnung',
+        Geschaeftszahl: { item: 'A 14- 070647/2021/0014' },
+        Gr: {
+          Inkrafttretensdatum: '2022-10-06',
+          Indizes: { item: '0 Vertretungskörper und allgemeine Verwaltung' },
+        },
+      },
+    },
+    Dokumentliste: {
+      ContentReference: {
+        ContentType: 'MainDocument',
+        Name: 'Hauptdokument',
+        Urls: {
+          ContentUrl: [
+            {
+              DataType: 'Html',
+              Url: 'https://ogd.ris.bka.gv.at/Dokumente/Gemeinderecht/GEMRE_ST_60101_A_14_070647_2021_0014/GEMRE_ST_60101_A_14_070647_2021_0014.html',
+            },
+          ],
+        },
+      },
+    },
+  },
+};
+
+function grEnvelope(refs: readonly unknown[], total: number, page = 1, pageSize = 20) {
+  return parseSearchResponse({
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: {
+          '@pageNumber': String(page),
+          '@pageSize': String(pageSize),
+          '#text': String(total),
+        },
+        OgdDocumentReference: refs.length === 1 ? refs[0] : [...refs],
+      },
+    },
+  });
+}
+
+describe('risSearchLegislation — municipal-law (Gr) state handling (#123)', () => {
+  it.each([
+    ['tirol', 'Innsbruck'],
+    ['burgenland', 'Eisenstadt'],
+  ] as const)(
+    'answers %s municipal search locally with 0 RIS calls and seven-state coverage notice',
+    async (scope, municipality) => {
+      const result = await runToolContract(risSearchLegislation, { municipality, scope });
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation).not.toHaveBeenCalled();
+      const structured = result.structuredContent as Record<string, unknown>;
+      expect(structured).toMatchObject({ page: 1, pageSize: 20, results: [], totalCount: 0 });
+      expect(structured.notice).toMatch(/7 Bundesländer|seven Bundesländer/iu);
+      expect(structured.notice).toContain('Burgenland');
+      expect(structured.notice).toContain('Tirol');
+      expect(contentText(result)).toContain(`> ${structured.notice as string}`);
+    },
+  );
+
+  it('still rejects scope_filter_mismatch before the Burgenland/Tirol local answer', async () => {
+    const err = await contractError(risSearchLegislation, {
+      law_id: '10001597',
+      municipality: 'Innsbruck',
+      scope: 'tirol',
+    });
+    expect(err.data).toMatchObject({ reason: 'scope_filter_mismatch' });
+    expect(searchLegislation).not.toHaveBeenCalled();
+  });
+
+  it('returns matching Oberösterreich hits with exact totalCount and no cross-state notice', async () => {
+    searchLegislation.mockResolvedValue(grEnvelope([LIVE_GR_LINZ_REF], 76, 1, 20));
+    const result = await runToolContract(risSearchLegislation, {
+      municipality: 'Linz',
+      scope: 'oberoesterreich',
+    });
+    expect(result.isError).not.toBe(true);
+    const structured = result.structuredContent as Record<string, unknown>;
+    expect(structured).toMatchObject({ page: 1, pageSize: 20, totalCount: 76, truncated: true });
+    expect(structured).not.toHaveProperty('notice');
+    const { results } = risSearchLegislation.output.parse(structured);
+    expect(results).toHaveLength(1);
+    expect(results[0]!.document_number).toBe('GEMRE_OB_40101_0002853_2010');
+    expect(contentText(result)).toContain('GEMRE_OB_40101_0002853_2010');
+  });
+
+  it('returns matching Vorarlberg hits with exact totalCount and no cross-state notice', async () => {
+    searchLegislation.mockResolvedValue(grEnvelope([LIVE_GR_FUSSACH_REF], 1, 1, 20));
+    const result = await runToolContract(risSearchLegislation, {
+      municipality: 'Fußach',
+      scope: 'vorarlberg',
+    });
+    expect(result.isError).not.toBe(true);
+    const structured = result.structuredContent as Record<string, unknown>;
+    expect(structured).toMatchObject({ page: 1, pageSize: 20, totalCount: 1 });
+    expect(structured).not.toHaveProperty('truncated');
+    expect(structured).not.toHaveProperty('notice');
+    const { results } = risSearchLegislation.output.parse(structured);
+    expect(results[0]!.document_number).toBe('GEMRE_VO_80213_1_2023');
+    expect(contentText(result)).toContain('GEMRE_VO_80213_1_2023');
+  });
+
+  it('drops Steiermark hits for oberoesterreich + Graz, reporting totalCount 0 and naming steiermark', async () => {
+    searchLegislation.mockResolvedValue(grEnvelope([LIVE_GR_GRAZ_REF], 1011, 1, 20));
+    const result = await runToolContract(risSearchLegislation, {
+      municipality: 'Graz',
+      scope: 'oberoesterreich',
+    });
+    expect(result.isError).not.toBe(true);
+    const structured = result.structuredContent as Record<string, unknown>;
+    expect(structured).toMatchObject({ page: 1, pageSize: 20, results: [], totalCount: 0 });
+    expect(structured).not.toHaveProperty('truncated');
+    const notice = structured.notice as string;
+    expect(notice).toContain('steiermark');
+    expect(notice).not.toContain('Graz');
+    expect(contentText(result)).toContain(`> ${notice}`);
+  });
+
+  it('keeps totalCount and emits a filtered-page notice on a mixed wildcard page', async () => {
+    searchLegislation.mockResolvedValue(
+      grEnvelope([LIVE_GR_LINZ_REF, LIVE_GR_GRAZ_REF], 50, 1, 20),
+    );
+    const result = await runToolContract(risSearchLegislation, {
+      municipality: 'L*',
+      scope: 'oberoesterreich',
+    });
+    expect(result.isError).not.toBe(true);
+    const structured = result.structuredContent as Record<string, unknown>;
+    expect(structured).toMatchObject({ page: 1, pageSize: 20, totalCount: 50, truncated: true });
+    const { results } = risSearchLegislation.output.parse(structured);
+    expect(results.map((r) => r.document_number)).toEqual(['GEMRE_OB_40101_0002853_2010']);
+    const notice = structured.notice as string;
+    expect(notice).toContain('steiermark');
+    expect(notice).toContain('totalCount');
+    expect(notice).not.toContain('L*');
+    expect(contentText(result)).toContain(`> ${notice}`);
+  });
+
+  it('falls back to GEMRE_<eliCode>_ when metadata.state is absent and drops unverifiable hits', async () => {
+    const linzNoState = structuredClone(LIVE_GR_LINZ_REF);
+    delete (linzNoState.Data.Metadaten.Gemeinden as { Bundesland?: string }).Bundesland;
+    const unknownState = structuredClone(LIVE_GR_GRAZ_REF);
+    delete (unknownState.Data.Metadaten.Gemeinden as { Bundesland?: string }).Bundesland;
+    unknownState.Data.Metadaten.Technisch.ID = 'GEMRE_XX_99999_1_2025';
+    searchLegislation.mockResolvedValue(grEnvelope([linzNoState, unknownState], 2, 1, 20));
+    const result = await runToolContract(risSearchLegislation, {
+      municipality: 'Linz*',
+      scope: 'oberoesterreich',
+    });
+    expect(result.isError).not.toBe(true);
+    const structured = result.structuredContent as Record<string, unknown>;
+    const { results } = risSearchLegislation.output.parse(structured);
+    expect(results.map((r) => r.document_number)).toEqual(['GEMRE_OB_40101_0002853_2010']);
+    expect(structured).not.toHaveProperty('truncated');
+    expect(structured.notice).toContain('totalCount');
+  });
+
+  it('reports totalCount 0 on an emptied single-page wildcard, and keeps totalCount on a multi-page emptied wildcard', async () => {
+    searchLegislation.mockResolvedValue(grEnvelope([LIVE_GR_GRAZ_REF], 1, 1, 20));
+    const singlePage = await runToolContract(risSearchLegislation, {
+      municipality: 'Gr*',
+      scope: 'oberoesterreich',
+    });
+    expect(singlePage.isError).not.toBe(true);
+    expect(singlePage.structuredContent).toMatchObject({ results: [], totalCount: 0 });
+    expect(singlePage.structuredContent).not.toHaveProperty('truncated');
+    expect((singlePage.structuredContent as Record<string, unknown>).notice).toContain(
+      'steiermark',
+    );
+
+    searchLegislation.mockResolvedValue(grEnvelope([LIVE_GR_GRAZ_REF], 50, 1, 20));
+    const multiPage = await runToolContract(risSearchLegislation, {
+      municipality: 'Gr*',
+      scope: 'oberoesterreich',
+    });
+    expect(multiPage.isError).not.toBe(true);
+    expect(multiPage.structuredContent).toMatchObject({
+      results: [],
+      totalCount: 50,
+      truncated: true,
+    });
+    expect((multiPage.structuredContent as Record<string, unknown>).notice).toContain('totalCount');
+  });
+
+  it('describes 7-Bundesländer municipal coverage across tool and municipality descriptions', () => {
+    expect(risSearchLegislation.description).toContain('7 Bundesländer');
+    expect(risSearchLegislation.description).not.toContain('6 Bundesländer');
+    const muniDesc = risSearchLegislation.input.shape.municipality.description ?? '';
+    expect(muniDesc).toContain('7 Bundesländer');
+    expect(muniDesc).not.toContain('Vorarlberg');
+  });
+});
+
+describe('risSearchLegislation — prefixed section_from/section_to folding (#125)', () => {
+  beforeEach(() => {
+    searchLegislation.mockResolvedValue(
+      parseSearchResponse(fixture('search-brkons-dsg-section-6.json')),
+    );
+  });
+
+  it.each([
+    ['§ 6', '6', 'Paragraph'],
+    ['§6', '6', 'Paragraph'],
+    ['§§ 6', '6', 'Paragraph'],
+    ['Paragraph 6', '6', 'Paragraph'],
+    ['paragraph 6', '6', 'Paragraph'],
+    ['§ 1a', '1a', 'Paragraph'],
+    [' § 6 ', '6', 'Paragraph'],
+    ['Art 10', '10', 'Artikel'],
+    ['Art. 10', '10', 'Artikel'],
+    ['Art.10', '10', 'Artikel'],
+    ['ARTIKEL 10', '10', 'Artikel'],
+    ['Art. IV', 'IV', 'Artikel'],
+    ['Anl. 1', '1', 'Anlage'],
+    ['Anl 1', '1', 'Anlage'],
+    ['Anlage 1', '1', 'Anlage'],
+    ['Anlage II', 'II', 'Anlage'],
+  ] as const)(
+    'strips %j to %j and infers section_type %s when unset',
+    async (raw, stripped, inferredType) => {
+      const result = await runToolContract(risSearchLegislation, {
+        section_from: raw,
+        section_to: raw,
+        title: 'DSG',
+      });
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+        sectionFrom: stripped,
+        sectionTo: stripped,
+        sectionType: inferredType,
+      });
+      const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+      expect(notice).toContain(`"${stripped}"`);
+      expect(notice).toContain(inferredType);
+      expect(notice).not.toContain(raw.trim());
+      expect(contentText(result)).toContain(`> ${notice}`);
+    },
+  );
+
+  it('never overrides an explicit section_type', async () => {
+    const result = await runToolContract(risSearchLegislation, {
+      section_from: 'Art. 10',
+      section_type: 'Alle',
+      title: 'B-VG',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      sectionFrom: '10',
+      sectionType: 'Alle',
+    });
+    const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+    expect(notice).toContain('"10"');
+    expect(notice).not.toContain('Artikel');
+  });
+
+  it('infers section_type when one bound is prefixed and the other is bare or omitted', async () => {
+    const mixedBare = await runToolContract(risSearchLegislation, {
+      section_from: 'Art. 10',
+      section_to: '12',
+      title: 'B-VG',
+    });
+    expect(mixedBare.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      sectionFrom: '10',
+      sectionTo: '12',
+      sectionType: 'Artikel',
+    });
+    const mixedNotice = (mixedBare.structuredContent as Record<string, unknown>).notice as string;
+    expect(mixedNotice).toContain('section_from "10"');
+    expect(mixedNotice).not.toContain('section_to');
+    expect(mixedNotice).toContain('Artikel');
+
+    const toOnly = await runToolContract(risSearchLegislation, {
+      section_to: 'Anlage 2',
+      title: 'B-VG',
+    });
+    expect(toOnly.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[1]![0]).toMatchObject({
+      sectionTo: '2',
+      sectionType: 'Anlage',
+    });
+    expect((toOnly.structuredContent as Record<string, unknown>).notice).toContain(
+      'section_to "2"',
+    );
+  });
+
+  it('keeps default Paragraph and notes disagreement when prefixes conflict with section_type unset', async () => {
+    const result = await runToolContract(risSearchLegislation, {
+      section_from: '§ 6',
+      section_to: 'Art 10',
+      title: 'DSG',
+    });
+    expect(result.isError).not.toBe(true);
+    const sent = searchLegislation.mock.calls[0]![0] as Record<string, unknown>;
+    expect(sent.sectionFrom).toBe('6');
+    expect(sent.sectionTo).toBe('10');
+    expect(sent.sectionType).toBeUndefined();
+    const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+    expect(notice).toContain('"6"');
+    expect(notice).toContain('"10"');
+    expect(notice).toContain('Paragraph');
+    expect(notice).toContain('Artikel');
+  });
+
+  it.each([
+    '§',
+    '§§',
+    'Art.',
+    'Art',
+    'Artikel',
+    'Anl.',
+    'Anlage',
+    'Artikel10',
+    'Paragraph6',
+    '§ 6 Abs 1',
+    'Art. iv',
+  ])('leaves bare or non-matching value %j untouched with no fold notice', async (raw) => {
+    const result = await runToolContract(risSearchLegislation, {
+      section_from: raw,
+      title: 'DSG',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({ sectionFrom: raw });
+    expect(result.structuredContent as Record<string, unknown>).not.toHaveProperty('notice');
+  });
+
+  it("places fold notice after page_size and before open-side/zero-hit notices, keeping 'Datenschutz*' unescaped", async () => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+    const result = await runToolContract(risSearchLegislation, {
+      page_size: 50,
+      query: 'Datenschutz*',
+      section_from: '§ 6',
+    });
+    expect(result.isError).not.toBe(true);
+    const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+    const pageIdx = notice.indexOf('page_size 50 served as 20');
+    const foldIdx = notice.indexOf('section_from "6"');
+    const zeroIdx = notice.indexOf('0 documents matched.');
+    expect(pageIdx).toBeGreaterThanOrEqual(0);
+    expect(foldIdx).toBeGreaterThan(pageIdx);
+    expect(zeroIdx).toBeGreaterThan(foldIdx);
+    expect(contentText(result)).toContain("'Datenschutz*'");
+    expect(contentText(result)).not.toContain(String.raw`Datenschutz\*`);
+  });
+
+  it('places fold notice before an open-side force-window notice', async () => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-brkons-multi.json')));
+    const result = await runToolContract(risSearchLegislation, {
+      left_force_from: '2026-01-01',
+      page_size: 50,
+      section_from: '§ 6',
+    });
+    expect(result.isError).not.toBe(true);
+    const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+    const pageIdx = notice.indexOf('page_size 50 served as 20');
+    const foldIdx = notice.indexOf('section_from "6"');
+    const openIdx = notice.indexOf('1 of 3 on this page has no in_force_until');
+    expect(pageIdx).toBeGreaterThanOrEqual(0);
+    expect(foldIdx).toBeGreaterThan(pageIdx);
+    expect(openIdx).toBeGreaterThan(foldIdx);
+  });
+});
+
+describe('risSearchLegislation — gazette_number and gazette_organ filters (#127)', () => {
+  beforeEach(() => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  });
+
+  it('forwards gazette_number and gazette_organ on BrKons and standalone gazette_organ', async () => {
+    const both = await runToolContract(risSearchLegislation, {
+      gazette_number: '98/2025',
+      gazette_organ: 'BGBl. I Nr.',
+    });
+    expect(both.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      application: 'BrKons',
+      gazetteNumber: '98/2025',
+      gazetteOrgan: 'BGBl. I Nr.',
+    });
+
+    const organOnly = await runToolContract(risSearchLegislation, {
+      gazette_organ: 'BGBl. I Nr.',
+    });
+    expect(organOnly.isError).not.toBe(true);
+    const sent = searchLegislation.mock.calls[1]![0] as Record<string, unknown>;
+    expect(sent.gazetteOrgan).toBe('BGBl. I Nr.');
+    expect(sent).not.toHaveProperty('gazetteNumber');
+  });
+
+  it.each(['72/2016', '6075-1', '8240/2-0'])(
+    'accepts NÖ standard and systematic gazette_number %j on LrKons',
+    async (gazetteNumber) => {
+      const result = await runToolContract(risSearchLegislation, {
+        gazette_number: gazetteNumber,
+        scope: 'niederoesterreich',
+      });
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+        application: 'LrKons',
+        gazetteNumber,
+        state: 'niederoesterreich',
+      });
+    },
+  );
+
+  it.each(['98', 'BGBl. I Nr. 98/2025', '98/25', '98/2025\n', ' 98/2025 ', '', '   '])(
+    'rejects invalid gazette_number %j at schema validation naming both accepted shapes',
+    async (bad) => {
+      const result = await runToolContract(risSearchLegislation, { gazette_number: bad } as never);
+      expectArgumentRejection(result, ['gazette_number: ', '<number>/<YYYY>', '6075-1']);
+      expect(searchLegislation).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [{ gazette_number: '98/2025', municipality: 'Graz', scope: 'steiermark' }, 'gazette_number'],
+    [{ gazette_organ: 'LGBl. Nr.', municipality: 'Graz', scope: 'steiermark' }, 'gazette_organ'],
+    [{ gazette_number: '98/2025', language: 'english' }, 'gazette_number'],
+    [{ gazette_organ: 'BGBl. I Nr.', language: 'english' }, 'gazette_organ'],
+  ] as const)('rejects %j locally as scope_filter_mismatch', async (input, field) => {
+    const err = await contractError(risSearchLegislation, input as never);
+    expect(err.data).toMatchObject({ reason: 'scope_filter_mismatch' });
+    expect(err.message).toContain(field);
+    expect(searchLegislation).not.toHaveBeenCalled();
+  });
+
+  it('documents original-or-latest-change semantics and state organ spelling variants', () => {
+    const numDesc = risSearchLegislation.input.shape.gazette_number.description ?? '';
+    const orgDesc = risSearchLegislation.input.shape.gazette_organ.description ?? '';
+    expect(numDesc).toMatch(/original|latest/iu);
+    expect(orgDesc).toMatch(/original|latest/iu);
+    expect(orgDesc).toContain('LGBl');
   });
 });

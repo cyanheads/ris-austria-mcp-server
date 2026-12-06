@@ -256,9 +256,21 @@ function advertisedInput(definition: { readonly input: z.ZodType }): SchemaNode 
 }
 
 /**
- * Every free-text leaf under `node` — a string that is neither an enum/const nor an ISO date —
- * reached through nested objects, array items (segment `[]`), and union branches, so a text
- * filter nested below the top level is found as surely as a flat one.
+ * Advertised patterns of structured-format string filters (not free-text `filterText`):
+ * `isoDateString` dates and `ris_search_legislation.gazette_number` (#127), each of which
+ * carries its own format regex that already rejects blank and whitespace-only values.
+ */
+const STRUCTURED_STRING_PATTERNS = new Set(
+  [
+    ISO_DATE_PATTERN,
+    advertisedInput(risSearchLegislation).properties?.gazette_number?.pattern,
+  ].filter((pattern): pattern is string => pattern !== undefined),
+);
+
+/**
+ * Every free-text leaf under `node` — a string that is neither an enum/const nor a structured-format
+ * pattern — reached through nested objects, array items (segment `[]`), and union branches, so a
+ * text filter nested below the top level is found as surely as a flat one.
  */
 function freeTextPaths(node: SchemaNode, path: readonly string[] = []): string[][] {
   const found: string[][] = [];
@@ -268,7 +280,7 @@ function freeTextPaths(node: SchemaNode, path: readonly string[] = []): string[]
     types.includes('string') &&
     node.enum === undefined &&
     node.const === undefined &&
-    node.pattern !== ISO_DATE_PATTERN
+    (node.pattern === undefined || !STRUCTURED_STRING_PATTERNS.has(node.pattern))
   ) {
     found.push([...path]);
   }
@@ -311,6 +323,7 @@ const FREE_TEXT_FILTERS: Readonly<Record<string, readonly string[]>> = {
     'section_from',
     'section_to',
     'law_id',
+    'gazette_organ',
     'index',
   ],
   ris_search_case_law: [
@@ -367,7 +380,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
     ]);
   });
 
-  it('finds exactly the pinned free-text filters on the six filter tools — 36 in all', () => {
+  it('finds exactly the pinned free-text filters on the six filter tools — 37 in all', () => {
     const derived = Object.fromEntries(
       FILTER_TOOLS.map(({ definition }) => [
         definition.name,
@@ -377,7 +390,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
       ]),
     );
     expect(derived).toEqual(FREE_TEXT_FILTERS);
-    expect(DERIVED_FILTERS).toHaveLength(36);
+    expect(DERIVED_FILTERS).toHaveLength(37);
   });
 
   describe.each(DERIVED_FILTERS)('$label', ({ base, definition, path }) => {

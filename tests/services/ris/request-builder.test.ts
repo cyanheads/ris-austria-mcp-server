@@ -108,6 +108,26 @@ describe('buildLegislationRequest', () => {
     expect(params['Gemeinde']).toBe('Graz');
   });
 
+  it.each([
+    ['kaernten', 'Kaernten'],
+    ['niederoesterreich', 'Niederoesterreich'],
+    ['salzburg', 'Salzburg'],
+    ['steiermark', 'Steiermark'],
+    ['wien', 'Wien'],
+  ] as const)(
+    'sends Bundesland=%s for the five states RIS filters upstream on Gr (#123)',
+    (state, flatAscii) => {
+      const { controller, params } = buildLegislationRequest({
+        application: 'Gr',
+        municipality: 'Graz',
+        state,
+      });
+      expect(controller).toBe('Gemeinden');
+      expect(params['Bundesland']).toBe(flatAscii);
+      expect(params['Gemeinde']).toBe('Graz');
+    },
+  );
+
   it('uses English param names for Erv', () => {
     const { params } = buildLegislationRequest({
       application: 'Erv',
@@ -132,6 +152,89 @@ describe('buildLegislationRequest', () => {
       buildLegislationRequest({ application: 'BrKons', municipality: 'Graz' }),
     );
     expectValidationError(() => buildLegislationRequest({ application: 'Gr', sortBy: 'section' }));
+  });
+
+  it.each(['burgenland', 'tirol'] as const)(
+    'rejects uncovered Gr state %s locally instead of sending Bundesland (#123)',
+    (state) => {
+      expectValidationError(
+        () => buildLegislationRequest({ application: 'Gr', municipality: 'Test', state }),
+        'Burgenland',
+      );
+    },
+  );
+
+  it.each([
+    ['oberoesterreich', 'Linz'],
+    ['vorarlberg', 'Fußach'],
+  ] as const)(
+    'omits Bundesland on Gr for %s when municipality is provided (#123)',
+    (state, municipality) => {
+      const { controller, params } = buildLegislationRequest({
+        application: 'Gr',
+        municipality,
+        state,
+      });
+      expect(controller).toBe('Gemeinden');
+      expect(params['Applikation']).toBe('Gr');
+      expect(params['Gemeinde']).toBe(municipality);
+      expect(params['Bundesland']).toBeUndefined();
+    },
+  );
+
+  it.each(['oberoesterreich', 'vorarlberg'] as const)(
+    'rejects Gr for %s when municipality is omitted (#123)',
+    (state) => {
+      expectValidationError(
+        () => buildLegislationRequest({ application: 'Gr', state }),
+        'municipality',
+      );
+    },
+  );
+
+  it('maps gazetteNumber and gazetteOrgan on BrKons and LrKons (#127)', () => {
+    const brBoth = buildLegislationRequest({
+      application: 'BrKons',
+      gazetteNumber: '98/2025',
+      gazetteOrgan: 'BGBl. I Nr.',
+    }).params;
+    expect(brBoth['KundmachungsorganNummer']).toBe('98/2025');
+    expect(brBoth['Kundmachungsorgan']).toBe('BGBl. I Nr.');
+
+    const brOrganOnly = buildLegislationRequest({
+      application: 'BrKons',
+      gazetteOrgan: 'BGBl. I Nr.',
+    }).params;
+    expect(brOrganOnly['Kundmachungsorgan']).toBe('BGBl. I Nr.');
+    expect(brOrganOnly['KundmachungsorganNummer']).toBeUndefined();
+
+    const lrStandard = buildLegislationRequest({
+      application: 'LrKons',
+      gazetteNumber: '72/2016',
+      state: 'niederoesterreich',
+    }).params;
+    expect(lrStandard['KundmachungsorganNummer']).toBe('72/2016');
+    expect(lrStandard['Kundmachungsorgan']).toBeUndefined();
+
+    const lrSystematic = buildLegislationRequest({
+      application: 'LrKons',
+      gazetteNumber: '6075-1',
+      state: 'niederoesterreich',
+    }).params;
+    expect(lrSystematic['KundmachungsorganNummer']).toBe('6075-1');
+  });
+
+  it('rejects gazetteNumber and gazetteOrgan on Gr and Erv (#127)', () => {
+    for (const application of ['Gr', 'Erv'] as const) {
+      expectValidationError(
+        () => buildLegislationRequest({ application, gazetteNumber: '98/2025' }),
+        'gazetteNumber',
+      );
+      expectValidationError(
+        () => buildLegislationRequest({ application, gazetteOrgan: 'BGBl. I Nr.' }),
+        'gazetteOrgan',
+      );
+    }
   });
 });
 
@@ -446,6 +549,53 @@ describe('buildGazetteRequest', () => {
     expect(
       captureThrow(() => buildGazetteRequest({ application: 'Vbl', state: 'wien' })).data,
     ).toMatchObject({ application: 'Vbl', param: 'state', state: 'wien' });
+  });
+
+  it.each(['BgblAuth', 'BgblPdf'] as const)(
+    'sends Suchworte and Titel unchanged on %s (#122)',
+    (application) => {
+      const { controller, params } = buildGazetteRequest({
+        application,
+        query: 'Datenschutz',
+        title: 'Gesetz',
+      });
+      expect(controller).toBe('Bundesrecht');
+      expect(params['Applikation']).toBe(application);
+      expect(params['Suchworte']).toBe('Datenschutz');
+      expect(params['Titel']).toBe('Gesetz');
+    },
+  );
+
+  it('sends Titel without Suchworte on BgblAlt (#122)', () => {
+    const { controller, params } = buildGazetteRequest({
+      application: 'BgblAlt',
+      publishedFrom: '1914-08-01',
+      publishedTo: '1918-11-30',
+      title: 'Geschwornengerichte',
+    });
+    expect(controller).toBe('Bundesrecht');
+    expect(params).toMatchObject({
+      Applikation: 'BgblAlt',
+      'Kundgemacht.Bis': '1918-11-30',
+      'Kundgemacht.Von': '1914-08-01',
+      Titel: 'Geschwornengerichte',
+    });
+    expect(params['Suchworte']).toBeUndefined();
+  });
+
+  it('rejects query on BgblAlt via unsupported() to keep the strict allowlist (#122)', () => {
+    for (const input of [
+      { application: 'BgblAlt' as const, query: 'Geschwornengerichte' },
+      { application: 'BgblAlt' as const, query: 'xyzqqq', title: 'Geschwornengerichte' },
+      { application: 'BgblAlt' as const, query: '' },
+    ]) {
+      const err = captureThrow(() => buildGazetteRequest(input));
+      expect(err.code).toBe(JsonRpcErrorCode.ValidationError);
+      expect(err.message).toContain(
+        'Parameter "query" has no confirmed RIS mapping for application BgblAlt',
+      );
+      expect(err.data).toMatchObject({ application: 'BgblAlt', param: 'query' });
+    }
   });
 });
 

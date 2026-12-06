@@ -263,7 +263,7 @@ export const RIS_APPLICATIONS = [
     documentClass: 'consolidated_law',
     binding: 'consolidated_informational',
     coverage:
-      'Kärnten (all municipalities), Niederösterreich, Oberösterreich, Salzburg, Steiermark, Wien — none from Burgenland, Tirol, or Vorarlberg',
+      'Kärnten (all municipalities), Niederösterreich, Oberösterreich, Salzburg, Steiermark, Vorarlberg, Wien — none from Burgenland or Tirol',
     formats: 'full',
     historyName: 'Gemeinderecht',
     contentPathSegment: 'Gemeinderecht',

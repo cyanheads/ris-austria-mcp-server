@@ -32,7 +32,7 @@ const ServerConfigSchema = z.object({
     .stringbool()
     .default(true)
     .describe(
-      'Fold a code-valued argument sent in another spelling to its code before validation — a court or application code in any letter case, a state by its German or English name. false restores strict validation for every such field.',
+      'Fold common input spellings before querying — a court or application code in any letter case, a state by its German or English name, or a leading §/Art./Anl. prefix on ris_search_legislation section_from/section_to. false restores strict handling for every such field.',
     ),
 });
 

@@ -37,12 +37,15 @@ export function renditionLinks(
 /** Months with 30 days — the only non-February lengths a day of 31 can overshoot. */
 const THIRTY_DAY_MONTHS = new Set([4, 6, 9, 11]);
 
+/** Shape pattern for ISO `YYYY-MM-DD` calendar dates (month 01–12, day 01–31). */
+const ISO_DATE_SHAPE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/u;
+
 /**
- * True when a shape-valid `YYYY-MM-DD` names a day the month actually has. {@link isoDateString}'s
- * pattern already bounds month to 01–12 and day to 01–31, so only over-long months remain: the
- * four 30-day months, and February's 28/29-day split by leap year.
+ * True when `value` is a shape-valid `YYYY-MM-DD` naming a day the month actually has:
+ * month 01–12, day 01–31 bounded by the four 30-day months and February's 28/29-day leap-year split.
  */
-function isRealCalendarDate(value: string): boolean {
+export function isRealCalendarDate(value: string): boolean {
+  if (!ISO_DATE_SHAPE.test(value)) return false;
   const year = Number(value.slice(0, 4));
   const month = Number(value.slice(5, 7));
   const day = Number(value.slice(8, 10));
@@ -65,10 +68,7 @@ function isRealCalendarDate(value: string): boolean {
  */
 export const isoDateString = z
   .string()
-  .regex(
-    /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/u,
-    'Expected an ISO calendar date in YYYY-MM-DD form.',
-  )
+  .regex(ISO_DATE_SHAPE, 'Expected an ISO calendar date in YYYY-MM-DD form.')
   .refine(isRealCalendarDate, 'No such calendar date — check the day against the month and year.');
 
 /**
@@ -310,9 +310,31 @@ function enumCodes(field: EnumField): string[] {
  */
 const foldedValues = createCounter(
   'ris.input.folded',
-  'Argument values a pre-validation fold rewrote to the code their field takes',
+  'Argument values an input fold rewrote to the form their field takes',
   '{values}',
 );
+
+/**
+ * Record one folded argument on `ris.input.folded` and write one info log line naming the
+ * definition, field, and folded value (never the raw caller text).
+ */
+export function recordInputFold(
+  site: FoldSite,
+  folded: unknown,
+  stage: 'before validation' | 'in handler' = 'before validation',
+): void {
+  foldedValues.add(1, {
+    'ris.input.definition': site.definition,
+    'ris.input.field': site.field,
+  });
+  logger.info(
+    `Folded ${site.definition} ${site.field} to ${JSON.stringify(folded)} ${stage}.`,
+    requestContextService.createRequestContext({
+      operation: 'FoldInputSpelling',
+      additionalContext: { ...site, folded },
+    }),
+  );
+}
 
 /**
  * `field` behind a fold that rewrites a string argument before the enum validates it, unless
@@ -335,21 +357,42 @@ function foldBeforeValidation<T extends EnumField>(
   return z.preprocess((value) => {
     if (typeof value !== 'string' || !getServerConfig().foldInputSpellings) return value;
     const folded = fold(value);
-    if (folded !== value) {
-      foldedValues.add(1, {
-        'ris.input.definition': site.definition,
-        'ris.input.field': site.field,
-      });
-      logger.info(
-        `Folded ${site.definition} ${site.field} to ${JSON.stringify(folded)} before validation.`,
-        requestContextService.createRequestContext({
-          operation: 'FoldInputSpelling',
-          additionalContext: { ...site, folded },
-        }),
-      );
-    }
+    if (folded !== value) recordInputFold(site, folded);
     return folded;
   }, field);
+}
+
+/** Section kind implied by a leading prefix on `section_from`/`section_to`. */
+export type InferredSectionType = 'Anlage' | 'Artikel' | 'Paragraph';
+
+/** One stripped section bound and the `section_type` its prefix implied. */
+export interface SectionPrefixFold {
+  readonly inferredType: InferredSectionType;
+  readonly value: string;
+}
+
+/**
+ * Leading section prefix (`§`, `§§`, `Paragraph`, `Art.`, `Art`, `Artikel`, `Anl.`, `Anl`,
+ * `Anlage`, case-insensitive; whitespace required after full words) followed by a bare RIS
+ * section identifier (`\d+[A-Za-z]?` or uppercase Roman numeral `[IVXLCDM]+`). Anchored with
+ * disjoint prefix heads and no nested quantifiers so execution stays linear on any input.
+ */
+const SECTION_PREFIX =
+  /^(?:§§?\s*|[Pp][Aa][Rr][Aa][Gg][Rr][Aa][Pp][Hh]\s+|([Aa][Rr][Tt])(?:\.?\s*|[Ii][Kk][Ee][Ll]\s+)|([Aa][Nn][Ll])(?:\.?\s*|[Aa][Gg][Ee]\s+))(\d+[A-Za-z]?|[IVXLCDM]+)$/u;
+
+/**
+ * Strip a leading section prefix from a `section_from`/`section_to` value when followed by a
+ * bare RIS section identifier (`6`, `1a`, `IV`). Returns `undefined` when the value carries no
+ * recognized prefix, is a bare prefix (`"§"`, `"Art."`), or includes text past the identifier.
+ */
+export function foldSectionPrefix(value: string): SectionPrefixFold | undefined {
+  const match = SECTION_PREFIX.exec(value.trim());
+  if (match === null) return undefined;
+  const [, art, anl, bare] = match;
+  if (bare === undefined) return undefined;
+  const inferredType: InferredSectionType =
+    art !== undefined ? 'Artikel' : anl !== undefined ? 'Anlage' : 'Paragraph';
+  return { inferredType, value: bare };
 }
 
 /**

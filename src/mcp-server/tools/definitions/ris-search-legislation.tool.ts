@@ -13,12 +13,19 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 
-import { RIS_CHANGED_SINCE_INTERVALS, RIS_STATES } from '@/services/ris/reference/index.js';
-import type {
-  ChangedSinceCode,
-  LegislationApplication,
-  LegislationSearchParams,
-  RisStateCode,
+import { getServerConfig } from '@/config/server-config.js';
+import {
+  foldStateName,
+  RIS_CHANGED_SINCE_INTERVALS,
+  RIS_STATES,
+} from '@/services/ris/reference/index.js';
+import {
+  type ChangedSinceCode,
+  GR_CLIENT_FILTERED_STATES,
+  GR_UNCOVERED_STATES,
+  type LegislationApplication,
+  type LegislationSearchParams,
+  type RisStateCode,
 } from '@/services/ris/request-builder.js';
 import { getRisService } from '@/services/ris/ris-service.js';
 import type { RisHit } from '@/services/ris/types.js';
@@ -26,21 +33,47 @@ import type { RisHit } from '@/services/ris/types.js';
 import {
   failSearchError,
   filterText,
+  foldSectionPrefix,
   foldStateNames,
+  type InferredSectionType,
   isoDateString,
   joinNotices,
   pageSizeParam,
+  recordInputFold,
   renditionLinks,
   reversedWindowNotice,
   servePageSize,
 } from './_shared.js';
 
 const STATE_CODES = RIS_STATES.map((s) => s.code) as [RisStateCode, ...RisStateCode[]];
+const STATE_CODE_SET = new Set<string>(STATE_CODES);
+const STATE_BY_ELI_CODE = new Map<string, RisStateCode>(RIS_STATES.map((s) => [s.eliCode, s.code]));
 const SCOPE_VALUES = ['federal', ...STATE_CODES] as ['federal', ...RisStateCode[]];
 const CHANGED_SINCE_CODES = RIS_CHANGED_SINCE_INTERVALS.map((i) => i.code) as [
   ChangedSinceCode,
   ...ChangedSinceCode[],
 ];
+
+/** States with no municipal norms in RIS (Gr) — answered locally with 0 hits. */
+const GR_UNCOVERED = new Set<string>(GR_UNCOVERED_STATES);
+
+/**
+ * States carrying Gr norms where RIS returns HTTP 500 when `Bundesland` is sent — the builder
+ * omits `Bundesland` and this tool filters returned hits by `metadata.state` / `GEMRE_<eliCode>_`.
+ */
+const GR_CLIENT_FILTERED = new Set<string>(GR_CLIENT_FILTERED_STATES);
+
+/** Resolve a municipal-law (`Gr`) hit's Bundesland code from `metadata.state` or `GEMRE_<eliCode>_`. */
+function hitStateCode(hit: RisHit): RisStateCode | undefined {
+  if (hit.metadata.controller === 'Gemeinden' && hit.metadata.state !== undefined) {
+    const folded = foldStateName(hit.metadata.state, STATE_CODE_SET);
+    if (typeof folded === 'string' && STATE_CODE_SET.has(folded)) {
+      return folded as RisStateCode;
+    }
+  }
+  const eliCode = /^GEMRE_([A-Za-z]{2})_/u.exec(hit.documentNumber)?.[1]?.toUpperCase();
+  return eliCode !== undefined ? STATE_BY_ELI_CODE.get(eliCode) : undefined;
+}
 
 /** Heuristic: the query/title looks like a legal citation (§ / gazette number / GZ shape). */
 const CITATION_SHAPE =
@@ -306,7 +339,7 @@ function openSideNotice(
 export const risSearchLegislation = tool('ris_search_legislation', {
   title: 'Search Austrian Legislation',
   description:
-    'Search Austrian consolidated law and English translations: federal law (scope: federal, the default), one Bundesland (scope: burgenland … wien), municipal law (municipality plus a state scope — selected norms in 6 Bundesländer), or English translations of selected federal laws (language: english, federal only, ~138 documents). One document is one § / Artikel / Anlage; fetch a whole law by filtering law_id. Searches apply the version in force today in Austria by default — set in_force_as_of for another date, include_all_versions: true for full version history, or an entered_force / left_force window for new-law and repeal tracking; the three version filters are mutually exclusive, and the applied date is echoed back in the result. query is full text (boolean UND/ODER/NICHT or AND/OR/NOT, trailing-only * wildcard); title matches title, short title, and abbreviation ("DSG"). For a specific citation like "§ 6 DSG", ris_lookup_citation resolves it deterministically instead. Consolidated text is informational, not legally binding — the authentic gazette artifact lives in ris_search_gazette.',
+    'Search Austrian consolidated law and English translations: federal law (scope: federal, the default), one Bundesland (scope: burgenland … wien), municipal law (municipality plus a state scope — selected norms in 7 Bundesländer; none from Burgenland or Tirol), or English translations of selected federal laws (language: english, federal only, ~138 documents). One document is one § / Artikel / Anlage; fetch a whole law by filtering law_id, or filter consolidated provisions by original/latest-change gazette via gazette_number and gazette_organ. Searches apply the version in force today in Austria by default — set in_force_as_of for another date, include_all_versions: true for full version history, or an entered_force / left_force window for new-law and repeal tracking; the three version filters are mutually exclusive, and the applied date is echoed back in the result. query is full text (boolean UND/ODER/NICHT or AND/OR/NOT, trailing-only * wildcard); title matches title, short title, and abbreviation ("DSG"). For a specific citation like "§ 6 DSG", ris_lookup_citation resolves it deterministically instead. Consolidated text is informational, not legally binding — the authentic gazette artifact lives in ris_search_gazette.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     query: filterText
@@ -328,7 +361,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     municipality: filterText
       .optional()
       .describe(
-        'Municipality name for municipal law (e.g. "Graz" — RIS’s spelling, not "Stadt Graz"). Requires a state scope; combines only with query, title, and in_force_as_of. Coverage is selected norms in 6 Bundesländer (no Burgenland/Tirol/Vorarlberg). Omit to search consolidated law; a blank value is rejected.',
+        'Municipality name for municipal law (e.g. "Graz" — RIS’s spelling, not "Stadt Graz"). Requires a state scope; combines only with query, title, and in_force_as_of. Coverage is selected norms in 7 Bundesländer (no Burgenland/Tirol). Omit to search consolidated law; a blank value is rejected.',
       ),
     language: z
       .enum(['german', 'english'])
@@ -368,23 +401,38 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     section_from: filterText
       .optional()
       .describe(
-        'Start of a § / Artikel / Anlage number range, digits with optional letter ("6", "1a"). Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
+        'Start of a § / Artikel / Anlage number range, bare digits with optional letter or uppercase Roman numeral ("6", "1a", "IV"). Leading §/Paragraph/Art./Artikel/Anl./Anlage prefixes are stripped with a notice (and infer section_type when unset) unless RIS_FOLD_INPUT_SPELLINGS=false. Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
       ),
     section_to: filterText
       .optional()
       .describe(
-        'End of the section range. Equal to section_from for a single section. Omit to leave unfiltered; a blank value is rejected.',
+        'End of the section range. Equal to section_from for a single section; accepts the same leading prefixes as section_from. Omit to leave unfiltered; a blank value is rejected.',
       ),
     section_type: z
       .enum(['Alle', 'Artikel', 'Paragraph', 'Anlage'])
       .optional()
       .describe(
-        'Which section kind the range addresses. Defaults to Paragraph when a section range is set. Values: ris_list_reference topic section_types.',
+        'Which section kind the range addresses. Defaults to Paragraph when a section range is set (or the type inferred from stripped section_from/section_to prefixes when unset and consistent). Values: ris_list_reference topic section_types.',
       ),
     law_id: filterText
       .optional()
       .describe(
         'Law-level grouping key (Gesetzesnummer, e.g. 10001597 = DSG) — exact match; returns every section of that law. Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
+      ),
+    gazette_number: z
+      .string()
+      .regex(
+        /^\d+(?:\/\d{4}|(?:\/\d+)?-\d+)$/u,
+        'Expected "<number>/<YYYY>" (e.g. "98/2025") or a Niederösterreich systematic number (e.g. "6075-1", "8240/2-0") — omit the organ prefix.',
+      )
+      .optional()
+      .describe(
+        'Gazette number without organ prefix — standard "<number>/<YYYY>" (e.g. "98/2025", "72/2016") or Niederösterreich systematic number (e.g. "6075-1", "8240/2-0"). Matches provisions carrying that gazette as original_gazette or latest_change_gazette within in_force_as_of (today by default). Combine with gazette_organ to narrow by part (BGBl. I vs II). Federal/state consolidated law only.',
+      ),
+    gazette_organ: filterText
+      .optional()
+      .describe(
+        'Promulgation organ (Kundmachungsorgan), usable alone or with gazette_number — matches original or latest-change gazette within in_force_as_of (today by default). Organ spelling varies across states (e.g. "BGBl. I Nr.", "BGBl. II Nr.", "LGBl. Nr.", "LGBl Nr", "LGBl.", "LGBlNÖ Nr."). Phrase field (* allowed leading or trailing with ≥2 characters). Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
       ),
     index: filterText
       .optional()
@@ -433,7 +481,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then zero-hit guidance — the likely cause and the concrete next call. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   errors: [
@@ -476,6 +524,8 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     const {
       entered_force_from: enteredForceFrom,
       entered_force_to: enteredForceTo,
+      gazette_number: gazetteNumber,
+      gazette_organ: gazetteOrgan,
       in_force_as_of: explicitAsOf,
       index,
       language,
@@ -518,6 +568,8 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       ['section_to', sectionTo],
       ['section_type', input.section_type],
       ['law_id', lawId],
+      ['gazette_number', gazetteNumber],
+      ['gazette_organ', gazetteOrgan],
       ['index', index],
       ['entered_force_from', enteredForceFrom],
       ['entered_force_to', enteredForceTo],
@@ -564,17 +616,69 @@ export const risSearchLegislation = tool('ris_search_legislation', {
         : (explicitAsOf ?? todayInAustria());
     const served = servePageSize(input.page_size);
 
-    // A reversed window holds no dates — answer it here, since RIS's empty page for it reads as
-    // a real zero-hit.
-    const reversed = reversedWindowNotice([
-      ['entered_force_from', enteredForceFrom, 'entered_force_to', enteredForceTo],
-      ['left_force_from', leftForceFrom, 'left_force_to', leftForceTo],
-    ]);
-    if (reversed !== undefined) {
+    // Two calls are answered here with an empty page instead of a RIS request: Burgenland and
+    // Tirol carry no municipal norms in RIS (sending Bundesland returns HTTP 500), and a reversed
+    // force window holds no dates (RIS's empty page for it reads as a real zero-hit).
+    const localAnswer =
+      application === 'Gr' && GR_UNCOVERED.has(scope)
+        ? '0 documents matched. Municipal law (Gr) in RIS covers selected norms in 7 Bundesländer (Kärnten, Niederösterreich, Oberösterreich, Salzburg, Steiermark, Vorarlberg, Wien) — Burgenland and Tirol carry no municipal norms in RIS, so RIS was not queried. Coverage: ris_list_reference topic applications.'
+        : reversedWindowNotice([
+            ['entered_force_from', enteredForceFrom, 'entered_force_to', enteredForceTo],
+            ['left_force_from', leftForceFrom, 'left_force_to', leftForceTo],
+          ]);
+    if (localAnswer !== undefined) {
       ctx.enrich.total(0);
       ctx.enrich({ page: input.page ?? 1, pageSize: served.pageSize ?? 20 });
-      ctx.enrich.notice(joinNotices(served.notice, reversed));
+      ctx.enrich.notice(joinNotices(served.notice, localAnswer));
       return { results: [] };
+    }
+
+    let effectiveSectionFrom = sectionFrom;
+    let effectiveSectionTo = sectionTo;
+    let effectiveSectionType = input.section_type;
+    let sectionFoldNotice: string | undefined;
+
+    if (getServerConfig().foldInputSpellings) {
+      const fromFold = sectionFrom !== undefined ? foldSectionPrefix(sectionFrom) : undefined;
+      const toFold = sectionTo !== undefined ? foldSectionPrefix(sectionTo) : undefined;
+      if (fromFold !== undefined) {
+        effectiveSectionFrom = fromFold.value;
+        recordInputFold(
+          { definition: 'ris_search_legislation', field: 'section_from' },
+          fromFold.value,
+          'in handler',
+        );
+      }
+      if (toFold !== undefined) {
+        effectiveSectionTo = toFold.value;
+        recordInputFold(
+          { definition: 'ris_search_legislation', field: 'section_to' },
+          toFold.value,
+          'in handler',
+        );
+      }
+      if (fromFold !== undefined || toFold !== undefined) {
+        const strippedFields = [
+          ...(fromFold !== undefined ? [`section_from "${fromFold.value}"`] : []),
+          ...(toFold !== undefined ? [`section_to "${toFold.value}"`] : []),
+        ].join(', ');
+        if (input.section_type === undefined) {
+          const inferredTypes = [
+            ...new Set<InferredSectionType>([
+              ...(fromFold !== undefined ? [fromFold.inferredType] : []),
+              ...(toFold !== undefined ? [toFold.inferredType] : []),
+            ]),
+          ];
+          if (inferredTypes.length === 1) {
+            effectiveSectionType = inferredTypes[0];
+            sectionFoldNotice = `Stripped section prefix: searched ${strippedFields} with section_type ${effectiveSectionType} (RIS expects bare section numbers).`;
+          } else {
+            sectionFoldNotice = `Stripped section prefix: searched ${strippedFields}; prefixes disagreed (${inferredTypes.join(' vs ')}), so section_type defaulted to Paragraph — set section_type explicitly to choose one.`;
+          }
+        } else {
+          sectionFoldNotice = `Stripped section prefix: searched ${strippedFields} (RIS expects bare section numbers).`;
+        }
+      }
     }
 
     const params: LegislationSearchParams = {
@@ -588,10 +692,12 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       ...(enteredForceTo !== undefined && { enteredForceTo }),
       ...(leftForceFrom !== undefined && { leftForceFrom }),
       ...(leftForceTo !== undefined && { leftForceTo }),
-      ...(sectionFrom !== undefined && { sectionFrom }),
-      ...(sectionTo !== undefined && { sectionTo }),
-      ...(input.section_type !== undefined && { sectionType: input.section_type }),
+      ...(effectiveSectionFrom !== undefined && { sectionFrom: effectiveSectionFrom }),
+      ...(effectiveSectionTo !== undefined && { sectionTo: effectiveSectionTo }),
+      ...(effectiveSectionType !== undefined && { sectionType: effectiveSectionType }),
       ...(lawId !== undefined && { lawId }),
+      ...(gazetteNumber !== undefined && { gazetteNumber }),
+      ...(gazetteOrgan !== undefined && { gazetteOrgan }),
       ...(index !== undefined && { index }),
       ...(input.changed_since !== undefined && { changedSince: input.changed_since }),
       ...(input.sort_by !== undefined && { sortBy: input.sort_by }),
@@ -607,21 +713,65 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .catch((err: unknown) => {
         throw failSearchError(err, ctx);
       });
+
+    let keptHits = result.hits;
+    let effectiveTotal = result.total;
+    let crossStateNotice: string | undefined;
+    let crossStateEmptied = false;
+
+    if (application === 'Gr' && GR_CLIENT_FILTERED.has(scope) && result.hits.length > 0) {
+      const matching: RisHit[] = [];
+      const droppedStateSet = new Set<RisStateCode>();
+      let droppedCount = 0;
+      for (const hit of result.hits) {
+        const state = hitStateCode(hit);
+        if (state === scope) {
+          matching.push(hit);
+        } else {
+          droppedCount += 1;
+          if (state !== undefined) droppedStateSet.add(state);
+        }
+      }
+      if (droppedCount > 0) {
+        keptHits = matching;
+        const droppedStates = [...droppedStateSet].sort();
+        const verb = droppedCount === 1 ? 'was' : 'were';
+        const singlePage = result.page === 1 && result.total <= result.pageSize;
+        const hasWildcard = municipality?.includes('*') === true;
+        if (matching.length === 0 && (!hasWildcard || singlePage)) {
+          effectiveTotal = 0;
+          crossStateEmptied = true;
+          crossStateNotice =
+            droppedStates.length > 0
+              ? `0 documents matched in ${scope}. RIS returned ${result.total} municipal-law ${result.total === 1 ? 'document' : 'documents'} for ${droppedStates.join(', ')} — retry with scope: ${droppedStates.join(' or ')} (Bundesland cannot be sent upstream for ${scope}, so cross-state hits were filtered out).`
+              : `0 documents matched in ${scope} — ${droppedCount} of ${result.hits.length} on this page could not be verified as belonging to ${scope} and ${verb} filtered out.`;
+        } else {
+          crossStateNotice =
+            droppedStates.length > 0
+              ? `${droppedCount} of ${result.hits.length} on this page belonged to ${droppedStates.join(', ')} and ${verb} filtered off the page — Bundesland cannot be sent upstream for ${scope}, so totalCount (${result.total}) counts all states.`
+              : `${droppedCount} of ${result.hits.length} on this page could not be verified as ${scope} and ${verb} filtered off the page — Bundesland cannot be sent upstream for ${scope}, so totalCount (${result.total}) counts all states.`;
+        }
+      }
+    }
+
     ctx.log.info('Legislation search completed', {
       application,
-      hits: result.hits.length,
-      total: result.total,
+      hits: keptHits.length,
+      total: effectiveTotal,
     });
 
-    ctx.enrich.total(result.total);
+    ctx.enrich.total(effectiveTotal);
     ctx.enrich({ page: result.page, pageSize: result.pageSize });
-    if (result.total > (result.page - 1) * result.pageSize + result.hits.length) {
+    if (
+      !crossStateEmptied &&
+      result.total > (result.page - 1) * result.pageSize + result.hits.length
+    ) {
       ctx.enrich({ truncated: true });
     }
     if (appliedInForceAsOf !== undefined) ctx.enrich({ appliedInForceAsOf });
 
     let zeroHit: string | undefined;
-    if (result.total === 0) {
+    if (effectiveTotal === 0 && !crossStateEmptied) {
       const fragments = ['0 documents matched.'];
       if (appliedInForceAsOf !== undefined) {
         fragments.push(
@@ -640,7 +790,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       }
       if (municipality !== undefined) {
         fragments.push(
-          "Municipal coverage is selected norms in 6 Bundesländer (no Burgenland/Tirol/Vorarlberg) — coverage: ris_list_reference topic applications. The municipality name must match RIS's spelling ('Graz', not 'Stadt Graz').",
+          "Municipal coverage is selected norms in 7 Bundesländer (no Burgenland/Tirol) — coverage: ris_list_reference topic applications. The municipality name must match RIS's spelling ('Graz', not 'Stadt Graz').",
         );
       }
       if (language === 'english') {
@@ -655,15 +805,17 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       }
       zeroHit = fragments.join(' ');
     }
-    const results = result.hits.map((hit) => toRecord(hit, application));
+    const results = keptHits.map((hit) => toRecord(hit, application));
     const notice = joinNotices(
       served.notice,
+      sectionFoldNotice,
       enteredForceTo !== undefined && enteredForceFrom === undefined
         ? openSideNotice(results, OPEN_SIDES.entry)
         : undefined,
       leftForceFrom !== undefined && leftForceTo === undefined
         ? openSideNotice(results, OPEN_SIDES.end)
         : undefined,
+      crossStateNotice,
       zeroHit,
     );
     if (notice !== undefined) ctx.enrich.notice(notice);

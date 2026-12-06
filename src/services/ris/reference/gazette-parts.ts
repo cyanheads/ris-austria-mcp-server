@@ -80,6 +80,6 @@ export const RIS_FEDERAL_GAZETTE_TIERS = [
     window: '1848–1940',
     authentic: false,
     numberParams: 'Gesetzblattnummer plus Jahrgang',
-    note: 'RGBl 1849–1918, StGBl 1918–1920, BGBl 1920–1938, GBlÖ 1938–1940. Metadata only — scans hosted by the Austrian National Library.',
+    note: 'RGBl 1849–1918, StGBl 1918–1920, BGBl 1920–1938, GBlÖ 1938–1940. Metadata only — no full text; narrow with title, number, and published_from/published_to (query searches titles there), and read scans hosted by the Austrian National Library.',
   },
 ] as const satisfies readonly FederalGazetteTier[];
