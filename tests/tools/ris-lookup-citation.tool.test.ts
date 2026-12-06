@@ -763,7 +763,7 @@ describe('risLookupCitation — gazette route', () => {
       found: false,
       kind: 'gazette',
       guidance:
-        "Could not read a gazette number from 'BGBl. ohne Nummer'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.",
+        "Could not read a gazette number from 'BGBl. ohne Nummer'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. I 1999 Nr. 165', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.",
     });
     expect(searchGazette).not.toHaveBeenCalled();
   });
@@ -1176,7 +1176,7 @@ describe('risLookupCitation — a two-cite gazette string resolves by its first 
     const unreadable = 'BGBl. I 24/18 zuletzt geändert durch BGBl. I Nr. 5/2020';
     const format = await lookup({ citation: unreadable });
     expect(format.guidance).toBe(
-      `Could not read a gazette number from '${unreadable}'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.${ALSO('BGBl. I Nr. 5/2020 (zuletzt geändert durch)')}`,
+      `Could not read a gazette number from '${unreadable}'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. I 1999 Nr. 165', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.${ALSO('BGBl. I Nr. 5/2020 (zuletzt geändert durch)')}`,
     );
     expect(searchGazette).not.toHaveBeenCalled();
 
@@ -1281,7 +1281,7 @@ describe('risLookupCitation — a two-cite gazette string resolves by its first 
     expect(result).toEqual({
       found: false,
       kind: 'gazette',
-      guidance: `Could not read a gazette number from '${citation}'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.${ALSO('LGBl. Nr. 4/2020 (zuletzt geändert durch)')}`,
+      guidance: `Could not read a gazette number from '${citation}'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. I 1999 Nr. 165', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.${ALSO('LGBl. Nr. 4/2020 (zuletzt geändert durch)')}`,
     });
   });
 
@@ -5821,6 +5821,809 @@ describe('risLookupCitation — a VwGH Rechtssatz cited by case number and ordin
   });
 });
 
+describe('risLookupCitation — a VwGH decision cited with E|B [VS] <date> (#118)', () => {
+  /*
+   * Live RIS OGD search captures (2026-12-06): 2006/08/0319 (Erkenntnis, Text + RS 1–2),
+   * Ro 2019/22/0010 (multi-decision GZ: 2024-04-11 Erkenntnis + 2022-12-21 Beschluss, each with
+   * Text + RS 1), and Ra 2021/03/0328 (ErkenntnisVS, RS 1–5 where RS 3 carries ECLI .L04).
+   */
+  const RAW_2006_08_0319 = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': '3' },
+        OgdDocumentReference: [
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWT_2006080319_20071219X00',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2008-02-08',
+                  Geaendert: '2012-09-27',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWT_2006080319_20071219X00',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Text',
+                  Geschaeftszahl: { item: '2006/08/0319' },
+                  Normen: { item: ['ABGB §7;', 'AVG §56;', 'VwRallg;'] },
+                  Entscheidungsdatum: '2007-12-19',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2007:2006080319.X00',
+                  Vwgh: { Entscheidungsart: 'Erkenntnis' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWT_2006080319_20071219X00/JWT_2006080319_20071219X00.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWR_2006080319_20071219X01',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2008-02-08',
+                  Geaendert: '2012-09-27',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWR_2006080319_20071219X01',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Rechtssatz',
+                  Geschaeftszahl: { item: '2006/08/0319' },
+                  Normen: { item: ['AVG §56;', 'VwRallg;'] },
+                  Entscheidungsdatum: '2007-12-19',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2007:2006080319.X01',
+                  Vwgh: { Rechtssatznummer: '1', Entscheidungsart: 'Erkenntnis' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWR_2006080319_20071219X01/JWR_2006080319_20071219X01.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWR_2006080319_20071219X02',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2008-02-08',
+                  Geaendert: '2012-09-27',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWR_2006080319_20071219X02',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Rechtssatz',
+                  Geschaeftszahl: { item: '2006/08/0319' },
+                  Normen: { item: ['ABGB §7;', 'VwRallg;'] },
+                  Entscheidungsdatum: '2007-12-19',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2007:2006080319.X02',
+                  Vwgh: { Rechtssatznummer: '2', Entscheidungsart: 'Erkenntnis' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWR_2006080319_20071219X02/JWR_2006080319_20071219X02.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const RAW_RO_2019_22_0010 = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': '4' },
+        OgdDocumentReference: [
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWT_2019220010_20240411J00',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2024-05-14',
+                  Geaendert: '2024-06-04',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWT_2019220010_20240411J00',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Text',
+                  Geschaeftszahl: { item: 'Ro 2019/22/0010' },
+                  Normen: { item: ['NAG 2005 §46', 'VwGG §42 Abs2 Z1'] },
+                  Entscheidungsdatum: '2024-04-11',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2024:RO2019220010.J00',
+                  Vwgh: { Entscheidungsart: 'Erkenntnis' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWT_2019220010_20240411J00/JWT_2019220010_20240411J00.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWR_2019220010_20240411J01',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2024-05-14',
+                  Geaendert: '2024-06-04',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWR_2019220010_20240411J01',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Rechtssatz',
+                  Geschaeftszahl: { item: 'Ro 2019/22/0010' },
+                  Normen: { item: ['NAG 2005 §46', 'VwGG §42 Abs2 Z1'] },
+                  Entscheidungsdatum: '2024-04-11',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2024:RO2019220010.J01',
+                  Vwgh: { Rechtssatznummer: '1', Entscheidungsart: 'Erkenntnis' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWR_2019220010_20240411J01/JWR_2019220010_20240411J01.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWT_2019220010_20221221J00',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2023-02-01',
+                  Geaendert: '2023-02-22',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWT_2019220010_20221221J00',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Text',
+                  Geschaeftszahl: { item: 'Ro 2019/22/0010' },
+                  Normen: { item: ['AVG §38', 'NAG 2005 §46 Abs1'] },
+                  Entscheidungsdatum: '2022-12-21',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2022:RO2019220010.J00',
+                  Vwgh: { Entscheidungsart: 'Beschluss' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWT_2019220010_20221221J00/JWT_2019220010_20221221J00.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWR_2019220010_20221221J01',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2023-02-01',
+                  Geaendert: '2023-02-22',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWR_2019220010_20221221J01',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Rechtssatz',
+                  Geschaeftszahl: { item: 'Ro 2019/22/0010' },
+                  Normen: { item: ['AVG §38', 'NAG 2005 §46 Abs1'] },
+                  Entscheidungsdatum: '2022-12-21',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2022:RO2019220010.J01',
+                  Vwgh: { Rechtssatznummer: '1', Entscheidungsart: 'Beschluss' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWR_2019220010_20221221J01/JWR_2019220010_20221221J01.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const RAW_RA_2021_03_0328_VS = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': '5' },
+        OgdDocumentReference: [
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWR_2021030328_20220627L01',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2022-07-28',
+                  Geaendert: '2022-07-29',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWR_2021030328_20220627L01',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Rechtssatz',
+                  Geschaeftszahl: { item: 'Ra 2021/03/0328' },
+                  Normen: { item: ['VStG §44a Z2', 'VwGG §13 Abs1 Z1'] },
+                  Entscheidungsdatum: '2022-06-27',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2022:RA2021030328.L01',
+                  Vwgh: { Rechtssatznummer: '1', Entscheidungsart: 'ErkenntnisVS' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWR_2021030328_20220627L01/JWR_2021030328_20220627L01.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWR_2021030328_20220627L03',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2022-07-28',
+                  Geaendert: '2022-07-29',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWR_2021030328_20220627L03',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Rechtssatz',
+                  Geschaeftszahl: { item: 'Ra 2021/03/0328' },
+                  Normen: { item: ['VStG §44a Z1', 'VStG §44a Z2', 'VStG §44a Z3'] },
+                  Entscheidungsdatum: '2022-06-27',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2022:RA2021030328.L04',
+                  Vwgh: { Rechtssatznummer: '3', Entscheidungsart: 'ErkenntnisVS' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWR_2021030328_20220627L03/JWR_2021030328_20220627L03.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'JWR_2021030328_20220627L04',
+                  Applikation: 'Vwgh',
+                  Organ: 'Verwaltungsgerichtshof (VwGH)',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2022-07-28',
+                  Geaendert: '2022-07-29',
+                  DokumentUrl:
+                    'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vwgh&Dokumentnummer=JWR_2021030328_20220627L04',
+                },
+                Judikatur: {
+                  Dokumenttyp: 'Rechtssatz',
+                  Geschaeftszahl: { item: 'Ra 2021/03/0328' },
+                  Normen: { item: ['VStG §1', 'VStG §44a'] },
+                  Entscheidungsdatum: '2022-06-27',
+                  EuropeanCaseLawIdentifier: 'ECLI:AT:VWGH:2022:RA2021030328.L03',
+                  Vwgh: { Rechtssatznummer: '4', Entscheidungsart: 'ErkenntnisVS' },
+                },
+              },
+              Dokumentliste: {
+                ContentReference: {
+                  ContentType: 'MainDocument',
+                  Name: 'Hauptdokument',
+                  Urls: {
+                    ContentUrl: [
+                      {
+                        DataType: 'Html',
+                        Url: 'https://ogd.ris.bka.gv.at/Dokumente/Vwgh/JWR_2021030328_20220627L04/JWR_2021030328_20220627L04.html',
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  // Characterization: non-VwGH courts and non-E/B tails are searched whole without stripping.
+  it.each([
+    [{ citation: 'G 13/2025 E 19. Dezember 2007' }, 'vfgh', 'G 13/2025 E 19. Dezember 2007'],
+    [{ citation: '14Os49/26a B 19.12.2007' }, 'justiz', '14Os49/26a B 19.12.2007'],
+    [
+      { citation: '2006/08/0319 E 19. Dezember 2007', court: 'vfgh' },
+      'vfgh',
+      '2006/08/0319 E 19. Dezember 2007',
+    ],
+  ])(
+    'characterization: %o reaches another court and is searched whole',
+    async (input, court, caseNumber) => {
+      const { courts, result } = await probedCourts(input);
+      expect(courts).toEqual([court]);
+      expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ caseNumber });
+      expect(result.found).toBe(false);
+    },
+  );
+
+  it.each([
+    '2006/08/0319 X 19. Dezember 2007',
+    '2006/08/0319 VS 19. Dezember 2007',
+    '2006/08/0319 E 19. Dezember 2007 VwSlg 17350 A/2007',
+  ])(
+    'characterization: "%s" is not an E|B <date> form and is searched whole on vwgh',
+    async (citation) => {
+      const { courts } = await probedCourts({ citation });
+      expect(courts).toEqual(['vwgh']);
+      expect(searchCaseLaw.mock.calls[0]?.[0]).toEqual({
+        caseNumber: citation,
+        court: 'vwgh',
+        pageSize: 100,
+      });
+    },
+  );
+
+  // Reproducing tests for #118.
+  it.each([
+    { citation: '2006/08/0319 E 19. Dezember 2007' },
+    { citation: '2006/08/0319 E 19.12.2007' },
+    { citation: 'VwGH 2006/08/0319 E 19. Dezember 2007' },
+    { citation: '2006/08/0319 e 19. dezember 2007' },
+    { citation: '2006/08/0319 E 19. Dezember 2007;' },
+    { citation: '2006/08/0319 E 19.12.2007', court: 'vwgh', kind: 'case_number' },
+  ])('%o resolves to JWT_2006080319_20071219X00 in one bare-GZ request', async (input) => {
+    const parsedPage = parseSearchResponse(RAW_2006_08_0319);
+    searchCaseLaw.mockResolvedValue(parsedPage);
+    const result = await lookup(input);
+    expect(searchCaseLaw.mock.calls).toEqual([
+      [
+        { caseNumber: '2006/08/0319', court: 'vwgh', pageSize: 100 },
+        expect.anything(),
+        expect.anything(),
+      ],
+    ]);
+    expect(result.found).toBe(true);
+    expect(result.kind).toBe('case_number');
+    expect(documentNumberOf(result)).toBe('JWT_2006080319_20071219X00');
+    expect(result.alternatives_count).toBe(2);
+  });
+
+  it.each([
+    '2006/08/0319 E 19. Dezember 2007 RS 2',
+    '2006/08/0319 E 19. Dezember 2007, RS 2',
+    '2006/08/0319 E 19.12.2007 RS 2',
+    '2006/08/0319 E 19. Dezember 2007 Rechtssatz 2',
+  ])('"%s" resolves to JWR_2006080319_20071219X02 with no alternatives_count', async (citation) => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_2006_08_0319));
+    const result = await lookup({ citation });
+    expect(searchCaseLaw.mock.calls).toEqual([
+      [
+        { caseNumber: '2006/08/0319', court: 'vwgh', pageSize: 100 },
+        expect.anything(),
+        expect.anything(),
+      ],
+    ]);
+    expect(result.found).toBe(true);
+    expect(documentNumberOf(result)).toBe('JWR_2006080319_20071219X02');
+    expect(result).not.toHaveProperty('alternatives_count');
+  });
+
+  it('"2006/08/0319 E 19. Dezember 2007, Rz 5" resolves to decision text with paragraph note', async () => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_2006_08_0319));
+    const result = await lookup({ citation: '2006/08/0319 E 19. Dezember 2007, Rz 5' });
+    expect(searchCaseLaw.mock.calls).toEqual([
+      [
+        { caseNumber: '2006/08/0319', court: 'vwgh', pageSize: 100 },
+        expect.anything(),
+        expect.anything(),
+      ],
+    ]);
+    expect(documentNumberOf(result)).toBe('JWT_2006080319_20071219X00');
+    expect(result.resolution_note).toContain('The paragraph number Rz 5 was not searched');
+  });
+
+  it.each([
+    'Ra 2021/03/0328 E VS 27. Juni 2022 RS 3',
+    'VwGH Ra 2021/03/0328 e vs 27. juni 2022 RS 3',
+    'Ra 2021/03/0328 E 27.06.2022 RS 3',
+  ])('"%s" resolves to JWR_2021030328_20220627L03 matching ErkenntnisVS', async (citation) => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_RA_2021_03_0328_VS));
+    const result = await lookup({ citation });
+    expect(searchCaseLaw.mock.calls).toEqual([
+      [
+        { caseNumber: 'Ra 2021/03/0328', court: 'vwgh', pageSize: 100 },
+        expect.anything(),
+        expect.anything(),
+      ],
+    ]);
+    expect(result.found).toBe(true);
+    expect(documentNumberOf(result)).toBe('JWR_2021030328_20220627L03');
+    expect(result.record).toMatchObject({
+      decision_kind: 'ErkenntnisVS',
+      rechtssatz_ordinal: '3',
+    });
+  });
+
+  it.each([
+    ['Ro 2019/22/0010 B 21. Dezember 2022', 'JWT_2019220010_20221221J00', 1],
+    ['Ro 2019/22/0010 B 21.12.2022', 'JWT_2019220010_20221221J00', 1],
+    ['Ro 2019/22/0010 B 21. Dezember 2022 RS 1', 'JWR_2019220010_20221221J01', undefined],
+    ['Ro 2019/22/0010 E 11. April 2024', 'JWT_2019220010_20240411J00', 1],
+    ['Ro 2019/22/0010 E 11. April 2024 RS 1', 'JWR_2019220010_20240411J01', undefined],
+  ])(
+    'multi-decision GZ "%s" selects %s by filtering date and kind before ranking/RS',
+    async (citation, expectedDoc, expectedAlternatives) => {
+      searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_RO_2019_22_0010));
+      const result = await lookup({ citation });
+      expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+      expect(result.found).toBe(true);
+      expect(documentNumberOf(result)).toBe(expectedDoc);
+      expect(result.alternatives_count).toBe(expectedAlternatives);
+    },
+  );
+
+  it('multi-decision GZ resolves identically when RIS lists the hits in reverse order', async () => {
+    const base = parseSearchResponse(RAW_RO_2019_22_0010);
+    searchCaseLaw.mockResolvedValue({ ...base, hits: [...base.hits].reverse() });
+    const beschluss = await lookup({ citation: 'Ro 2019/22/0010 B 21. Dezember 2022 RS 1' });
+    expect(documentNumberOf(beschluss)).toBe('JWR_2019220010_20221221J01');
+    const erkenntnis = await lookup({ citation: 'Ro 2019/22/0010 E 11. April 2024' });
+    expect(documentNumberOf(erkenntnis)).toBe('JWT_2019220010_20240411J00');
+  });
+
+  it('B and B VS match BeschlussVS', async () => {
+    const base = parseSearchResponse(RAW_RO_2019_22_0010);
+    const hits = base.hits.map((hit) =>
+      hit.metadata.controller === 'Judikatur' && hit.metadata.decisionDate === '2022-12-21'
+        ? { ...hit, metadata: { ...hit.metadata, decisionKind: 'BeschlussVS' } }
+        : hit,
+    );
+    searchCaseLaw.mockResolvedValue({ ...base, hits });
+    for (const citation of [
+      'Ro 2019/22/0010 B VS 21. Dezember 2022',
+      'Ro 2019/22/0010 B 21.12.2022 RS 1',
+    ]) {
+      const result = await lookup({ citation });
+      expect(result.found).toBe(true);
+      expect(result.record).toMatchObject({ decision_kind: 'BeschlussVS' });
+    }
+  });
+
+  it.each([
+    ['1. Jänner 2024', '2024-01-01'],
+    ['1. Jaenner 2024', '2024-01-01'],
+    ['1. Januar 2024', '2024-01-01'],
+    ['9. Feber 2024', '2024-02-09'],
+    ['29. Februar 2024', '2024-02-29'],
+    ['29.02.2024', '2024-02-29'],
+    ['9.2.2026', '2026-02-09'],
+    ['09.02.2026', '2026-02-09'],
+    ['15. März 2024', '2024-03-15'],
+    ['15. Maerz 2024', '2024-03-15'],
+    ['11. April 2024', '2024-04-11'],
+    ['5. Mai 2024', '2024-05-05'],
+    ['27. Juni 2022', '2022-06-27'],
+    ['13. Juli 2022', '2022-07-13'],
+    ['8. August 2024', '2024-08-08'],
+    ['30. September 2024', '2024-09-30'],
+    ['19. Oktober 2026', '2026-10-19'],
+    ['3. November 2024', '2024-11-03'],
+    ['19. Dezember 2007', '2007-12-19'],
+    ['19.Dezember 2007', '2007-12-19'],
+    ['19. 12. 2007', '2007-12-19'],
+  ])('parses date spelling "%s" as %s', async (dateText, expectedIso) => {
+    const base = parseSearchResponse(RAW_2006_08_0319);
+    const hits = base.hits.map((hit) => ({
+      ...hit,
+      metadata: { ...hit.metadata, decisionDate: expectedIso } as RisHit['metadata'],
+    }));
+    searchCaseLaw.mockResolvedValue({ ...base, hits });
+    const result = await lookup({ citation: `2006/08/0319 E ${dateText}` });
+    expect(result.found).toBe(true);
+    expect(result.resolution_note).toContain(`matched to Erkenntnis on ${expectedIso}`);
+  });
+
+  it.each([
+    '2006/08/0319 E 31. Februar 2007',
+    '2006/08/0319 E 29.02.2007',
+    '2006/08/0319 E 29.02.1900',
+    '2006/08/0319 E 31. April 2007 RS 2',
+    '2006/08/0319 E 32. Dezember 2007',
+    '2006/08/0319 E 00.12.2007',
+    '2006/08/0319 E 19.13.2007',
+    '2006/08/0319 B 31.06.2024, Rz 5',
+  ])(
+    'impossible calendar date "%s" returns found: false offline with 0 RIS calls',
+    async (citation) => {
+      const result = await lookup({ citation });
+      expect(searchCaseLaw).not.toHaveBeenCalled();
+      expect(result.found).toBe(false);
+      expect(result.kind).toBe('case_number');
+      expect(result.guidance).toContain('no such calendar date');
+    },
+  );
+
+  it('wrong date returns found: false naming RIS actual date and kind, and multi-decision lists all', async () => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_2006_08_0319));
+    const single = await lookup({ citation: '2006/08/0319 E 20. Dezember 2007' });
+    expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+    expect(single.found).toBe(false);
+    expect(single.kind).toBe('case_number');
+    expect(single.guidance).toContain('Erkenntnis on 2007-12-19');
+    expect(single.guidance).toContain(
+      'All matches: ris_search_case_law court: vwgh, case_number: "2006/08/0319".',
+    );
+
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_RO_2019_22_0010));
+    const multi = await lookup({ citation: 'Ro 2019/22/0010 E 1. Jänner 2023' });
+    expect(multi.found).toBe(false);
+    expect(multi.guidance).toContain('Erkenntnis on 2024-04-11 and Beschluss on 2022-12-21');
+  });
+
+  it('wrong kind returns found: false naming actual kind and date (Erkenntnis, ErkenntnisVS, Beschluss)', async () => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_2006_08_0319));
+    const single = await lookup({ citation: '2006/08/0319 B 19. Dezember 2007' });
+    expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+    expect(single.found).toBe(false);
+    expect(single.kind).toBe('case_number');
+    expect(single.guidance).toContain('Erkenntnis on 2007-12-19');
+    expect(single.guidance).toContain(
+      'All matches: ris_search_case_law court: vwgh, case_number: "2006/08/0319".',
+    );
+
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_RA_2021_03_0328_VS));
+    const vs = await lookup({ citation: 'Ra 2021/03/0328 B VS 27. Juni 2022 RS 3' });
+    expect(vs.found).toBe(false);
+    expect(vs.guidance).toContain('ErkenntnisVS on 2022-06-27');
+
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_RO_2019_22_0010));
+    const multi = await lookup({ citation: 'Ro 2019/22/0010 E 21. Dezember 2022' });
+    expect(multi.found).toBe(false);
+    expect(multi.guidance).toContain('Beschluss on 2022-12-21');
+  });
+
+  it('absent decision_kind in sparse upstream payload does not contradict E or B', async () => {
+    const base = parseSearchResponse(RAW_2006_08_0319);
+    const hits = base.hits.map((hit) => {
+      if (hit.metadata.controller !== 'Judikatur') return hit;
+      const { decisionKind: _omitted, ...rest } = hit.metadata;
+      return { ...hit, metadata: rest };
+    });
+    searchCaseLaw.mockResolvedValue({ ...base, hits });
+    const textHit = await lookup({ citation: '2006/08/0319 B 19. Dezember 2007' });
+    expect(textHit.found).toBe(true);
+    expect(documentNumberOf(textHit)).toBe('JWT_2006080319_20071219X00');
+    const rsHit = await lookup({ citation: '2006/08/0319 E 19. Dezember 2007 RS 2' });
+    expect(rsHit.found).toBe(true);
+    expect(documentNumberOf(rsHit)).toBe('JWR_2006080319_20071219X02');
+  });
+
+  it('absent decision_date on every hit returns found: false without fabricating a date', async () => {
+    const base = parseSearchResponse(RAW_2006_08_0319);
+    const hits = base.hits.map((hit) => {
+      if (hit.metadata.controller !== 'Judikatur') return hit;
+      const { decisionDate: _omitted, ...rest } = hit.metadata;
+      return { ...hit, metadata: rest };
+    });
+    searchCaseLaw.mockResolvedValue({ ...base, hits });
+    const result = await lookup({ citation: '2006/08/0319 E 19. Dezember 2007' });
+    expect(result.found).toBe(false);
+    expect(result.guidance).toContain('holds no decision date on the matched documents');
+  });
+
+  it('zero RIS hits returns the case-number miss naming the bare Geschäftszahl', async () => {
+    searchCaseLaw.mockResolvedValue(zeroHits());
+    const result = await lookup({ citation: '2006/08/0319 E 19. Dezember 2007 RS 2' });
+    expect(result.found).toBe(false);
+    expect(result.guidance).toContain("No decision for '2006/08/0319' in Vwgh.");
+  });
+
+  it('ordinal miss after date filtering scopes available ordinals and recipe to that decision', async () => {
+    const base = parseSearchResponse(RAW_RO_2019_22_0010);
+    searchCaseLaw.mockResolvedValue(base);
+    const miss = await lookup({ citation: 'Ro 2019/22/0010 B 21. Dezember 2022 RS 5' });
+    expect(miss.found).toBe(false);
+    expect(miss.guidance).toContain(
+      "No Rechtssatz RS 5 in VwGH decision 'Ro 2019/22/0010' (2022-12-21) — its Rechtssätze by rechtssatz_ordinal are RS 1.",
+    );
+    expect(miss.guidance).toContain(
+      'decided_from: "2022-12-21", decided_to: "2022-12-21", decision_type: headnote.',
+    );
+
+    // Date-matched decision with only Text (no Rechtssatz), while the other date still has RS 1.
+    const textOnly2022 = base.hits.filter(
+      (hit) => hit.documentNumber !== 'JWR_2019220010_20221221J01',
+    );
+    searchCaseLaw.mockResolvedValue({ ...base, hits: textOnly2022, total: textOnly2022.length });
+    const noRs = await lookup({ citation: 'Ro 2019/22/0010 B 21. Dezember 2022 RS 1' });
+    expect(noRs.found).toBe(false);
+    expect(noRs.guidance).toContain(
+      "VwGH decision 'Ro 2019/22/0010' (2022-12-21) has no Rechtssatz in RIS",
+    );
+  });
+
+  it('alternative-listing recipe builds a valid Vwgh search narrowed to the cited decision date', async () => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_RO_2019_22_0010));
+    const result = await lookup({ citation: 'Ro 2019/22/0010 B 21. Dezember 2022' });
+    expect(result.resolution_note).toContain(
+      'list them with ris_search_case_law court: vwgh, case_number: "Ro 2019/22/0010", decided_from: "2022-12-21", decided_to: "2022-12-21".',
+    );
+    searchCaseLaw.mockClear();
+    await risSearchCaseLaw.handler(
+      risSearchCaseLaw.input.parse({
+        court: 'vwgh',
+        case_number: 'Ro 2019/22/0010',
+        decided_from: '2022-12-21',
+        decided_to: '2022-12-21',
+      }),
+      createMockContext({ errors: risSearchCaseLaw.errors }),
+    );
+    expect(buildCaseLawRequest(searchCaseLaw.mock.calls[0]?.[0]).params).toMatchObject({
+      Applikation: 'Vwgh',
+      EntscheidungsdatumBis: '2022-12-21',
+      EntscheidungsdatumVon: '2022-12-21',
+      Geschaeftszahl: 'Ro 2019/22/0010',
+    });
+  });
+
+  it('bare E|B <date> without a preceding Geschäftszahl is not stripped when court: vwgh is passed', async () => {
+    searchCaseLaw.mockResolvedValue(zeroHits());
+    const result = await lookup({ citation: 'E 19. Dezember 2007', court: 'vwgh' });
+    expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ caseNumber: 'E 19. Dezember 2007' });
+    expect(result.found).toBe(false);
+  });
+
+  it('renders hits, RS picks, paragraph notes, offline impossible dates, and mismatches identically on structuredContent and content[]', async () => {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_2006_08_0319));
+    expectSameOnBothSurfaces(
+      await runToolContract(risLookupCitation, { citation: '2006/08/0319 E 19. Dezember 2007' }),
+    );
+    expectSameOnBothSurfaces(
+      await runToolContract(risLookupCitation, {
+        citation: '2006/08/0319 E 19. Dezember 2007, Rz 5',
+      }),
+    );
+    expectSameOnBothSurfaces(
+      await runToolContract(risLookupCitation, { citation: '2006/08/0319 E 20. Dezember 2007' }),
+    );
+    expectSameOnBothSurfaces(
+      await runToolContract(risLookupCitation, { citation: '2006/08/0319 B 19. Dezember 2007' }),
+    );
+    searchCaseLaw.mockClear();
+    expectSameOnBothSurfaces(
+      await runToolContract(risLookupCitation, { citation: '2006/08/0319 E 31. Februar 2007' }),
+    );
+    expect(searchCaseLaw).not.toHaveBeenCalled();
+
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(RAW_RA_2021_03_0328_VS));
+    expectSameOnBothSurfaces(
+      await runToolContract(risLookupCitation, {
+        citation: 'Ra 2021/03/0328 E VS 27. Juni 2022 RS 3',
+      }),
+    );
+  });
+});
+
 describe('risLookupCitation — the Rechtssatz-number reading stays linear in the citation length (#104)', () => {
   it.each([
     [
@@ -5949,7 +6752,7 @@ describe('risLookupCitation — a year-first gazette cite takes no year past the
       found: false,
       kind: 'gazette',
       guidance:
-        "Could not read a gazette number from 'LGBl. 8240/2-0'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.",
+        "Could not read a gazette number from 'LGBl. 8240/2-0'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. I 1999 Nr. 165', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.",
     });
   });
 
@@ -5971,6 +6774,610 @@ describe('risLookupCitation — a year-first gazette cite takes no year past the
     expect(searchGazette.mock.calls[0]?.[0]).toEqual({
       application: 'BgblAuth',
       number: '24/2027',
+      part: 'part1',
+    });
+  });
+});
+
+describe('risLookupCitation — regression guards around year-before-Nr. gazette rewriting (#126)', () => {
+  it('keeps "BGBl. Nr. 267/1967, Nr. 17/2026" as first cite 267/1967 and later cite Nr. 17/2026', async () => {
+    const result = await resolveAgainst(searchGazette, 'search-bgblpdf-267-1967.json', {
+      citation: 'BGBl. Nr. 267/1967, Nr. 17/2026',
+    });
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '267/1967',
+    });
+    expect(result.found).toBe(true);
+    expect(result.kind).toBe('gazette');
+    expect(result.resolution_note).toBe(
+      'Resolved via ris_search_gazette (BgblPdf) — number "267/1967". The entry also cites Nr. 17/2026 — look it up as its own citation.',
+    );
+  });
+
+  it('keeps "BGBl. 1999 Nr. 165/1999" and "BGBl. Nr. 267/1967, Nr. 17" untouched by adjacent slashes', async () => {
+    const redundantYear = await resolveAgainst(
+      searchGazette,
+      'search-bgblpdf-165-1999-part1.json',
+      {
+        citation: 'BGBl. 1999 Nr. 165/1999',
+      },
+    );
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '165/1999',
+    });
+    expect(redundantYear.found).toBe(true);
+    expect(documentNumberOf(redundantYear)).toBe('1999_165_1');
+
+    searchGazette.mockReset();
+    const trailingNr = await resolveAgainst(searchGazette, 'search-bgblpdf-267-1967.json', {
+      citation: 'BGBl. Nr. 267/1967, Nr. 17',
+    });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '267/1967',
+    });
+    expect(trailingNr.found).toBe(true);
+  });
+
+  it('keeps "ABGB idF BGBl. I 1999 Nr. 165 § 1" as a norm citation for ABGB § 1', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const result = await lookup({ citation: 'ABGB idF BGBl. I 1999 Nr. 165 § 1' });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      application: 'BrKons',
+      sectionFrom: '1',
+      sectionTo: '1',
+      sectionType: 'Paragraph',
+      title: 'ABGB',
+    });
+    expect(result).toMatchObject({ found: false, kind: 'norm' });
+  });
+
+  it('keeps unsupported organ "dRGBl. I 1938 Nr. 1" unresolvable with zero RIS requests', async () => {
+    const auto = await lookup({ citation: 'dRGBl. I 1938 Nr. 1' });
+    expect(auto).toMatchObject({ found: false, kind: 'unknown' });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchCaseLaw).not.toHaveBeenCalled();
+
+    const forced = await lookup({ citation: 'dRGBl. I 1938 Nr. 1', kind: 'gazette' });
+    expect(forced).toMatchObject({ found: false, kind: 'gazette' });
+    expect(forced.guidance).toMatch(
+      /^Could not read a gazette number from 'dRGBl\. I 1938 Nr\. 1'\./,
+    );
+    expect(searchGazette).not.toHaveBeenCalled();
+  });
+});
+
+describe('risLookupCitation — year-before-Nr. gazette citations (#126)', () => {
+  // Live-captured RIS OGD v2.6 search responses (verbatim from data.bka.gv.at).
+  const CAPTURED_RGBL_427_1916 = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '20', '#text': '1' },
+        OgdDocumentReference: {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'rgb1916_0427_01200',
+                Applikation: 'BgblAlt',
+                Organ: 'BKA (Bundeskanzleramt)',
+                ImportTimestamp: {
+                  '@xsi:nil': 'true',
+                  '@xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
+                },
+              },
+              Allgemein: {
+                DokumentUrl:
+                  'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=BgblAlt&Dokumentnummer=rgb1916_0427_01200',
+              },
+              Bundesrecht: {
+                Titel:
+                  'Kaiserliche Verordnung über die zeitweilige Einstellung der Wirksamkeit der Geschwornengerichte',
+                BgblAlt: {
+                  Fundstelle: '427/1916',
+                  Kundmachungsorgan:
+                    'Reichsgesetzblatt für die im Reichsrath vertretenen Königreiche und Länder',
+                  Typ: 'Verordnung',
+                  Stueck: '204',
+                  Beschlussdatum: '1916-12-27',
+                  Kundmachungsdatum: '1916-12-30',
+                  Anfangsseite: '1200',
+                  AlexUrl:
+                    'http://alex.onb.ac.at/cgi-content/alex?aid=rgb&datum=19160004&seite=00001200',
+                },
+              },
+            },
+            Dokumentliste: '',
+          },
+        },
+      },
+    },
+  };
+
+  const CAPTURED_BGBLA_2025_I_98 = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '20', '#text': '1' },
+        OgdDocumentReference: {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'BGBLA_2025_I_98',
+                Applikation: 'BgblAuth',
+                Organ: 'BMF (Bundesministerium für Finanzen)',
+                Einbringer: 'BMF (Bundesministerium für Finanzen)',
+                ImportTimestamp: {
+                  '@xsi:nil': 'true',
+                  '@xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
+                },
+              },
+              Allgemein: {
+                DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/bgbl/I/2025/98/20251223',
+              },
+              Bundesrecht: {
+                Kurztitel: 'Betrugsbekämpfungsgesetz 2025 Teil Steuern',
+                Titel:
+                  'Bundesgesetz, mit dem das Einkommensteuergesetz 1988, das Umsatzsteuergesetz 1994, das Finanzstrafgesetz, das Finanzstrafzusammenarbeitsgesetz, die Bundesabgabenordnung, das Normverbrauchsabgabegesetz, das Kraftfahrgesetz 1967, das COFAG-Neuordnungs- und Abwicklungsgesetz und das Zollrechts-Durchführungsgesetz geändert werden (Betrugsbekämpfungsgesetz 2025 Teil Steuern – BBKG 2025 Teil Steuern)',
+                Eli: 'https://www.ris.bka.gv.at/eli/bgbl/I/2025/98/20251223',
+                BgblAuth: {
+                  Bgblnummer: 'BGBl. I Nr. 98/2025',
+                  Teil: 'Teil1',
+                  Ausgabedatum: '2025-12-23',
+                  Typ: 'Bundesgesetz',
+                  Gesetzgebungsperiode: 'XXVIII',
+                  DatumNationalrat: '2025-12-10',
+                  NummerNationalrat: '55',
+                  Regierungsvorlage: { item: '310' },
+                  AusschussberichtNationalrat: { item: '333' },
+                  DatumBundesrat: '2025-12-18',
+                  NummerBundesrat: '985',
+                  AusschussberichtBundesrat: { item: '11738' },
+                  AlteDokumentnummer: 'BGBLA_2025_I_98',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: [
+                    {
+                      DataType: 'Xml',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2025_I_98/BGBLA_2025_I_98.xml',
+                    },
+                    {
+                      DataType: 'Html',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2025_I_98/BGBLA_2025_I_98.html',
+                    },
+                    {
+                      DataType: 'Rtf',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2025_I_98/BGBLA_2025_I_98.rtf',
+                    },
+                    {
+                      DataType: 'Authentisch',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2025_I_98/BGBLA_2025_I_98.pdf',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const CAPTURED_BGBLA_2024_II_12 = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '20', '#text': '1' },
+        OgdDocumentReference: {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'BGBLA_2024_II_12',
+                Applikation: 'BgblAuth',
+                Organ:
+                  'BMKOES (Bundesministerium für Kunst, Kultur, öffentlichen Dienst und Sport)',
+                Einbringer:
+                  'BMKOES (Bundesministerium für Kunst, Kultur, öffentlichen Dienst und Sport)',
+                ImportTimestamp: {
+                  '@xsi:nil': 'true',
+                  '@xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
+                },
+              },
+              Allgemein: {
+                DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/bgbl/II/2024/12/20240115',
+              },
+              Bundesrecht: {
+                Kurztitel: 'EKZ-NPO-Richtlinienverordnung',
+                Titel:
+                  'Verordnung des Bundesministers für Kunst, Kultur, öffentlichen Dienst und Sport gemäß § 3 Abs. 1 des Bundesgesetzes über einen Energiekostenzuschuss für Non-Profit-Organisationen (EKZ-NPOG) betreffend Richtlinien über die Gewährung von Unterstützungsleistungen an Organisationen gemäß § 1 Abs. 2 leg. cit., welche im Zusammenhang mit den durch die Verwerfungen auf den internationalen Energiemärkten entstandenen Energiekostensteigerungen geboten sind, damit diese Organisationen in die Lage versetzt werden, ihre statutengemäßen Aufgaben weiter zu erbringen (EKZ-NPO-Richtlinienverordnung – EKZ-NPO-RLV)',
+                Eli: 'https://www.ris.bka.gv.at/eli/bgbl/II/2024/12/20240115',
+                BgblAuth: {
+                  Bgblnummer: 'BGBl. II Nr. 12/2024',
+                  Teil: 'Teil2',
+                  Ausgabedatum: '2024-01-15',
+                  Typ: 'Verordnung',
+                  AlteDokumentnummer: 'BGBLA_2024_II_12',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: [
+                    {
+                      DataType: 'Xml',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_II_12/BGBLA_2024_II_12.xml',
+                    },
+                    {
+                      DataType: 'Html',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_II_12/BGBLA_2024_II_12.html',
+                    },
+                    {
+                      DataType: 'Rtf',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_II_12/BGBLA_2024_II_12.rtf',
+                    },
+                    {
+                      DataType: 'Authentisch',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_II_12/BGBLA_2024_II_12.pdf',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const CAPTURED_LGBLA_NI_2016_72 = {
+    OgdSearchResult: {
+      OgdDocumentResults: {
+        Hits: { '@pageNumber': '1', '@pageSize': '20', '#text': '1' },
+        OgdDocumentReference: {
+          Data: {
+            Metadaten: {
+              Technisch: {
+                ID: 'LGBLA_NI_20160922_72',
+                Applikation: 'LgblAuth',
+                Organ: 'LReg Niederösterreich',
+                ImportTimestamp: {
+                  '@xsi:nil': 'true',
+                  '@xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
+                },
+              },
+              Allgemein: {
+                DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/lgbl/ni/2016/72/20160922',
+              },
+              Landesrecht: {
+                Kurztitel:
+                  'Verordnung über ein wasserwirtschaftliches Regionalprogramm für das Marchfeld',
+                Titel:
+                  'Verordnung über ein wasserwirtschaftliches Regionalprogramm für das Marchfeld',
+                Kundmachungsdatum: '2016-09-22',
+                Bundesland: 'Niederösterreich',
+                LgblAuth: {
+                  Lgblnummer: 'LGBl. Nr. 72/2016',
+                  Typ: 'Verordnung',
+                  EuropeanLegislationIdentifier:
+                    'https://www.ris.bka.gv.at/eli/lgbl/ni/2016/72/20160922',
+                },
+              },
+            },
+            Dokumentliste: {
+              ContentReference: {
+                ContentType: 'MainDocument',
+                Name: 'Hauptdokument',
+                Urls: {
+                  ContentUrl: [
+                    {
+                      DataType: 'Xml',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_NI_20160922_72/LGBLA_NI_20160922_72.xml',
+                    },
+                    {
+                      DataType: 'Html',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_NI_20160922_72/LGBLA_NI_20160922_72.html',
+                    },
+                    {
+                      DataType: 'Rtf',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_NI_20160922_72/LGBLA_NI_20160922_72.rtf',
+                    },
+                    {
+                      DataType: 'Authentisch',
+                      Url: 'https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_NI_20160922_72/LGBLA_NI_20160922_72.pdf',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  it.each<[string, Record<string, unknown>, unknown, Record<string, unknown>, string]>([
+    [
+      'RGBl. 1916 Nr. 427',
+      {},
+      CAPTURED_RGBL_427_1916,
+      { application: 'BgblAlt', number: '427/1916' },
+      'rgb1916_0427_01200',
+    ],
+    [
+      'RGBl. 1916, Nr. 427',
+      {},
+      CAPTURED_RGBL_427_1916,
+      { application: 'BgblAlt', number: '427/1916' },
+      'rgb1916_0427_01200',
+    ],
+    [
+      'StGBl. 1918 Nr. 1',
+      {},
+      fixture('search-bgblalt-1-1918.json'),
+      { application: 'BgblAlt', number: '1/1918' },
+      'sgb1918_0001_00001',
+    ],
+    [
+      'BGBl. 1920 Nr. 1',
+      {},
+      fixture('search-bgblalt-1-1920.json'),
+      { application: 'BgblAlt', number: '1/1920' },
+      'bgb1920_0001_00001',
+    ],
+    [
+      'StGBl. 1945 Nr. 1',
+      {},
+      fixture('search-bgblpdf-1-1945.json'),
+      { application: 'BgblPdf', number: '1/1945' },
+      '1945_1_0',
+    ],
+    [
+      'BGBl. I 1999 Nr. 165',
+      {},
+      fixture('search-bgblpdf-165-1999-part1.json'),
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+    ],
+    [
+      'BGBl. I 2025 Nr. 98',
+      {},
+      CAPTURED_BGBLA_2025_I_98,
+      { application: 'BgblAuth', number: '98/2025', part: 'part1' },
+      'BGBLA_2025_I_98',
+    ],
+    [
+      'BGBl. II 2024 Nr. 12',
+      {},
+      CAPTURED_BGBLA_2024_II_12,
+      { application: 'BgblAuth', number: '12/2024', part: 'part2' },
+      'BGBLA_2024_II_12',
+    ],
+    [
+      'LGBlNÖ 2016 Nr. 72',
+      {},
+      CAPTURED_LGBLA_NI_2016_72,
+      { application: 'LgblAuth', number: '72/2016', state: 'niederoesterreich' },
+      'LGBLA_NI_20160922_72',
+    ],
+    [
+      'LGBl. 2016 Nr. 72',
+      { state: 'niederoesterreich' },
+      CAPTURED_LGBLA_NI_2016_72,
+      { application: 'LgblAuth', number: '72/2016', state: 'niederoesterreich' },
+      'LGBLA_NI_20160922_72',
+    ],
+  ])('"%s" resolves to %s in one request', async (citation, extra, raw, params, expectedId) => {
+    searchGazette.mockResolvedValue(parseSearchResponse(raw));
+    const result = await lookup({ citation, ...extra });
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual(params);
+    expect(result.found).toBe(true);
+    expect(result.kind).toBe('gazette');
+    expect(documentNumberOf(result)).toBe(expectedId);
+  });
+
+  it.each([
+    'RGBl. 1916 nr. 427',
+    'RGBl. 1916 Nr 427',
+    'RGBl. 1916 NR 427',
+    'RGBl. 1916,Nr.427',
+    'RGBl. 1916 Nr.427',
+    'RGBl. 1916,  nr.   427',
+  ])('handles case, dot, and comma spacing variant "%s"', async (citation) => {
+    searchGazette.mockResolvedValue(parseSearchResponse(CAPTURED_RGBL_427_1916));
+    const result = await lookup({ citation });
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblAlt',
+      number: '427/1916',
+    });
+    expect(documentNumberOf(result)).toBe('rgb1916_0427_01200');
+  });
+
+  it('resolves "BGBl. I 1999 Nr. 165 idF BGBl. I 2001 Nr. 1" to 1999_165_1 and names BGBl. I 1/2001 (idF) on both surfaces', async () => {
+    searchGazette.mockResolvedValue(page('search-bgblpdf-165-1999-part1.json'));
+    const wire = await runToolContract(risLookupCitation, {
+      citation: 'BGBl. I 1999 Nr. 165 idF BGBl. I 2001 Nr. 1',
+    });
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '165/1999',
+      part: 'part1',
+    });
+    const data = risLookupCitation.output.parse(wire.structuredContent);
+    expect(data.found).toBe(true);
+    expect(data.kind).toBe('gazette');
+    expect(data.record?.document_number).toBe('1999_165_1');
+    expect(data.resolution_note).toBe(
+      'Resolved via ris_search_gazette (BgblPdf) — number "165/1999", part 1. The entry also cites BGBl. I 1/2001 (idF) — look it up as its own citation.',
+    );
+    const text = contentText(wire);
+    expect(readCommonMark(text)).toContain(data.resolution_note!);
+    expectRecordRendered(text, data.record!);
+  });
+
+  it('preserves state-organ override, missing-state guidance, zero-hit guidance, and partless ambiguity on both surfaces', async () => {
+    // Organ overrides disagreeing state hint.
+    searchGazette.mockResolvedValue(parseSearchResponse(CAPTURED_LGBLA_NI_2016_72));
+    const overridden = await lookup({ citation: 'LGBlNÖ 2016 Nr. 72', state: 'wien' });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'LgblAuth',
+      number: '72/2016',
+      state: 'niederoesterreich',
+    });
+    expect(overridden.resolution_note).toContain(
+      'The organ names Niederösterreich, so state wien was not applied.',
+    );
+
+    // LGBl. without state returns needs-state guidance without calling RIS.
+    searchGazette.mockReset();
+    const missingState = await runToolContract(risLookupCitation, {
+      citation: 'LGBl. 2016 Nr. 72',
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    const missingData = risLookupCitation.output.parse(missingState.structuredContent);
+    expect(missingData.found).toBe(false);
+    expect(missingData.kind).toBe('gazette');
+    expect(missingData.guidance).toContain('Cannot resolve LGBl. Nr. 72/2016 without a state');
+    expect(readCommonMark(contentText(missingState))).toContain(missingData.guidance!);
+
+    // Zero-hit miss on both surfaces.
+    searchGazette.mockResolvedValue(zeroHits());
+    const empty = await runToolContract(risLookupCitation, { citation: 'BGBl. I 1999 Nr. 999' });
+    const emptyData = risLookupCitation.output.parse(empty.structuredContent);
+    expect(emptyData.found).toBe(false);
+    expect(emptyData.kind).toBe('gazette');
+    expect(emptyData.guidance).toContain('No gazette entry for 999/1999 in BgblPdf.');
+    expect(readCommonMark(contentText(empty))).toContain(emptyData.guidance!);
+
+    // Partless post-1997 BGBl. ambiguity preserved.
+    searchGazette.mockResolvedValue(page('search-bgblpdf-50-1999.json'));
+    const ambiguous = await runToolContract(risLookupCitation, { citation: 'BGBl. 1999 Nr. 50' });
+    const ambiguousData = risLookupCitation.output.parse(ambiguous.structuredContent);
+    expect(ambiguousData.found).toBe(false);
+    expect(ambiguousData.kind).toBe('gazette');
+    expect(ambiguousData.guidance).toContain('50/1999');
+    expect(readCommonMark(contentText(ambiguous))).toContain(ambiguousData.guidance!);
+  });
+
+  it('recognizes year-before-Nr. in amending-act Roman-Artikel clauses and misspelled BGBI before idF', async () => {
+    searchGazette.mockResolvedValue(zeroHits());
+    const auto = await lookup({ citation: 'AngG idF BGBl. I 1999 Nr. 165 ArtII' });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(auto).toMatchObject({ found: false, kind: 'gazette' });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '165/1999',
+      part: 'part1',
+    });
+
+    const norm = await lookup({
+      citation: 'AngG idF BGBl. I 1999 Nr. 165 ArtII',
+      kind: 'norm',
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(norm).toEqual({
+      found: false,
+      kind: 'norm',
+      guidance: UNREADABLE_NORM('AngG idF BGBl. I 1999 Nr. 165 ArtII'),
+    });
+
+    searchGazette.mockReset();
+    searchGazette.mockResolvedValue(zeroHits());
+    const typo = await lookup({
+      citation: '4. COVID-19-SchutzmaßnahmenV BGBI II 2021 Nr. 58 idF BGBl II 111/2021 §2',
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(typo).toMatchObject({ found: false, kind: 'gazette' });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblAuth',
+      number: '58/2021',
+      part: 'part2',
+    });
+  });
+
+  it('keeps an unread first organ unread when a later cite uses year-before-Nr.', async () => {
+    const result = await lookup({
+      citation: 'dRGBl. I 1938 Nr. 1 aufgehoben durch BGBl. 1957 Nr. 253',
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(result.found).toBe(false);
+    expect(result.kind).toBe('gazette');
+    expect(result.guidance).toContain(
+      "'dRGBl. I 1/1938' is not a gazette citation this lookup reads",
+    );
+    expect(result.guidance).toContain(
+      'The entry also cites BGBl. 253/1957 (aufgehoben durch) — look it up as its own citation.',
+    );
+  });
+
+  it('enforces the 1848 through current Austrian year bounds and does not let a rejected year shadow a valid later match', async () => {
+    async function at(now: string, input: Record<string, unknown>) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      try {
+        searchGazette.mockResolvedValue(zeroHits());
+        return await lookup(input);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    // 1847 is below 1848: not rewritten, zero requests.
+    const tooOld = await at('2026-11-09T12:00:00Z', { citation: 'RGBl. 1847 Nr. 1' });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(tooOld).toMatchObject({ found: false, kind: 'gazette' });
+    expect(tooOld.guidance).toMatch(/^Could not read a gazette number from 'RGBl\. 1847 Nr\. 1'\./);
+
+    // 1848 is the lower bound: rewritten.
+    await at('2026-11-09T12:00:00Z', { citation: 'RGBl. 1848 Nr. 1' });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({ application: 'BgblAlt', number: '1/1848' });
+
+    // Out-of-range systematic number: not rewritten, zero requests.
+    searchGazette.mockReset();
+    const systematic = await at('2026-11-09T12:00:00Z', {
+      citation: 'LGBl. 8240 Nr. 2',
+      state: 'niederoesterreich',
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(systematic.guidance).toMatch(
+      /^Could not read a gazette number from 'LGBl\. 8240 Nr\. 2'\./,
+    );
+
+    // Current-year upper bound flips at Vienna midnight (23:00 UTC in winter).
+    searchGazette.mockReset();
+    const beforeNewYear = await at('2026-12-31T22:30:00Z', { citation: 'BGBl. I 2027 Nr. 1' });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(beforeNewYear.guidance).toMatch(
+      /^Could not read a gazette number from 'BGBl\. I 2027 Nr\. 1'\./,
+    );
+
+    await at('2026-12-31T23:30:00Z', { citation: 'BGBl. I 2027 Nr. 1' });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblAuth',
+      number: '1/2027',
+      part: 'part1',
+    });
+
+    // A rejected earlier year (1700) does not shadow a valid match immediately after it.
+    searchGazette.mockReset();
+    await at('2026-11-09T12:00:00Z', { citation: 'BGBl. I 1700 Nr. 1999 Nr. 165' });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '165/1999',
       part: 'part1',
     });
   });
@@ -6007,6 +7414,37 @@ describe('risLookupCitation — the accepted forms are advertised (#50)', () => 
       expect(surface).toContain('rechtssatz_ordinal');
       expect(surface).toContain('Rz 31');
     }
+  });
+
+  it('names the VwGH E|B [VS] <date> citation form (#118)', () => {
+    const caseNumber = RIS_CITATION_FORMATS.find((format) => format.kind === 'case_number');
+    for (const surface of [
+      risLookupCitation.description,
+      risLookupCitation.input.shape.citation.description ?? '',
+      caseNumber?.description ?? '',
+    ]) {
+      expect(surface).toContain('2006/08/0319 E 19. Dezember 2007');
+    }
+    expect(caseNumber?.examples).toContain('2006/08/0319 E 19. Dezember 2007 RS 2');
+    expect(caseNumber?.examples).toContain('Ra 2023/21/0101 B 09.02.2026');
+    for (const surface of [risLookupCitation.description, caseNumber?.resolvesVia ?? '']) {
+      expect(surface).toContain('ErkenntnisVS');
+      expect(surface).toContain('BeschlussVS');
+    }
+  });
+
+  it('names the year-before-Nr. gazette form in the description, citation field, gazetteFormatGuidance, and citation_formats (#126)', async () => {
+    const gazette = RIS_CITATION_FORMATS.find((format) => format.kind === 'gazette');
+    const citationField = risLookupCitation.input.shape.citation.description ?? '';
+    expect(risLookupCitation.description).toContain('BGBl. I 1999 Nr. 165');
+    expect(risLookupCitation.description).toContain('RGBl. 1916 Nr. 427');
+    expect(citationField).toContain('RGBl. 1916 Nr. 427');
+    expect(gazette?.description).toContain('RGBl. 1916 Nr. 427');
+    expect(gazette?.description).toContain('BGBl. I 1999 Nr. 165');
+    expect(gazette?.examples).toContain('BGBl. I 1999 Nr. 165');
+    expect(gazette?.examples).toContain('RGBl. 1916 Nr. 427');
+    const miss = await lookup({ citation: 'BGBl. ohne Nummer' });
+    expect(miss.guidance).toContain('BGBl. I 1999 Nr. 165');
   });
 
   it('names them in the unclassifiable-citation guidance too', async () => {
@@ -6067,9 +7505,90 @@ describe('risLookupCitation — the case-number, ECLI, and gazette parsers stay 
       'breaks throughout before an ordinal',
       (n: number) => `Ra 2023/21/0160${'  \r\n'.repeat(Math.floor(n / 4))}RS 3`,
     ],
+    // VwGH E|B [VS] <date> (#118): worst-case prefix runs, whitespace runs, and line-break shapes.
+    [
+      'repeated E prefixes with no valid date',
+      (n: number) => `Ra 2023/21/0160${' E '.repeat(Math.floor(n / 3))}x`,
+    ],
+    [
+      'repeated B prefixes with no valid date',
+      (n: number) => `Ra 2023/21/0160${' B '.repeat(Math.floor(n / 3))}x`,
+    ],
+    [
+      'repeated E VS prefixes with no valid date',
+      (n: number) => `Ra 2023/21/0160${' E VS '.repeat(Math.floor(n / 6))}x`,
+    ],
+    [
+      'a whitespace run before E and a valid date',
+      (n: number) => `Ra 2023/21/0160${' '.repeat(n)}E 19. Dezember 2007`,
+    ],
+    [
+      'a whitespace run between E and the date',
+      (n: number) => `Ra 2023/21/0160 E${' '.repeat(n)}19. Dezember 2007`,
+    ],
+    ['a digit run after E', (n: number) => `Ra 2023/21/0160 E ${'1'.repeat(n)}`],
+    [
+      'a long non-month word before a four-digit year',
+      (n: number) => `Ra 2023/21/0160 E 19. ${'x'.repeat(n)} 2007`,
+    ],
+    [
+      'breaks throughout before E and a valid date',
+      (n: number) => `Ra 2023/21/0160${'  \r\n'.repeat(Math.floor(n / 4))}E 19. Dezember 2007`,
+    ],
   ])('%s, after a VwGH number', async (_shape, build) => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, { court: 'vwgh' });
+  });
+
+  it.each([
+    [
+      'repeated section-sign lines ending in a newline',
+      (n: number) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`,
+    ],
+    ['repeated CRLF whitespace breaks', (n: number) => '  \r\n'.repeat(Math.floor(n / 4))],
+  ])('%s, forced through vwgh case_number (#118)', async (_shape, build) => {
+    searchCaseLaw.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, { court: 'vwgh', kind: 'case_number' });
+  });
+
+  // Year-before-"Nr." gazette rewrite (#126): repeated prefixes, comma/space runs, slash guards, and line breaks.
+  it.each([
+    [
+      'repeated "1999 Nr." with trailing spaces',
+      (n: number) => `BGBl. I ${'1999 Nr.   '.repeat(Math.floor(n / 11))}`,
+    ],
+    [
+      'repeated "1999 Nr." followed by a non-digit',
+      (n: number) => `BGBl. I ${'1999 Nr. x '.repeat(Math.floor(n / 11))}`,
+    ],
+    [
+      'a whitespace run after "1999 Nr." with no number',
+      (n: number) => `BGBl. I 1999 Nr.${' '.repeat(n)}x`,
+    ],
+    [
+      'repeated "2000,   " runs without Nr.',
+      (n: number) => `BGBl. I ${'2000,   '.repeat(Math.floor(n / 8))}`,
+    ],
+    [
+      'repeated "1999   " runs without Nr.',
+      (n: number) => `BGBl. I ${'1999   '.repeat(Math.floor(n / 7))}`,
+    ],
+    [
+      'a whitespace run between "/" and "1999 Nr. 1"',
+      (n: number) => `BGBl. I 1/${' '.repeat(n)}1999 Nr. 1`,
+    ],
+    [
+      'a whitespace run between "1999 Nr. 1" and "/"',
+      (n: number) => `BGBl. I 1999 Nr. 1${' '.repeat(n)}/2000`,
+    ],
+    [
+      'repeated section-sign lines ending in a newline',
+      (n: number) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`,
+    ],
+    ['repeated CRLF whitespace breaks', (n: number) => '  \r\n'.repeat(Math.floor(n / 4))],
+  ])('%s, forced through gazette (#126)', async (_shape, build) => {
+    searchGazette.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, { kind: 'gazette' });
   });
 });
 
@@ -6860,7 +8379,7 @@ describe('risLookupCitation — an EU act cited as "EG-Vertrag" or by its act nu
       found: false,
       kind: 'gazette',
       guidance:
-        "Could not read a gazette number from 'RL 2006/123/EG'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.",
+        "Could not read a gazette number from 'RL 2006/123/EG'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. I 1999 Nr. 165', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.",
     });
   });
 

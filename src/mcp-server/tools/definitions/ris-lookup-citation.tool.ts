@@ -39,6 +39,7 @@ import {
   foldCodeCase,
   foldStateNames,
   isoDateString,
+  isRealCalendarDate,
   isUnretryableUpstream,
   unretryableUpstreamData,
 } from './_shared.js';
@@ -411,7 +412,7 @@ function citesAmendingActArtikel(s: string): boolean {
   const clause = s.slice(version.index);
   const prefix = GAZETTE_PREFIX.exec(clause);
   if (prefix === null) return false;
-  const named = clause.slice(prefix.index);
+  const named = rewriteYearBeforeNr(clause.slice(prefix.index));
   return readGazetteNumber(named) !== null && ROMAN_ARTIKEL.test(named);
 }
 
@@ -852,6 +853,68 @@ function isGazetteYear(digits: string): boolean {
 }
 
 /**
+ * Year-before-"Nr." gazette form ("1916 Nr. 427", "1916, Nr. 427", "1999 nr 165"): four-digit
+ * year followed by a comma or whitespace, "Nr" (optional dot), and the issue number. The
+ * lookbehind starts matching only at the head of a digit run so long digit runs stay linear.
+ */
+const YEAR_BEFORE_NR = /(?<!\d)(\d{4})(?:,\s*|\s+)Nr(?:\.\s*|\s+)(\d+)(?!\d)/gi;
+/** One whitespace character, used after ASCII space/tab fast-pathing. */
+const WHITESPACE_CHAR = /\s/;
+
+/** True when `char` is any Unicode whitespace character (fast-pathing ASCII space and tab). */
+function isWhitespaceChar(char: string): boolean {
+  return char === ' ' || char === '\t' || WHITESPACE_CHAR.test(char);
+}
+
+/** Nearest non-whitespace character before `index` (step `-1`) or from `index` onward (`+1`). */
+function nearestNonSpace(s: string, index: number, step: -1 | 1): string | undefined {
+  for (let i = index; i >= 0 && i < s.length; i += step) {
+    const ch = s[i];
+    if (ch !== undefined && !isWhitespaceChar(ch)) return ch;
+  }
+  return undefined;
+}
+
+/**
+ * Rewrite year-before-"Nr." gazette forms ("RGBl. 1916 Nr. 427", "BGBl. I 1999 Nr. 165") into
+ * slash pairs ("427/1916", "165/1999") for years 1848 through the current year in Austria,
+ * skipping any match whose nearest non-space character before or after is "/" so slash cites
+ * ("BGBl. Nr. 267/1967, Nr. 17/2026", "BGBl. 1999 Nr. 165/1999") stay untouched. Runs in linear
+ * time: each match advances past its year or full span and whitespace scans are disjoint.
+ */
+function rewriteYearBeforeNr(s: string): string {
+  YEAR_BEFORE_NR.lastIndex = 0;
+  let match = YEAR_BEFORE_NR.exec(s);
+  if (match === null) return s;
+  const currentYear = Number(todayInAustria().slice(0, 4));
+  const parts: string[] = [];
+  let cursor = 0;
+  while (match !== null) {
+    const [full, yearText, numberText] = match;
+    const start = match.index;
+    const end = start + full.length;
+    const year = Number.parseInt(yearText ?? '', 10);
+    if (
+      yearText !== undefined &&
+      numberText !== undefined &&
+      isGazetteYear(yearText) &&
+      year <= currentYear &&
+      nearestNonSpace(s, start - 1, -1) !== '/' &&
+      nearestNonSpace(s, end, 1) !== '/'
+    ) {
+      parts.push(s.slice(cursor, start), `${numberText}/${yearText}`);
+      cursor = end;
+    } else {
+      YEAR_BEFORE_NR.lastIndex = start + 4;
+    }
+    match = YEAR_BEFORE_NR.exec(s);
+  }
+  if (cursor === 0) return s;
+  parts.push(s.slice(cursor));
+  return parts.join('');
+}
+
+/**
  * Read the number and year from the first "A/B" pair, number-first ("Nr. 24/2018") or
  * year-first ("BGBl I 2018/24", the order commentaries cite in). B stays the year when it is a
  * four-digit year from 1848 on; otherwise a four-digit A from 1848 to the current year in
@@ -1054,7 +1117,7 @@ type GazetteReading =
  * resolves in its place. A string naming no gazette at all stays unreadable, as it was.
  */
 function parseGazette(input: string, stateHint: RisStateCode | undefined): GazetteReading {
-  const s = input.trim();
+  const s = rewriteYearBeforeNr(input.trim());
   const cites = splitGazetteCites(s);
   const others = cites?.others ?? [];
   if (cites === undefined || !namesGazette(s)) return { others, status: 'unreadable' };
@@ -1238,6 +1301,245 @@ function readVwghTail(cite: string): VwghTail | undefined {
   const caseNumber = cite.slice(0, m.index);
   if (ordinal !== undefined) return { caseNumber, kind: 'ordinal', ordinal };
   return paragraph === undefined ? undefined : { caseNumber, kind: 'paragraph', paragraph };
+}
+
+/**
+ * German month names (Austrian `Jänner`/`Feber` and ASCII `Jaenner`/`Maerz` included) mapped to
+ * their two-digit ISO month, keyed lowercase.
+ */
+const GERMAN_MONTHS: ReadonlyMap<string, string> = new Map([
+  ['jänner', '01'],
+  ['jaenner', '01'],
+  ['januar', '01'],
+  ['feber', '02'],
+  ['februar', '02'],
+  ['märz', '03'],
+  ['maerz', '03'],
+  ['april', '04'],
+  ['mai', '05'],
+  ['juni', '06'],
+  ['juli', '07'],
+  ['august', '08'],
+  ['september', '09'],
+  ['oktober', '10'],
+  ['november', '11'],
+  ['dezember', '12'],
+]);
+
+const NUMERIC_DATE_WORD = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/;
+const FOUR_DIGIT_YEAR = /^\d{4}$/;
+const DOTTED_NUMBER = /^(\d{1,2})\.$/;
+const COMPACT_DAY_MONTH = /^(\d{1,2})\.([A-Za-zÄÖÜäöüß]+)$/;
+
+/** Skip whitespace leftwards from `end`, returning the index after the previous non-space char. */
+function skipTrailingSpaces(text: string, end: number): number {
+  let i = end;
+  while (i > 0 && isWhitespaceChar(text.charAt(i - 1))) i--;
+  return i;
+}
+
+/** Read one whitespace-delimited token ending at or before `end`, walking right-to-left. */
+function readTrailingWord(
+  text: string,
+  end: number,
+): { readonly end: number; readonly start: number; readonly word: string } | undefined {
+  const wordEnd = skipTrailingSpaces(text, end);
+  if (wordEnd === 0) return;
+  let start = wordEnd;
+  while (start > 0 && !isWhitespaceChar(text.charAt(start - 1))) start--;
+  return { end: wordEnd, start, word: text.slice(start, wordEnd) };
+}
+
+/** Read a dotted 1–2 digit token (`"19."`, `"12."`) ending at or before `end`. */
+function readTrailingDottedNumber(
+  text: string,
+  end: number,
+): { readonly digits: string; readonly start: number; readonly word: string } | undefined {
+  const tok = readTrailingWord(text, end);
+  const match = tok === undefined || tok.word.length > 3 ? null : DOTTED_NUMBER.exec(tok.word);
+  return tok !== undefined && match?.[1] !== undefined
+    ? { digits: match[1], start: tok.start, word: tok.word }
+    : undefined;
+}
+
+interface TrailingDate {
+  readonly citedDate: string;
+  readonly dateStart: number;
+  readonly day: string;
+  readonly month: string;
+  readonly year: string;
+}
+
+/** Read a trailing German or numeric decision date right-to-left; undefined if none ends `cite`. */
+function readTrailingDate(cite: string): TrailingDate | undefined {
+  const last = readTrailingWord(cite, cite.length);
+  if (last === undefined || last.word.length > 10) return;
+
+  const numeric = NUMERIC_DATE_WORD.exec(last.word);
+  if (numeric?.[1] !== undefined && numeric[2] !== undefined && numeric[3] !== undefined) {
+    return {
+      citedDate: last.word,
+      dateStart: last.start,
+      day: numeric[1],
+      month: numeric[2],
+      year: numeric[3],
+    };
+  }
+
+  if (last.word.length !== 4 || !FOUR_DIGIT_YEAR.test(last.word)) return;
+  const year = last.word;
+  const prev = readTrailingWord(cite, last.start);
+  if (prev === undefined || prev.word.length > 12) return;
+
+  const namedMonth = GERMAN_MONTHS.get(prev.word.toLowerCase());
+  if (namedMonth !== undefined) {
+    const dayTok = readTrailingDottedNumber(cite, prev.start);
+    if (dayTok === undefined) return;
+    return {
+      citedDate: `${dayTok.word} ${prev.word} ${year}`,
+      dateStart: dayTok.start,
+      day: dayTok.digits,
+      month: namedMonth,
+      year,
+    };
+  }
+
+  const compact = COMPACT_DAY_MONTH.exec(prev.word);
+  const compactMonth =
+    compact?.[2] === undefined ? undefined : GERMAN_MONTHS.get(compact[2].toLowerCase());
+  if (compact?.[1] !== undefined && compactMonth !== undefined) {
+    return {
+      citedDate: `${prev.word} ${year}`,
+      dateStart: prev.start,
+      day: compact[1],
+      month: compactMonth,
+      year,
+    };
+  }
+
+  const monthMatch = prev.word.length <= 3 ? DOTTED_NUMBER.exec(prev.word) : null;
+  if (monthMatch?.[1] === undefined) return;
+  const dayTok = readTrailingDottedNumber(cite, prev.start);
+  if (dayTok === undefined) return;
+  return {
+    citedDate: `${dayTok.word} ${prev.word} ${year}`,
+    dateStart: dayTok.start,
+    day: dayTok.digits,
+    month: monthMatch[1],
+    year,
+  };
+}
+
+/** VwGH decision kind marker in a headnote cite: E (Erkenntnis) or B (Beschluss). */
+type VwghDecisionKind = 'B' | 'E';
+
+/**
+ * A VwGH cite read at its trailing `E|B [VS] <date>` marker (#118): the bare Geschäftszahl, the
+ * cited decision kind (`E`/`B`), and either the validated ISO date (`YYYY-MM-DD`) or the
+ * impossible calendar date as cited (`31. Februar 2007`, `29.02.2007`).
+ */
+type VwghDecisionDate =
+  | {
+      readonly caseNumber: string;
+      readonly date: string;
+      readonly kind: VwghDecisionKind;
+      readonly status: 'valid';
+    }
+  | {
+      readonly caseNumber: string;
+      readonly citedDate: string;
+      readonly status: 'invalid_date';
+    };
+
+/**
+ * Split a VwGH cite (after `readVwghTail` has stripped any trailing RS ordinal or Rz/Rn
+ * paragraph) at its trailing `E|B [VS] <date>` marker. Parses right-to-left in linear time with
+ * no regex backtracking: `<d>. <Monat> <yyyy>` (all 12 German months, Austrian and ASCII
+ * spellings included), compact `<d>.<Monat> <yyyy>`, or numeric `<d>.<m>.<yyyy>` (and spaced
+ * `<d>. <m>. <yyyy>`). Undefined when no `E|B [VS] <date>` suffix ends the cite or no
+ * Geschäftszahl precedes it.
+ */
+function readVwghDecisionDate(cite: string): VwghDecisionDate | undefined {
+  const parsedDate = readTrailingDate(cite);
+  if (parsedDate === undefined) return;
+
+  const beforeDate = readTrailingWord(cite, parsedDate.dateStart);
+  if (beforeDate === undefined || beforeDate.word.length > 2) return;
+  const kindTok =
+    beforeDate.word.toUpperCase() === 'VS' ? readTrailingWord(cite, beforeDate.start) : beforeDate;
+  if (kindTok === undefined || kindTok.word.length !== 1) return;
+  const kindUpper = kindTok.word.toUpperCase();
+  if (kindUpper !== 'E' && kindUpper !== 'B') return;
+  const kind: VwghDecisionKind = kindUpper;
+
+  let caseEnd = skipTrailingSpaces(cite, kindTok.start);
+  if (caseEnd > 0 && cite.charAt(caseEnd - 1) === ',') {
+    caseEnd = skipTrailingSpaces(cite, caseEnd - 1);
+  }
+  if (caseEnd === 0) return;
+  const caseNumber = cite.slice(0, caseEnd);
+
+  const iso = `${parsedDate.year}-${parsedDate.month.padStart(2, '0')}-${parsedDate.day.padStart(2, '0')}`;
+  if (!isRealCalendarDate(iso)) {
+    return { caseNumber, citedDate: parsedDate.citedDate, status: 'invalid_date' };
+  }
+  return { caseNumber, date: iso, kind, status: 'valid' };
+}
+
+/**
+ * True when a VwGH hit's `decisionKind` (`Entscheidungsart`) does not contradict the cited `E`
+ * (Erkenntnis / ErkenntnisVS) or `B` (Beschluss / BeschlussVS) marker. An absent `decisionKind`
+ * does not contradict either.
+ */
+function matchesVwghKind(cited: VwghDecisionKind, actual: string | undefined): boolean {
+  if (actual === undefined) return true;
+  const normalized = actual.toLowerCase();
+  return cited === 'E'
+    ? normalized === 'erkenntnis' || normalized === 'erkenntnisvs'
+    : normalized === 'beschluss' || normalized === 'beschlussvs';
+}
+
+/** Human-readable name for a cited VwGH decision kind marker. */
+function vwghKindName(kind: VwghDecisionKind): string {
+  return kind === 'E' ? 'Erkenntnis' : 'Beschluss';
+}
+
+/**
+ * Distinct `(decisionDate, decisionKind)` descriptions across VwGH hits, in hit order. When hits
+ * on the same date include one carrying `decisionKind` and one omitting it, the untagged entry is
+ * suppressed so one decision is never listed twice.
+ */
+function distinctVwghDecisions(hits: readonly RisHit[]): string[] {
+  const kindsByDate = new Map<string, Set<string>>();
+  for (const { metadata } of hits) {
+    if (metadata.controller !== 'Judikatur' || metadata.decisionDate === undefined) continue;
+    let kinds = kindsByDate.get(metadata.decisionDate);
+    if (kinds === undefined) {
+      kinds = new Set<string>();
+      kindsByDate.set(metadata.decisionDate, kinds);
+    }
+    if (metadata.decisionKind !== undefined) kinds.add(metadata.decisionKind);
+  }
+  const descriptions: string[] = [];
+  for (const [date, kinds] of kindsByDate) {
+    if (kinds.size === 0) {
+      descriptions.push(date);
+    } else {
+      for (const kind of kinds) descriptions.push(`${kind} on ${date}`);
+    }
+  }
+  return descriptions;
+}
+
+/** Distinct `decisionKind` values across date-matched VwGH hits, in hit order. */
+function distinctVwghKinds(hits: readonly RisHit[]): string[] {
+  const kinds = new Set<string>();
+  for (const { metadata } of hits) {
+    if (metadata.controller === 'Judikatur' && metadata.decisionKind !== undefined) {
+      kinds.add(metadata.decisionKind);
+    }
+  }
+  return [...kinds];
 }
 
 /* ------------------------------------------------------------------------------------ */
@@ -1462,7 +1764,7 @@ function classify(input: string, courtHint: RisCourtCode | undefined): CitationK
     GAZETTE_PREFIX.test(input) &&
     (version === null ||
       GAZETTE_PREFIX.test(law) ||
-      readGazetteNumber(law) !== null ||
+      readGazetteNumber(rewriteYearBeforeNr(law)) !== null ||
       citesAmendingActArtikel(input))
   ) {
     return 'gazette';
@@ -1586,12 +1888,50 @@ function rechtssatzGuidance(number: string): string {
  * Rechtssätze carry, ascending, and the listing of them — or, for a decision RIS holds no
  * Rechtssatz of, that it has none, and the cite that resolves its text.
  */
-function ordinalGuidance(caseNumber: string, ordinal: string, ordinals: readonly string[]): string {
+function ordinalGuidance(
+  caseNumber: string,
+  ordinal: string,
+  ordinals: readonly string[],
+  decisionDate?: string,
+): string {
+  const dated = decisionDate === undefined ? '' : ` (${decisionDate})`;
   if (ordinals.length === 0) {
-    return `VwGH decision '${caseNumber}' has no Rechtssatz in RIS, so there is no RS ${ordinal} to resolve. Verify the Geschäftszahl against the cite, or cite '${caseNumber}' alone for its decision text.`;
+    return `VwGH decision '${caseNumber}'${dated} has no Rechtssatz in RIS, so there is no RS ${ordinal} to resolve. Verify the Geschäftszahl against the cite, or cite '${caseNumber}' alone for its decision text.`;
   }
   const carried = [...new Set(ordinals)].sort((a, b) => Number(a) - Number(b));
-  return `No Rechtssatz RS ${ordinal} in VwGH decision '${caseNumber}' — its Rechtssätze by rechtssatz_ordinal are ${joinCites(carried.map((n) => `RS ${n}`))}. Verify the ordinal against the cite; list them with ris_search_case_law court: vwgh, case_number: ${JSON.stringify(caseNumber)}, decision_type: headnote.`;
+  const dateFilters =
+    decisionDate === undefined
+      ? ''
+      : `, decided_from: ${JSON.stringify(decisionDate)}, decided_to: ${JSON.stringify(decisionDate)}`;
+  return `No Rechtssatz RS ${ordinal} in VwGH decision '${caseNumber}'${dated} — its Rechtssätze by rechtssatz_ordinal are ${joinCites(carried.map((n) => `RS ${n}`))}. Verify the ordinal against the cite; list them with ris_search_case_law court: vwgh, case_number: ${JSON.stringify(caseNumber)}${dateFilters}, decision_type: headnote.`;
+}
+
+/** Guidance for a VwGH cite carrying an impossible calendar date — decided offline, 0 RIS calls. */
+function invalidDecisionDateGuidance(caseNumber: string, citedDate: string): string {
+  return `Cannot resolve '${caseNumber}' for ${citedDate} — no such calendar date, so RIS was not queried. Check the day against the month and year, or cite '${caseNumber}' alone to resolve by Geschäftszahl.`;
+}
+
+/** Guidance when RIS holds the VwGH Geschäftszahl, but no decision on the cited date. */
+function vwghDateMismatchGuidance(
+  caseNumber: string,
+  citedDate: string,
+  actualDecisions: readonly string[],
+): string {
+  const recipe = `All matches: ris_search_case_law court: vwgh, case_number: ${JSON.stringify(caseNumber)}.`;
+  if (actualDecisions.length === 0) {
+    return `No decision for '${caseNumber}' on ${citedDate} — RIS holds no decision date on the matched documents for '${caseNumber}', so the cited date could not be verified. Cite '${caseNumber}' alone to resolve by Geschäftszahl. ${recipe}`;
+  }
+  return `No decision for '${caseNumber}' on ${citedDate} — Geschäftszahl "${caseNumber}" matched ${joinCites(actualDecisions)}. Verify the date against the cite, or cite '${caseNumber}' alone. ${recipe}`;
+}
+
+/** Guidance when RIS holds a VwGH decision on the cited date, but under another decision kind. */
+function vwghKindMismatchGuidance(
+  caseNumber: string,
+  citedKind: VwghDecisionKind,
+  citedDate: string,
+  actualKinds: readonly string[],
+): string {
+  return `No ${vwghKindName(citedKind)} (${citedKind}) for '${caseNumber}' on ${citedDate} — Geschäftszahl "${caseNumber}" matched ${joinCites(actualKinds)} on ${citedDate}. Verify the decision kind (E Erkenntnis, B Beschluss) against the cite, or cite '${caseNumber}' alone. All matches: ris_search_case_law court: vwgh, case_number: ${JSON.stringify(caseNumber)}.`;
 }
 
 /**
@@ -1723,7 +2063,7 @@ function othersPhrase(others: readonly string[] | undefined): string {
  * a corrected citation or a date browse, not a different filter.
  */
 function gazetteFormatGuidance(citation: string): string {
-  return `Could not read a gazette number from '${citation}'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.`;
+  return `Could not read a gazette number from '${citation}'. A gazette citation needs a number and a year — 'BGBl. I Nr. 165/1999', 'BGBl. I 1999 Nr. 165', 'BGBl. Nr. 194/1961', 'RGBl. Nr. 189/1902', or 'LGBl. Nr. 61/2026' with a state hint. Formats: ris_list_reference topic citation_formats. To search without a number, browse with ris_search_gazette published_from/published_to.`;
 }
 
 /**
@@ -2324,13 +2664,13 @@ function todayInAustria(): string {
 export const risLookupCitation = tool('ris_lookup_citation', {
   title: 'Resolve Austrian Legal Citation',
   description:
-    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG"), abbreviation-first ("DSG §1", "EMRK Art8", the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24", or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions (Abs, Z, lit, "(1)"), the version a law is cited in ("ABGB idF 2. ErwSchG §254", "ABGB aF §140"), and a terminal ";" dropped, and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law, or a Bundesland with a state hint, as in force today or on in_force_as_of, while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search; a gazette citation ("BGBl. I Nr. 165/1999", year-first "BGBl I 2018/24", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a VwGH Geschäftszahl followed by a Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7", "Ra 2022/08/0132, Rechtssatz 3") resolves to that decision’s headnote whose rechtssatz_ordinal it names, not the one whose ECLI ends in that number (a separate sequence), and a paragraph number after one ("Ra 2022/04/0049, Rz 31", "Rn 99") is not searched, the decision text resolving; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a case number resolves to the decision text, then to a Rechtssatz that decision leads; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
+    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG"), abbreviation-first ("DSG §1", "EMRK Art8", the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24", or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions (Abs, Z, lit, "(1)"), the version a law is cited in ("ABGB idF 2. ErwSchG §254", "ABGB aF §140"), and a terminal ";" dropped, and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law, or a Bundesland with a state hint, as in force today or on in_force_as_of, while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search; a gazette citation ("BGBl. I Nr. 165/1999", year-first "BGBl I 2018/24", year-before-Nr. "BGBl. I 1999 Nr. 165" / "RGBl. 1916 Nr. 427", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a VwGH Geschäftszahl may carry a trailing E or B decision kind (optional VS) plus German or numeric date ("2006/08/0319 E 19. Dezember 2007", "Ra 2021/03/0328 E VS 27. Juni 2022 RS 3", "Ra 2023/21/0101 B 09.02.2026") — impossible calendar dates return found: false offline without a search, while valid dates search the bare Geschäftszahl in one request and filter by decision_date and E/B kind (Erkenntnis/ErkenntnisVS, Beschluss/BeschlussVS) before ranking or RS-ordinal selection, returning found: false naming RIS’s actual date(s) and kind(s) on mismatch — and/or a trailing Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7", "Ra 2022/08/0132, Rechtssatz 3") that resolves to that decision’s headnote whose rechtssatz_ordinal it names, not the one whose ECLI ends in that number (a separate sequence), or a paragraph number ("Ra 2022/04/0049, Rz 31", "Rn 99") that is not searched, the decision text resolving; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a case number resolves to the decision text, then to a Rechtssatz that decision leads; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     citation: z
       .string()
       .describe(
-        'The legal citation to resolve, e.g. "§ 6 DSG" or "DSG §1", "Art 10 B-VG", "BGBl. I Nr. 165/1999" or "BGBl I 2018/24", "Ro 2026/03/0016" or "VfGH G 13/2025", "Ra 2023/21/0160 RS 3", "ECLI:AT:VFGH:2026:G13.2025", "RS0022961", "VfSlg 19.632/2012", or an RIS ELI link like "https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618".',
+        'The legal citation to resolve, e.g. "§ 6 DSG" or "DSG §1", "Art 10 B-VG", "BGBl. I Nr. 165/1999", "BGBl I 2018/24", or "RGBl. 1916 Nr. 427", "Ro 2026/03/0016" or "VfGH G 13/2025", "Ra 2023/21/0160 RS 3", "2006/08/0319 E 19. Dezember 2007 RS 2", "ECLI:AT:VFGH:2026:G13.2025", "RS0022961", "VfSlg 19.632/2012", or an RIS ELI link like "https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618".',
       ),
     kind: z
       .enum(['auto', 'norm', 'gazette', 'case_number', 'collection_number'])
@@ -2971,20 +3311,36 @@ export const risLookupCitation = tool('ris_lookup_citation', {
       return { found: false, kind: 'case_number', guidance: undetectedCourtGuidance(cited) };
     }
     /*
-     * A VwGH number can carry what a citer writes after it (#113): a Rechtssatz ordinal ("RS 3"),
-     * naming one headnote of that decision, or a paragraph number of its text ("Rz 31"), which no
-     * search reaches. Either is read off the end and the number before it is searched; another
-     * court's number is searched as given.
+     * A VwGH number can carry what a citer writes after it (#113, #118): a Rechtssatz ordinal
+     * ("RS 3") or paragraph number ("Rz 31") at the very end, and before that a decision kind
+     * (`E`/`B`, optional `VS`) plus date ("2006/08/0319 E 19. Dezember 2007 RS 2", "Ra 2023/21/0101
+     * B 09.02.2026"). Both are stripped off the end so the bare Geschäftszahl is searched in one
+     * request; another court's number is searched as given.
      */
-    const tail =
-      candidates.length === 1 && candidates[0] === 'vwgh' ? readVwghTail(cited) : undefined;
-    const caseNumber = tail?.caseNumber ?? cited;
-    if (tail?.kind === 'ordinal') {
+    const isVwgh = candidates.length === 1 && candidates[0] === 'vwgh';
+    const tail = isVwgh ? readVwghTail(cited) : undefined;
+    const beforeTail = tail?.caseNumber ?? cited;
+    const decisionDate = isVwgh ? readVwghDecisionDate(beforeTail) : undefined;
+    if (decisionDate?.status === 'invalid_date') {
+      return {
+        found: false,
+        kind: 'case_number',
+        guidance: invalidDecisionDateGuidance(decisionDate.caseNumber, decisionDate.citedDate),
+      };
+    }
+    const caseNumber = decisionDate?.caseNumber ?? beforeTail;
+    const paragraphPhrase =
+      tail?.kind === 'paragraph'
+        ? ` The paragraph number ${tail.paragraph} was not searched: it points inside the decision text, not to a document of its own.`
+        : '';
+    if (tail?.kind === 'ordinal' || decisionDate !== undefined) {
       /*
-       * The ordinal names one Rechtssatz of the decision — one the decision leads, whose
-       * Rechtssatznummer is the ordinal. The ECLI's last number runs another sequence and RIS
-       * order is no contract, so neither stands in; Vwgh ignores a Rechtssatznummer parameter, so
-       * the pick is local, and it names one document.
+       * Search the bare Geschäftszahl in one request (no upstream date filter). When a date and
+       * `E`/`B` kind were cited, narrow candidates by `decision_date` and `decision_kind` before
+       * ranking or RS-ordinal selection so multi-decision Geschäftszahlen (`Ro 2019/22/0010`)
+       * resolve the cited decision and headnote. For an ordinal, pick the Rechtssatz the decision
+       * leads whose `Rechtssatznummer` is the ordinal (the ECLI runs a separate sequence and Vwgh
+       * ignores a Rechtssatznummer parameter), returning one document with no alternatives_count.
        */
       const result = await runSearch(() =>
         getRisService().searchCaseLaw(
@@ -2995,40 +3351,112 @@ export const risLookupCitation = tool('ris_lookup_citation', {
       );
       const rank = caseLawRank(caseNumber);
       const own = result === null ? [] : result.hits.filter((hit) => rank(hit) < 2);
-      if (result === null || own.length === 0) {
+      const pool = tail?.kind === 'ordinal' ? own : own.length > 0 ? own : (result?.hits ?? []);
+      if (result === null || pool.length === 0) {
         return {
           found: false,
           kind: 'case_number',
           guidance: caseGuidance(caseNumber, candidates),
         };
       }
-      const headnotes = own.flatMap((hit) =>
-        hit.metadata.controller === 'Judikatur' &&
-        hit.metadata.decisionDocumentType === 'Rechtssatz' &&
-        hit.metadata.rechtssatzOrdinal !== undefined
-          ? [{ hit, ordinal: hit.metadata.rechtssatzOrdinal }]
-          : [],
-      );
-      const wanted = Number(tail.ordinal);
-      const picked = headnotes.find(({ ordinal }) => Number(ordinal) === wanted);
-      if (picked === undefined) {
+      let eligible = pool;
+      if (decisionDate !== undefined) {
+        const dateMatched = pool.filter(
+          (hit) =>
+            hit.metadata.controller === 'Judikatur' &&
+            hit.metadata.decisionDate === decisionDate.date,
+        );
+        if (dateMatched.length === 0) {
+          return {
+            found: false,
+            kind: 'case_number',
+            guidance: vwghDateMismatchGuidance(
+              caseNumber,
+              decisionDate.date,
+              distinctVwghDecisions(pool),
+            ),
+          };
+        }
+        eligible = dateMatched.filter(
+          (hit) =>
+            hit.metadata.controller === 'Judikatur' &&
+            matchesVwghKind(decisionDate.kind, hit.metadata.decisionKind),
+        );
+        if (eligible.length === 0) {
+          return {
+            found: false,
+            kind: 'case_number',
+            guidance: vwghKindMismatchGuidance(
+              caseNumber,
+              decisionDate.kind,
+              decisionDate.date,
+              distinctVwghKinds(dateMatched),
+            ),
+          };
+        }
+      }
+      const application = courtApplication('vwgh');
+      const decisionPhrase =
+        decisionDate === undefined
+          ? ''
+          : `, matched to ${vwghKindName(decisionDate.kind)} on ${decisionDate.date}`;
+      if (tail?.kind === 'ordinal') {
+        const headnotes = eligible.flatMap((hit) =>
+          hit.metadata.controller === 'Judikatur' &&
+          hit.metadata.decisionDocumentType === 'Rechtssatz' &&
+          hit.metadata.rechtssatzOrdinal !== undefined
+            ? [{ hit, ordinal: hit.metadata.rechtssatzOrdinal }]
+            : [],
+        );
+        const wanted = Number(tail.ordinal);
+        const picked = headnotes.find(({ ordinal }) => Number(ordinal) === wanted);
+        if (picked === undefined) {
+          return {
+            found: false,
+            kind: 'case_number',
+            guidance: ordinalGuidance(
+              caseNumber,
+              tail.ordinal,
+              headnotes.map(({ ordinal }) => ordinal),
+              decisionDate?.date,
+            ),
+          };
+        }
+        ctx.log.info('Citation resolved', { application, kind: route, total: result.total });
+        return {
+          found: true,
+          kind: 'case_number',
+          record: toCaseLawRecord(picked.hit, application),
+          resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${caseNumber}"${decisionPhrase}, then the Rechtssatz whose rechtssatz_ordinal is ${picked.ordinal}.`,
+        };
+      }
+      const hit = pickRanked(eligible, rank);
+      if (hit === undefined) {
         return {
           found: false,
           kind: 'case_number',
-          guidance: ordinalGuidance(
-            caseNumber,
-            tail.ordinal,
-            headnotes.map(({ ordinal }) => ordinal),
-          ),
+          guidance: caseGuidance(caseNumber, candidates),
         };
       }
-      const application = courtApplication('vwgh');
+      const excludedHits = result.hits.length - eligible.length;
+      const alternatives = matchesBeyondFirst(result.total - excludedHits);
+      const recipe = [
+        'court: vwgh',
+        `case_number: ${JSON.stringify(caseNumber)}`,
+        ...(decisionDate !== undefined
+          ? [
+              `decided_from: ${JSON.stringify(decisionDate.date)}`,
+              `decided_to: ${JSON.stringify(decisionDate.date)}`,
+            ]
+          : []),
+      ];
       ctx.log.info('Citation resolved', { application, kind: route, total: result.total });
       return {
         found: true,
         kind: 'case_number',
-        record: toCaseLawRecord(picked.hit, application),
-        resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${caseNumber}", then the Rechtssatz whose rechtssatz_ordinal is ${picked.ordinal}.`,
+        record: toCaseLawRecord(hit, application),
+        resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${caseNumber}"${decisionPhrase}.${paragraphPhrase}${alternativesRecipe(alternatives, 'ris_search_case_law', recipe)}`,
+        ...(alternatives !== undefined && { alternatives_count: alternatives }),
       };
     }
     let resolved:
@@ -3054,10 +3482,6 @@ export const risLookupCitation = tool('ris_lookup_citation', {
     }
     const application = courtApplication(resolved.court);
     const alternatives = matchesBeyondFirst(resolved.total);
-    const paragraphPhrase =
-      tail?.kind === 'paragraph'
-        ? ` The paragraph number ${tail.paragraph} was not searched: it points inside the decision text, not to a document of its own.`
-        : '';
     ctx.log.info('Citation resolved', { application, kind: route, total: resolved.total });
     return {
       found: true,
