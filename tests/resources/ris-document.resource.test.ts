@@ -426,6 +426,61 @@ describe('risDocumentResource — overflow degradation', () => {
     expect(result).not.toContain('Part 1 of 3');
   });
 
+  // Oversized §/Artikel/Anlage sections expand on the resource surface identically to the tool,
+  // disclosing split headings and Part n of N cuts in its notice (#121).
+  it('splits an oversized section by its own headings and parts, disclosing the split in the notice', async () => {
+    serveRendition(
+      readFileSync(
+        new URL('../fixtures/ris/document-bgblauth-2012-i-51.html', import.meta.url),
+        'utf8',
+      ),
+    );
+    const result = await readDocument('BgblAuth', 'BGBLA_2012_I_51');
+
+    const lines = result.split('\n');
+    expect(lines[0]).toBe('**15 sections** (retrieve by name):');
+    expect(lines[1]).toMatch(/^- `Artikel 1 — Vorspann` — \d+ bytes$/u);
+    expect(lines[2]).toMatch(
+      /^- `Artikel 1 — Änderung des Bundes-Verfassungsgesetzes` — \d+ bytes$/u,
+    );
+    expect(lines[3]).toMatch(/^- `Artikel 1 — „B\. Ordentliche Gerichtsbarkeit“` — \d+ bytes$/u);
+    expect(lines[4]).toMatch(
+      /^- `Artikel 1 — „B\. Verfassungsgerichtsbarkeit“ \(Part 1 of 2\)` — \d+ bytes$/u,
+    );
+    expect(lines[5]).toMatch(
+      /^- `Artikel 1 — „B\. Verfassungsgerichtsbarkeit“ \(Part 2 of 2\)` — \d+ bytes$/u,
+    );
+    expect(lines[6]).toBe('- `Artikel 9` — 6133 bytes');
+    expect(result).toContain('split by their own headings');
+    expect(result).toContain('(Part n of N)');
+    expect(result).toContain('ris_get_document');
+  });
+
+  it('discloses direct Part n of N cuts on a resource outline with no unquoted inner headings', async () => {
+    const lines = 'Der Beschwerdeführer brachte vor.\n'.repeat(1_500);
+    serveRendition(`<h2>Artikel 1</h2><p>Kurz</p><h2>Artikel 2</h2><p>${lines}</p>`);
+    const result = await readDocument('BgblAuth', 'BGBLA_2025_I_100');
+
+    expect(result).toContain('- `Artikel 2 (Part 1 of 2)` — ');
+    expect(result).toContain('- `Artikel 2 (Part 2 of 2)` — ');
+    expect(result).toContain('cut at line breaks into "<section> (Part n of N)"');
+    expect(result).not.toContain('split by their own headings');
+  });
+
+  it('keeps an unsplit section outline notice unchanged on the resource surface', async () => {
+    const body = (n: number) => `<p>${`xSECTIONx${n}x `.repeat(1000)}</p>`;
+    const html = Array.from(
+      { length: 6 },
+      (_, i) => `<h2>Artikel ${i + 1}</h2>${body(i + 1)}`,
+    ).join('\n');
+    serveRendition(html);
+    const result = await readDocument('BrKons', 'NOR40262691');
+
+    expect(result).toContain('**6 sections** (retrieve by name):');
+    expect(result).not.toContain('split by their own headings');
+    expect(result).not.toContain('(Part n of N)');
+  });
+
   it('returns markdown text in full for a document under the budget', async () => {
     fetchDocumentContent.mockResolvedValue({
       text: '<p>Kurzer <b>Text</b></p>',

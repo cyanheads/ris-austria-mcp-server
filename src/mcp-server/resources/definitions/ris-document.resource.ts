@@ -7,10 +7,12 @@
  * with a note naming the PDF; metadata-only applications, and a PDF whose text cannot be
  * extracted, return a short note pointing at the usable artifact instead of text — or, for the
  * image-only rendition, its image links followed by that note. Oversized text degrades to the
- * same outline the tool emits — §/Artikel/Anlage sections; where the rendition is not divided
- * into such sections, its own headings in document order; with fewer than two headings, `Part n of N`
- * byte windows — plus a note pointing at ris_get_document (which carries the sections selector
- * this bare-string resource cannot). Backed by the shared renderDocument helper from the tool
+ * same outline the tool emits — §/Artikel/Anlage sections (any section over the 40,000-byte
+ * budget split by its own unquoted inner headings into `<section> — <heading>` sub-entries or
+ * into `<section> (Part n of N)` byte windows); where the rendition is not divided into such
+ * sections, its own headings in document order; with fewer than two headings, `Part n of N` byte
+ * windows — plus a note pointing at ris_get_document (which carries the sections selector this
+ * bare-string resource cannot). Backed by the shared renderDocument helper from the tool
  * definition.
  * @module mcp-server/resources/definitions/ris-document
  */
@@ -27,6 +29,7 @@ import {
   outlineDocument,
   renderDocument,
   renderOutlineSections,
+  sectionSplitDisclosure,
 } from '@/mcp-server/tools/definitions/ris-get-document.tool.js';
 import { RIS_APPLICATIONS } from '@/services/ris/reference/index.js';
 
@@ -132,7 +135,7 @@ export const risDocumentResource = resource('ris://document/{application}/{docum
         case 'heading':
           return `Document too large to inline${size}. It is not divided into §/Artikel/Anlage sections, so it is listed as ${headingRosterLayout(addressable)}. Use the ris_get_document tool with sections:[…] to retrieve entries — e.g. ${exampleSectionNames(sections)}. This resource carries no selector.`;
         default:
-          return `Document too large to inline${size}. Use the ris_get_document tool with sections:[…] to retrieve specific sections — e.g. ${exampleSectionNames(sections)}. This resource carries no section selector.`;
+          return `Document too large to inline${size}.${sectionSplitDisclosure(sections)} Use the ris_get_document tool with sections:[…] to retrieve specific sections — e.g. ${exampleSectionNames(sections)}. This resource carries no section selector.`;
       }
     });
     // The note on what the text is follows it: where it was extracted from a PDF, or where an

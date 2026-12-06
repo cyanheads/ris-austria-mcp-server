@@ -31,6 +31,7 @@ import {
   addressableSections,
   layoutLabelledItem,
   OUTLINE_BUDGET_BYTES,
+  outlineDocument,
   parseDocumentUrl,
   quotedHeadings,
   resolveOrdinalEscapes,
@@ -2343,7 +2344,9 @@ describe('risGetDocument — overflow (outline + selective retrieval)', () => {
     expect(result.text).toBeUndefined();
     expect(result.byte_size).toBeGreaterThan(OUTLINE_BUDGET_BYTES);
     expect(result.sections?.length).toBeGreaterThanOrEqual(2);
-    expect(result.sections?.map((section) => section.name)).toContain('Artikel 1');
+    // Each ~48 KB Artikel exceeds OUTLINE_BUDGET_BYTES with no inner headings, so it is cut into
+    // (Part n of N) entries grouped in document order within each top-level Artikel.
+    expect(result.sections?.map((section) => section.name)).toContain('Artikel 1 (Part 1 of 3)');
     // Sections come largest-first with a positive byte size.
     expect(result.sections?.every((section) => section.bytes > 0)).toBe(true);
     // The content URLs for the whole artifact stay on the outline arm.
@@ -2352,11 +2355,12 @@ describe('risGetDocument — overflow (outline + selective retrieval)', () => {
     const notice = getEnrichment(ctx).notice as string;
     expect(notice).toContain('ris_get_document');
     expect(notice).toContain('sections');
+    expect(notice).toContain('cut at line breaks into "<section> (Part n of N)"');
 
     // format() renders the outline arm (kind + section names/sizes) for content[] clients.
     const text = (risGetDocument.format!(result)[0] as { type: 'text'; text: string }).text;
     expect(text).toContain('outline');
-    expect(text).toContain('Artikel 1');
+    expect(text).toContain('Artikel 1 (Part 1 of 3)');
     expect(text).toContain('truncated');
   });
 
@@ -2583,24 +2587,41 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
   const B_VG_NOVELLE = { document_number: 'BGBLA_2012_I_51', application: 'BgblAuth' };
   const DSG_NOVELLE = { document_number: 'BGBLA_2018_I_24', application: 'BgblAuth' };
   const WIEN_NOVELLE = { document_number: 'LGBLA_WI_20261109_40', application: 'LgblAuth' };
-  const B_VG_ARTICLES = ['Präambel', ...Array.from({ length: 10 }, (_, i) => `Artikel ${i + 1}`)];
+  const B_VG_ARTIKEL_1_SUBS = [
+    'Artikel 1 — Vorspann',
+    'Artikel 1 — Änderung des Bundes-Verfassungsgesetzes',
+    'Artikel 1 — „B. Ordentliche Gerichtsbarkeit“',
+    'Artikel 1 — „B. Verfassungsgerichtsbarkeit“ (Part 1 of 2)',
+    'Artikel 1 — „B. Verfassungsgerichtsbarkeit“ (Part 2 of 2)',
+  ];
+  const B_VG_ENTRIES = [
+    'Präambel',
+    ...B_VG_ARTIKEL_1_SUBS,
+    ...Array.from({ length: 9 }, (_, i) => `Artikel ${i + 2}`),
+  ];
 
-  it('outlines BGBLA_2012_I_51 by its own ten articles', async () => {
-    const { result } = await callTool(B_VG_NOVELLE_HTML, B_VG_NOVELLE);
+  it('outlines BGBLA_2012_I_51 by its own ten articles, splitting oversized Artikel 1 by its unquoted inner headings', async () => {
+    const { ctx, result } = await callTool(B_VG_NOVELLE_HTML, B_VG_NOVELLE);
 
     expect(result.kind).toBe('outline');
     expect(result.byte_size).toBe(95_698);
     const sections = result.sections ?? [];
-    expect(sections.map((section) => section.name).toSorted()).toEqual(B_VG_ARTICLES.toSorted());
-    expect(sections.find((section) => section.name === 'Artikel 1')?.bytes).toBe(73_506);
+    expect(sections.map((section) => section.name).toSorted()).toEqual(B_VG_ENTRIES.toSorted());
+    // Artikel 1 (73,506 B) is the largest top-level section, so its five sub-entries lead in
+    // document order and sum to the exact unsplit byte count, none over 40,000 B.
+    expect(sections.slice(0, 5).map((section) => section.name)).toEqual(B_VG_ARTIKEL_1_SUBS);
+    expect(sections.slice(0, 5).reduce((sum, section) => sum + section.bytes, 0)).toBe(73_506);
+    expect(sections.every((section) => section.bytes <= OUTLINE_BUDGET_BYTES)).toBe(true);
     expect(sections.reduce((sum, section) => sum + section.bytes, 0)).toBe(95_698);
+    expect(getEnrichment(ctx).notice).toContain('split by their own headings');
+    expect(getEnrichment(ctx).notice).toContain('(Part n of N)');
     // Neither the B-VG articles it quotes nor the §§ quoted in Artikel 6 and 9 are entries.
     for (const quoted of ['Artikel 129', 'Artikel 136', 'Artikel 6 § 1a', 'Artikel 9 § 80']) {
       expect(sections.map((section) => section.name)).not.toContain(quoted);
     }
   });
 
-  it('returns the whole of Artikel 1, up to the heading of Artikel 2', async () => {
+  it('returns the whole of Artikel 1 via parent-name compatibility, up to the heading of Artikel 2', async () => {
     const { ctx, result } = await callTool(B_VG_NOVELLE_HTML, {
       ...B_VG_NOVELLE,
       sections: ['Artikel 1'],
@@ -2608,7 +2629,9 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
 
     expect(result.kind).toBe('full');
     expect(result.byte_size).toBe(73_506);
-    expect(getEnrichment(ctx).notice).toBeUndefined();
+    expect(getEnrichment(ctx).notice).toBe(
+      `"Artikel 1" (split into ${B_VG_ARTIKEL_1_SUBS.map((name) => `"${name}"`).join(', ')}): a section over the ${OUTLINE_BUDGET_BYTES}-byte budget, split in this document’s outline, so it returns the full unsplit section. Select individual sub-entries in parentheses for smaller pieces.`,
+    );
     const text = result.text as string;
     expect(text.startsWith('## Artikel 1')).toBe(true);
     // Items 61 onward and the quoted Anlage used to fall under a quoted Artikel 136.
@@ -2681,9 +2704,9 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
     serveRendition(B_VG_NOVELLE_HTML);
     const result = await runToolContract(risGetDocument, B_VG_NOVELLE);
     const { sections } = result.structuredContent as { sections: { name: string }[] };
-    expect(sections.map((section) => section.name).toSorted()).toEqual(B_VG_ARTICLES.toSorted());
+    expect(sections.map((section) => section.name).toSorted()).toEqual(B_VG_ENTRIES.toSorted());
     const text = readCommonMark(contentText(result));
-    for (const name of B_VG_ARTICLES) expect(text).toContain(name);
+    for (const name of B_VG_ENTRIES) expect(text).toContain(name);
     expect(text).not.toContain('Artikel 129');
   });
 
@@ -2704,16 +2727,17 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
    * entry quoting it. Equal sizes are the same bytes. A smaller size is the same text cut at the
    * “ closing its quotation, where 0.6.1 ran on into the items after it.
    */
+  const B_VG_ORDENTLICHE = 'Artikel 1 — „B. Ordentliche Gerichtsbarkeit“';
   it.each([
-    ['BGBLA_2012_I_51', 'Artikel 129', 13_198, 13_471, 276, 276, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 130', 13_471, 15_564, 2_129, 2_129, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 131', 15_564, 18_305, 2_796, 2_796, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 132', 18_305, 19_696, 1_404, 1_404, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 133', 19_696, 22_347, 2_676, 2_676, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 134', 22_347, 26_448, 4_179, 4_179, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 135', 26_448, 29_051, 2_630, 2_630, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 135a', 29_051, 29_716, 674, 674, 'Artikel 1'],
-    ['BGBLA_2012_I_51', 'Artikel 136', 29_716, 72_599, 44_109, 1_222, 'Artikel 1'],
+    ['BGBLA_2012_I_51', 'Artikel 129', 13_198, 13_471, 276, 276, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 130', 13_471, 15_564, 2_129, 2_129, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 131', 15_564, 18_305, 2_796, 2_796, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 132', 18_305, 19_696, 1_404, 1_404, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 133', 19_696, 22_347, 2_676, 2_676, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 134', 22_347, 26_448, 4_179, 4_179, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 135', 26_448, 29_051, 2_630, 2_630, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 135a', 29_051, 29_716, 674, 674, B_VG_ORDENTLICHE],
+    ['BGBLA_2012_I_51', 'Artikel 136', 29_716, 72_599, 44_109, 1_222, B_VG_ORDENTLICHE],
     ['BGBLA_2012_I_51', 'Artikel 6 § 1a', 81_983, 82_397, 429, 228, 'Artikel 6'],
     ['BGBLA_2012_I_51', 'Artikel 9 § 80', 89_963, 90_810, 883, 292, 'Artikel 9'],
     ['LGBLA_WI_20261109_40', 'Artikel I § 7g', 1_536, 4_740, 3_307, 1_350, 'Artikel I'],
@@ -2761,9 +2785,14 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
     expect(text).not.toContain('Dem § 10');
   });
 
-  // The act's own entries, as the outline lists them — largest first — whatever is selected.
+  // The act's own entries, as the outline lists them — top-level sections largest first, with
+  // oversized Artikel 1's sub-entries grouped in document order — whatever is selected.
   const B_VG_OUTLINE = [
-    ['Artikel 1', 73_506],
+    ['Artikel 1 — Vorspann', 40],
+    ['Artikel 1 — Änderung des Bundes-Verfassungsgesetzes', 5_639],
+    ['Artikel 1 — „B. Ordentliche Gerichtsbarkeit“', 26_216],
+    ['Artikel 1 — „B. Verfassungsgerichtsbarkeit“ (Part 1 of 2)', 20_849],
+    ['Artikel 1 — „B. Verfassungsgerichtsbarkeit“ (Part 2 of 2)', 20_762],
     ['Artikel 9', 6_133],
     ['Artikel 3', 5_069],
     ['Artikel 2', 2_744],
@@ -2841,7 +2870,8 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
     });
     expect(both.text).toBe(artikel1.text);
     expect(both.byte_size).toBe(73_506);
-    expect(getEnrichment(ctx).notice).toContain('"Artikel 129" (in "Artikel 1")');
+    expect(getEnrichment(ctx).notice).toContain(`"Artikel 129" (in "${B_VG_ORDENTLICHE}")`);
+    expect(getEnrichment(ctx).notice).toContain('"Artikel 1" (split into ');
 
     // Two former entries and an entry, requested out of order, come back in document order.
     const { result: ordered } = await callTool(B_VG_NOVELLE_HTML, {
@@ -2898,7 +2928,7 @@ describe('risGetDocument — headings quoted in an amending act (#103)', () => {
     };
     expect(kind).toBe('full');
     expect(text).toBe(passage);
-    expect(notice).toContain('"Artikel 135a" (in "Artikel 1")');
+    expect(notice).toContain(`"Artikel 135a" (in "${B_VG_ORDENTLICHE}")`);
     expect(result.content).toHaveLength(2);
     expect(contentText(result)).toContain(passage.trim());
     const trailer = result.content[1];
@@ -3542,6 +3572,11 @@ describe('addressableSections — a document’s own headings (#117)', () => {
       ['Zu Z 1', 'Zu Z 2'],
     ],
     [
+      'a heading with multiple blanks before „ opening a multi-line quotation stays quoted',
+      `# Zu Z 1\n##   „Notifizierung\nText.“\n${notes(24_000)}#   „Begriff“\n${notes(24_000)}`,
+      ['Zu Z 1', '„Begriff“'],
+    ],
+    [
       'a heading quoting a phrase that closes on its own line opens an entry',
       `# „Begriff“\n${notes(24_000)}# Zu Z 2\n${notes(24_000)}`,
       ['„Begriff“', 'Zu Z 2'],
@@ -3557,14 +3592,29 @@ describe('addressableSections — a document’s own headings (#117)', () => {
       ['Allgemeines', 'Kosten', 'Allgemeines [3]', 'Allgemeines [2]'],
     ],
     [
+      'a pre-existing suffixed heading that itself repeats numbers independently without colliding',
+      `# A\n${notes(10_000)}# A [2]\n${notes(10_000)}# A\n${notes(10_000)}# A [2]\n${notes(10_000)}`,
+      ['A', 'A [2]', 'A [3]', 'A [2] [2]'],
+    ],
+    [
+      'leading-zero and [1] headings never block [2] on a repeated base name',
+      `# A\n${notes(12_000)}# A [02]\n${notes(12_000)}# A [1]\n${notes(12_000)}# A\n${notes(12_000)}`,
+      ['A', 'A [02]', 'A [1]', 'A [2]'],
+    ],
+    [
       'a heading named Präambel after a preamble is numbered',
       `Vorspann\n# Präambel\n${notes(24_000)}# Zu Z 1\n${notes(24_000)}`,
       ['Präambel', 'Präambel [2]', 'Zu Z 1'],
     ],
     [
       'an empty heading opens no entry',
-      `# Zu Z 1\n${notes(24_000)}#\n##   \n## ##\nweiter\n# Zu Z 2\n${notes(24_000)}`,
+      `# Zu Z 1\n${notes(24_000)}#\n##   \n## \t ##\n## \u00A0\n## ##\nweiter\n# Zu Z 2\n${notes(24_000)}`,
       ['Zu Z 1', 'Zu Z 2'],
+    ],
+    [
+      'CRLF, CR, and Unicode line separators bound ATX headings identically to LF',
+      `# Zu Z 1\r\n#\r## ##\r\n${notes(24_000)}## Zu Z 2\u2028Text\u2029### Zu Z 3 ##\r\n${notes(24_000)}`,
+      ['Zu Z 1', 'Zu Z 2', 'Zu Z 3'],
     ],
     [
       'a closing # run is no part of the name',
@@ -3607,29 +3657,36 @@ describe('addressableSections — a document’s own headings (#117)', () => {
     expect(entries.map((entry) => entry.text).join('')).toBe(markdown);
   });
 
-  it('keeps a §/Artikel/Anlage roster where two such entries remain', () => {
+  it('keeps a §/Artikel/Anlage roster where two such entries remain, splitting oversized § 1 into parts', () => {
     const markdown = `## § 1\n${notes(24_000)}## Begründung\n${notes(24_000)}## § 2\n${notes(1_000)}`;
     expect(roster(markdown)).toEqual([
-      ['section', '§ 1'],
+      ['section', '§ 1 (Part 1 of 2)'],
+      ['section', '§ 1 (Part 2 of 2)'],
       ['section', '§ 2'],
     ]);
   });
 
-  // A consolidated treaty is often a preamble and one Anlage holding the whole text. 0.6.2 listed
-  // the two; outlined by its headings instead, `Anlage` would name the heading line alone
-  // (NOR40255368: 115,029 B → 11 B).
-  it('keeps one Anlage and its preamble as two sections, the Anlage whole', () => {
+  // A consolidated treaty is often a preamble and one Anlage holding the whole text. It stays a
+  // section roster (not a document-level heading roster where `Anlage` would become an 11 B stub),
+  // splits the oversized Anlage into its inner headings (folding the header-only prefix), and
+  // still resolves `Anlage` via parent-name compatibility (#117, #121).
+  it('keeps one Anlage and its preamble as a section roster, splitting oversized Anlage by its inner headings while resolving Anlage whole', () => {
     const markdown = `## Kurztitel\nAbkommen\n## Text\nPräambel\n## Anlage\n### Teil 1\n${notes(24_000)}### Teil 2\n${notes(24_000)}`;
     expect(roster(markdown)).toEqual([
       ['section', 'Präambel'],
-      ['section', 'Anlage'],
+      ['section', 'Anlage — Teil 1'],
+      ['section', 'Anlage — Teil 2'],
     ]);
     const selection = selectDocumentSections(markdown, ['Anlage'], 'markdown');
     expect(selection.text).toBe(markdown.slice(markdown.indexOf('## Anlage')));
+    expect(selection.split).toEqual([
+      { name: 'Anlage', entries: ['Anlage — Teil 1', 'Anlage — Teil 2'] },
+    ]);
     expect(selection.former).toEqual([]);
   });
 
-  // Characterization: the shapes the heading roster does not reach keep what they had.
+  // Characterization: the shapes the heading roster does not reach keep what they had, with
+  // oversized sections split into parts (#121).
   it.each([
     [
       'a single heading over the budget',
@@ -3650,10 +3707,11 @@ describe('addressableSections — a document’s own headings (#117)', () => {
       `Titel\n## § 1\n${notes(24_000)}## Begründung\n${notes(24_000)}`,
       [
         ['section', 'Präambel'],
-        ['section', '§ 1'],
+        ['section', '§ 1 (Part 1 of 2)'],
+        ['section', '§ 1 (Part 2 of 2)'],
       ],
     ],
-  ])('keeps %s as before', (_label, markdown, expected) => {
+  ])('keeps %s as expected', (_label, markdown, expected) => {
     expect(roster(markdown)).toEqual(expected);
   });
 
@@ -3661,6 +3719,321 @@ describe('addressableSections — a document’s own headings (#117)', () => {
     const markdown = `# Zu Z 1\n${notes(24_000)}# Zu Z 2\n${notes(24_000)}`;
     expect(addressableSections(markdown, 'html')).toEqual([]);
     expect(addressableSections(markdown, 'xml')).toEqual([]);
+  });
+});
+
+// Oversized §/Artikel/Anlage sections (> 40,000 B) expand in the roster by their own unquoted
+// inner headings or by byte windows, while segmentDocument stays pure and under-budget rosters
+// stay untouched (#121).
+describe('addressableSections & selectDocumentSections — oversized section splitting (#121)', () => {
+  const filler = (bytes: number) =>
+    'Die Bestimmung dient der Umsetzung.\n'.repeat(Math.ceil(bytes / 36));
+
+  // Characterization: an under-budget section roster keeps exact names, largest-first order, and
+  // unsplit notices.
+  it('leaves under-budget section rosters unchanged in names, order, and notices', async () => {
+    const html = [
+      '<h2>Artikel 1</h2><p>Kurz</p>',
+      `<h2>Artikel 2</h2><p>${'Satz mit Text. '.repeat(200)}</p>`,
+      '<h2>Artikel 3</h2><h3>Untertitel A</h3><p>Alpha</p><h3>Untertitel B</h3><p>Beta</p>',
+    ].join('\n');
+    const { ctx, result } = await callTool(html, {
+      document_number: 'NOR40262691',
+      application: 'BrKons',
+      sections: ['Artikel 99'],
+    });
+    expect(result.kind).toBe('outline');
+    expect(result.sections?.map((section) => section.name)).toEqual([
+      'Artikel 2',
+      'Artikel 3',
+      'Artikel 1',
+    ]);
+    const notice = getEnrichment(ctx).notice as string;
+    expect(notice).toBe(
+      'sections:[…] matched nothing — "Artikel 99" named no section of this document, so the outline below is a selector mismatch, not a size overflow. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. "Artikel 2", "Artikel 3", "Artikel 1".',
+    );
+  });
+
+  it('splits an oversized section by inner headings, folding a header-only prefix into the first sub-entry', () => {
+    const markdown = [
+      '## Kurztitel\nKliBG\n',
+      '## Anlage\n\n',
+      `## Kategorisierung\n${filler(90_000)}`,
+      '# Zuletzt aktualisiert am\n2026-01-01\n',
+      '# Gesetzesnummer\n20012345\n',
+    ].join('');
+
+    // segmentDocument stays pure: two unsplit sections.
+    expect(segmentDocument(markdown).map((section) => section.name)).toEqual([
+      'Präambel',
+      'Anlage',
+    ]);
+
+    const entries = addressableSections(markdown, 'markdown');
+    expect(entries.map((entry) => entry.kind)).toEqual(entries.map(() => 'section'));
+    expect(entries.map((entry) => entry.name)).toEqual([
+      'Präambel',
+      'Anlage — Kategorisierung (Part 1 of 3)',
+      'Anlage — Kategorisierung (Part 2 of 3)',
+      'Anlage — Kategorisierung (Part 3 of 3)',
+      'Anlage — Zuletzt aktualisiert am',
+      'Anlage — Gesetzesnummer',
+    ]);
+    // Header-only prefix (`## Anlage\n\n`) folded into the first sub-entry — no stub Vorspann.
+    expect(entries[1]?.text.startsWith('## Anlage\n\n## Kategorisierung\n')).toBe(true);
+    expect(entries.every((entry) => entry.bytes <= OUTLINE_BUDGET_BYTES)).toBe(true);
+    expect(entries.map((entry) => entry.text).join('')).toBe(markdown);
+    expect(entries.reduce((sum, entry) => sum + entry.bytes, 0)).toBe(
+      new TextEncoder().encode(markdown).length,
+    );
+  });
+
+  it('emits <section> — Vorspann when non-whitespace body text precedes the first inner heading, and windows an oversized Vorspann', () => {
+    const shortVorspann = [
+      'Präambeltext\n',
+      '## Anlage\nEinleitungstext zur Anlage.\n\n',
+      `## ERLÄUTERUNGEN\n${filler(22_000)}`,
+      `## Anlage\n${filler(22_000)}`,
+    ].join('');
+
+    const shortEntries = addressableSections(shortVorspann, 'markdown');
+    expect(shortEntries.map((entry) => entry.name)).toEqual([
+      'Präambel',
+      'Anlage — Vorspann',
+      'Anlage — ERLÄUTERUNGEN',
+      'Anlage — Anlage',
+    ]);
+    expect(shortEntries[1]?.text).toBe('## Anlage\nEinleitungstext zur Anlage.\n\n');
+    expect(shortEntries.map((entry) => entry.text).join('')).toBe(shortVorspann);
+
+    // Oversized Vorspann (> 40,000 B) is windowed into `(Part n of N)` too.
+    const bigVorspann = [
+      'Präambeltext\n',
+      `## Anlage\n${filler(50_000)}`,
+      '## Abschnitt A\nText A\n',
+      '## Abschnitt B\nText B\n',
+    ].join('');
+    const bigEntries = addressableSections(bigVorspann, 'markdown');
+    expect(bigEntries.map((entry) => entry.name)).toEqual([
+      'Präambel',
+      'Anlage — Vorspann (Part 1 of 2)',
+      'Anlage — Vorspann (Part 2 of 2)',
+      'Anlage — Abschnitt A',
+      'Anlage — Abschnitt B',
+    ]);
+    expect(bigEntries.every((entry) => entry.bytes <= OUTLINE_BUDGET_BYTES)).toBe(true);
+    expect(bigEntries.map((entry) => entry.text).join('')).toBe(bigVorspann);
+  });
+
+  it('merges adjacent duplicate inner headings and disambiguates non-adjacent repeats with [n]', () => {
+    const markdown = [
+      'Vorspann\n',
+      '## Anlage\n\n',
+      '### Tabelle\nDE\n### Tabelle\nEN\n',
+      `### Abschnitt\n${filler(24_000)}`,
+      `### Tabelle\n${filler(24_000)}`,
+      '### Tabelle [2]\nBereits nummeriert\n',
+    ].join('');
+
+    const entries = addressableSections(markdown, 'markdown');
+    expect(entries.map((entry) => entry.name)).toEqual([
+      'Präambel',
+      'Anlage — Tabelle',
+      'Anlage — Abschnitt',
+      'Anlage — Tabelle [3]',
+      'Anlage — Tabelle [2]',
+    ]);
+    expect(entries.map((entry) => entry.text).join('')).toBe(markdown);
+  });
+
+  it('splits an oversized Präambel by its own headings (including at offset 0) or windows it', () => {
+    const headingAtZero = [
+      `## Vorbemerkung\n${filler(25_000)}`,
+      `## Allgemeines\n${filler(25_000)}`,
+      '## § 1\nKurz\n',
+    ].join('');
+    const entriesAtZero = addressableSections(headingAtZero, 'markdown');
+    expect(entriesAtZero.map((entry) => entry.name)).toEqual([
+      'Präambel — Vorbemerkung',
+      'Präambel — Allgemeines',
+      '§ 1',
+    ]);
+    expect(entriesAtZero.map((entry) => entry.text).join('')).toBe(headingAtZero);
+
+    const withLead = `Einleitung\n${headingAtZero}`;
+    const entriesWithLead = addressableSections(withLead, 'markdown');
+    expect(entriesWithLead.map((entry) => entry.name)).toEqual([
+      'Präambel — Vorspann',
+      'Präambel — Vorbemerkung',
+      'Präambel — Allgemeines',
+      '§ 1',
+    ]);
+    expect(entriesWithLead.map((entry) => entry.text).join('')).toBe(withLead);
+
+    const noInnerHeadings = `${filler(50_000)}## § 1\nKurz\n`;
+    const windowedPreamble = addressableSections(noInnerHeadings, 'markdown');
+    expect(windowedPreamble.map((entry) => entry.name)).toEqual([
+      'Präambel (Part 1 of 2)',
+      'Präambel (Part 2 of 2)',
+      '§ 1',
+    ]);
+    expect(windowedPreamble.map((entry) => entry.text).join('')).toBe(noInnerHeadings);
+  });
+
+  it('windows an oversized section directly when it has < 2 unquoted inner headings or comes from PDF', () => {
+    // Only quoted headings inside Artikel 2 → direct byte-window fallback.
+    const quotedOnly = [
+      '## Artikel 1\nKurz\n',
+      `## Artikel 2\n${filler(45_000)}„\n## Überschrift 1\n### § 1.\nText\n## Überschrift 2\nText“\n${filler(45_000)}`,
+      '## Artikel 3\nKurz\n',
+    ].join('');
+    const entries = addressableSections(quotedOnly, 'markdown');
+    expect(entries.map((entry) => entry.name)).toEqual([
+      'Artikel 1',
+      'Artikel 2 (Part 1 of 3)',
+      'Artikel 2 (Part 2 of 3)',
+      'Artikel 2 (Part 3 of 3)',
+      'Artikel 3',
+    ]);
+    expect(entries.every((entry) => entry.bytes <= OUTLINE_BUDGET_BYTES)).toBe(true);
+    expect(entries.map((entry) => entry.text).join('')).toBe(quotedOnly);
+
+    // PDF-extracted text never treats `#` lines as inner markdown headings.
+    const pdfText = [
+      '## Artikel 1\nKurz\n',
+      `## Artikel 2\n### Teil A\n${filler(25_000)}### Teil B\n${filler(25_000)}`,
+    ].join('');
+    const pdfEntries = addressableSections(pdfText, 'markdown', 'pdf');
+    expect(pdfEntries.map((entry) => entry.name)).toEqual([
+      'Artikel 1',
+      'Artikel 2 (Part 1 of 2)',
+      'Artikel 2 (Part 2 of 2)',
+    ]);
+    expect(pdfEntries.map((entry) => entry.text).join('')).toBe(pdfText);
+  });
+
+  it('keeps top-level sections ordered largest-first while grouping split sub-entries in document order', () => {
+    const markdown = [
+      `## Artikel 1\n${filler(5_000)}`,
+      `## Artikel 2\nEinleitung\n\n### Kurz\nText\n### Mittel\n${filler(25_000)}### Lang\n${filler(25_000)}`,
+      `## Artikel 3\n${filler(15_000)}`,
+    ].join('');
+
+    const roster = addressableSections(markdown, 'markdown');
+    const decision = outlineDocument(markdown, roster, () => 'notice');
+    expect(decision.kind).toBe('outline');
+    if (decision.kind !== 'outline') throw new Error('expected outline');
+
+    const expectedOrder = [
+      'Artikel 2 — Vorspann',
+      'Artikel 2 — Kurz',
+      'Artikel 2 — Mittel',
+      'Artikel 2 — Lang',
+      'Artikel 3',
+      'Artikel 1',
+    ];
+    expect(decision.sections.map((section) => section.name)).toEqual(expectedOrder);
+
+    const selection = selectDocumentSections(markdown, ['Artikel 99'], 'markdown');
+    expect(selection.available.map((section) => section.name)).toEqual(expectedOrder);
+    expect(
+      selection.available.every((entry) => Object.keys(entry).sort().join(',') === 'bytes,name'),
+    ).toBe(true);
+  });
+
+  it('resolves unsplit parent names (incl. indented, [n]-numbered, and bilingual) before formerEntries/quotedSpans without duplicating bytes', () => {
+    // Indented, bilingual, and [2]-numbered oversized sections.
+    const markdown = [
+      ` ## Artikel 1\nDE-Einleitung\n ## Artikel 1\nEN-Intro\n### Teil A\n${filler(24_000)}### Teil B\n${filler(24_000)}`,
+      '## Artikel 2\nKurz\n',
+      `## Artikel 1\n${filler(45_000)}`,
+    ].join('');
+
+    const roster = addressableSections(markdown, 'markdown');
+    expect(roster.map((entry) => entry.name)).toEqual([
+      'Artikel 1 — Vorspann',
+      'Artikel 1 — Artikel 1',
+      'Artikel 1 — Teil A',
+      'Artikel 1 — Teil B',
+      'Artikel 2',
+      'Artikel 1 [2] (Part 1 of 2)',
+      'Artikel 1 [2] (Part 2 of 2)',
+    ]);
+
+    // Indented bilingual parent resolves to the FULL bilingual Artikel 1 (not 0.6.2's half).
+    const parent1 = selectDocumentSections(markdown, ['Artikel 1'], 'markdown');
+    expect(parent1.text).toBe(markdown.slice(0, markdown.indexOf('## Artikel 2')));
+    expect(parent1.former).toEqual([]);
+    expect(parent1.unmatched).toEqual([]);
+
+    // [2]-numbered parent resolves before formerEntries.
+    const parent2 = selectDocumentSections(markdown, ['Artikel 1 [2]'], 'markdown');
+    expect(parent2.text).toBe(markdown.slice(markdown.lastIndexOf('## Artikel 1')));
+    expect(parent2.former).toEqual([]);
+    expect(parent2.unmatched).toEqual([]);
+
+    // Requesting parent + one of its sub-entries emits each byte once.
+    const combined = selectDocumentSections(
+      markdown,
+      ['Artikel 1 — Teil B', 'Artikel 1'],
+      'markdown',
+    );
+    expect(combined.text).toBe(parent1.text);
+    expect(combined.unmatched).toEqual([]);
+  });
+
+  it('emits split disclosure and parent-name notice identically on structuredContent and content[]', async () => {
+    const html = [
+      '<h2>Artikel 1</h2><p>Kurz</p>',
+      `<h2>Artikel 2</h2><p>Vorspann-Text</p><h3>Abschnitt A</h3><p>${'Satz eins.\n'.repeat(2500)}</p><h3>Abschnitt B</h3><p>${'Satz zwei.\n'.repeat(2500)}</p>`,
+    ].join('\n');
+
+    serveRendition(html);
+    const outline = await runToolContract(risGetDocument, {
+      document_number: 'NOR40262691',
+      application: 'BrKons',
+    });
+    const outlineSc = outline.structuredContent as {
+      kind: string;
+      notice?: string;
+      sections?: { bytes: number; name: string }[];
+    };
+    expect(outlineSc.kind).toBe('outline');
+    expect(outlineSc.sections?.map((s) => s.name)).toEqual([
+      'Artikel 2 — Vorspann',
+      'Artikel 2 — Abschnitt A',
+      'Artikel 2 — Abschnitt B',
+      'Artikel 1',
+    ]);
+    expect(outlineSc.notice).toContain('split by their own headings');
+    const outlineText = readCommonMark(contentText(outline));
+    expect(outlineText).toContain('Artikel 2 — Abschnitt A');
+
+    // Re-call with unsplit parent name returns full unsplit section + notice naming sub-entries.
+    serveRendition(html);
+    const parentCall = await runToolContract(risGetDocument, {
+      document_number: 'NOR40262691',
+      application: 'BrKons',
+      sections: ['Artikel 2'],
+    });
+    const parentSc = parentCall.structuredContent as {
+      kind: string;
+      notice?: string;
+      text?: string;
+    };
+    expect(parentSc.kind).toBe('full');
+    expect(parentSc.text).toContain('Vorspann-Text');
+    expect(parentSc.text).toContain('Satz eins.');
+    expect(parentSc.text).toContain('Satz zwei.');
+    expect(parentSc.notice).toContain('"Artikel 2"');
+    expect(parentSc.notice).toContain('"Artikel 2 — Vorspann"');
+    expect(parentSc.notice).toContain('"Artikel 2 — Abschnitt A"');
+    expect(parentSc.notice).toContain('"Artikel 2 — Abschnitt B"');
+    const trailer = parentCall.content[1];
+    if (trailer?.type !== 'text') throw new Error('expected a text trailer in content[]');
+    expect(readCommonMark(trailer.text)).toBe(
+      ['⟨blockquote_open⟩', parentSc.notice, '⟨blockquote_close⟩'].join('\n\n'),
+    );
   });
 });
 
@@ -4865,6 +5238,37 @@ describe('selectDocumentSections', () => {
     const unlisted = selectDocumentSections(markdown, ['Part 3 of 3'], 'markdown');
     expect(unlisted.former).toEqual([]);
     expect(unlisted.unmatched).toEqual(['Part 3 of 3']);
+    // Available entries expose only name and bytes (no internal span fields).
+    expect(
+      unlisted.available.every((entry) => Object.keys(entry).sort().join(',') === 'bytes,name'),
+    ).toBe(true);
+
+    // Selecting a heading entry together with an overlapping 0.6.2 window emits each byte once.
+    const combined = selectDocumentSections(markdown, ['Zu Z 2', 'Part 2 of 2'], 'markdown');
+    expect(combined.former).toEqual([{ name: 'Part 2 of 2', entries: ['Zu Z 2', 'Zu Z 3'] }]);
+    expect(combined.unmatched).toEqual([]);
+    expect(combined.text).toBe(markdown.slice(markdown.indexOf('# Zu Z 2')));
+  });
+
+  // A single over-budget line produces fewer windows than ceil(total / budget), so formerEntries
+  // must resolve Part n of N against the real window count rather than short-circuiting on N.
+  it('resolves a 0.6.2 window name when an over-budget line yields fewer parts than ceil(total / budget)', () => {
+    const markdown = `# H1 ${'x'.repeat(120_000)}\n# H2`;
+    const windows = windowDocument(markdown, OUTLINE_BUDGET_BYTES);
+    expect(windows.map((window) => window.name)).toEqual(['Part 1 of 2', 'Part 2 of 2']);
+
+    const selection = selectDocumentSections(markdown, ['Part 2 of 2'], 'markdown');
+    expect(selection.roster).toBe('heading');
+    expect(selection.text).toBe(windows[1]?.text);
+    expect(selection.former).toEqual([{ name: 'Part 2 of 2', entries: ['H2'] }]);
+    expect(selection.unmatched).toEqual([]);
+  });
+
+  // Closing `#` runs after markers still classify as statutory, while a leading NBSP prevents
+  // MARKER from matching in segmentDocument.
+  it('handles closing # runs and leading NBSP on marker headings consistently', () => {
+    const withClosing = '## § 1 ##\nText 1\n## § 2 ##\nText 2\n## \u00A0§ 3\nText 3';
+    expect(segmentDocument(withClosing).map((entry) => entry.name)).toEqual(['§ 1', '§ 2']);
   });
 
   // 0.6.2 listed a lone heading as no entry: it returned the document whole, or windowed it.
@@ -4889,6 +5293,20 @@ describe('windowDocument', () => {
 
   it('returns nothing for text with no line break to cut on', () => {
     expect(windowDocument('A'.repeat(100_000), OUTLINE_BUDGET_BYTES)).toEqual([]);
+    // A single over-budget line ending in a trailing newline still has only one non-empty slice.
+    expect(windowDocument(`${'A'.repeat(100_000)}\n`, OUTLINE_BUDGET_BYTES)).toEqual([]);
+  });
+
+  it('concatenates windows back to text identically when there is no trailing newline', () => {
+    const text = prose(90_000).slice(0, -1);
+    const total = new TextEncoder().encode(text).length;
+    const windows = windowDocument(text, OUTLINE_BUDGET_BYTES);
+    expect(windows.length).toBeGreaterThanOrEqual(2);
+    expect(windows.map((window) => window.text).join('')).toBe(text);
+    expect(windows.reduce((sum, window) => sum + window.bytes, 0)).toBe(total);
+    for (const window of windows) {
+      expect(window.bytes).toBe(new TextEncoder().encode(window.text).length);
+    }
   });
 
   it.each([41_000, 90_000, 206_425, 594_555])(
@@ -5229,6 +5647,36 @@ describe('markdown post-passes — time on adversarial input', () => {
     ['line breaks throughout', (size) => `## § 1\n## § 2\nx${'  \r\n'.repeat(size / 4)}`],
   ])('a selector miss stays linear on %s', (_shape, make) => {
     expectLinear(make, (markdown) => selectDocumentSections(markdown, ['§ 9 (9)'], 'markdown'));
+  });
+
+  // Oversized section expansion walks `scan.headings` with one monotonic pointer across section
+  // spans and disambiguates repeated sub-headings via `numberRepeats` (#121).
+  const SECTION_PAD = 'Bestimmung.\n'.repeat(3_500);
+  it.each<[string, (size: number) => string]>([
+    [
+      'one oversized section with many inner headings',
+      (size) =>
+        `## § 1\n${SECTION_PAD}${Array.from({ length: size / 20 }, (_, i) => `### Titel ${i}\nx\n`).join('')}## § 2\nKurz\n`,
+    ],
+    [
+      'one oversized section with repeated sub-headings and a pre-numbered chain',
+      (size) =>
+        `## § 1\n${SECTION_PAD}${Array.from({ length: size / 24 }, (_, i) => `### A [${i + 2}]\nx\n`).join('')}${'### A\nx\n### B\nx\n'.repeat(size / 32)}## § 2\nKurz\n`,
+    ],
+    [
+      'multiple oversized sections with many inner headings and repeats',
+      (size) =>
+        `## Artikel 1\n${SECTION_PAD}${'### H1\nx\n### H2\nx\n'.repeat(size / 40)}## Artikel 2\n${SECTION_PAD}${'### H1\nx\n### H2\nx\n'.repeat(size / 40)}## Artikel 3\nKurz\n`,
+    ],
+  ])('oversized section expansion stays linear on %s', (_shape, make) => {
+    const sample = make(SIZES[0] ?? 0);
+    expect(
+      addressableSections(sample, 'markdown').some((entry) => entry.name.includes(' — ')),
+    ).toBe(true);
+    expectLinear(make, (markdown) => addressableSections(markdown, 'markdown'));
+    expectLinear(make, (markdown) =>
+      selectDocumentSections(markdown, ['§ 1', 'Artikel 1', 'Artikel 99'], 'markdown'),
+    );
   });
 
   // quotedHeadings also reads from each quoted heading on to the close of its quotation.

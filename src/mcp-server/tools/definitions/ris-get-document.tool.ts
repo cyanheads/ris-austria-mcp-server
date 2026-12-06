@@ -20,11 +20,14 @@
  * generated list ordinal; escapes a `N. ` ordinal only where it would open a list item; and
  * resolves each root-relative image source against the rendition's URL.
  * `html` and `xml` pass through untouched. Oversized markdown overflows to a
- * retrievable outline rather than a silent truncation — its §/Artikel/Anlage sections; its own
- * headings where it is not divided into such sections; `Part n of N` byte windows where it has
- * fewer than two headings at all (see {@link addressableSections}); a follow-up call with
- * `sections:[…]` returns just the chosen entries, and a selector matching nothing gets the
- * outline back with a notice rather than the whole document. Raw `html` and `xml` are never
+ * retrievable outline rather than a silent truncation — its §/Artikel/Anlage sections (any
+ * section over the 40,000-byte budget split by its own unquoted inner headings into
+ * `<section> — <heading>` sub-entries or by line-bounded byte windows into
+ * `<section> (Part n of N)` parts); its own headings where it is not divided into such sections;
+ * `Part n of N` byte windows where it has fewer than two headings at all (see
+ * {@link addressableSections}); a follow-up call with `sections:[…]` returns just the chosen
+ * entries, and a selector matching nothing gets the outline back with a notice rather than the
+ * whole document. Raw `html` and `xml` are never
  * sliced: over the same budget they come back as a `kind: link` result that carries no text
  * and points at `content_urls`, which fetches the whole artifact in one GET. Raw text that
  * does return is fenced in `content[]`, so markup never renders there as markdown. The shared
@@ -859,16 +862,6 @@ export interface DocumentSection {
 }
 
 /**
- * An ATX heading line as CommonMark reads one: up to three spaces, one to six `#`, then the end
- * of the line or a blank and the rest of the line, captured. Four spaces, or a tab, open a code
- * block instead — RIS indents some of a translation's headings one space (` ### § 7a.`). The `#`
- * is what separates a real § heading from the many in-body `§ n` cross-references, which the
- * converter leaves as plain (indented) text. Every part either is bounded or reads to the line's
- * end, so the scan is linear.
- */
-const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/gmu;
-
-/**
  * A paragraph (§ / §§), article (Artikel / Art.), or annex (Anlage) marker opening a heading's
  * text — the structural markers of Austrian legal text — and its number. Matched against the
  * rest of the heading line as captured, and case-insensitive, exactly as every outline before
@@ -882,20 +875,30 @@ const STATUTORY_FOLLOWERS = new Set(['.', '„', '“', '"']);
 
 const SPACE = 0x20;
 const TAB = 0x09;
+const NEWLINE = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
+const LINE_SEP = 0x2028;
+const PARA_SEP = 0x2029;
 const HASH = 0x23;
+const SECTION_SIGN = 0xa7;
 
 /**
- * UTF-8 byte length of `text`, as `TextEncoder` would encode it — a lone surrogate as U+FFFD's
- * three bytes — counted without encoding it: a roster sizes every entry and every line of a
- * window cut, and an allocation each costs more than the count.
+ * UTF-8 byte length of `text.slice(start, end)`, as `TextEncoder` would encode it — a lone
+ * surrogate as U+FFFD's three bytes — counted without slicing or encoding: a roster sizes every
+ * entry and every line of a window cut, and an allocation each costs more than the count.
  */
-function utf8Length(text: string): number {
+function utf8LengthRange(text: string, start: number, end: number): number {
   let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
+  for (let i = start; i < end; i += 1) {
     const code = text.charCodeAt(i);
     if (code < 0x80) bytes += 1;
     else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code < 0xdc00 && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+    else if (
+      code >= 0xd800 &&
+      code < 0xdc00 &&
+      i + 1 < end &&
+      (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+    ) {
       bytes += 4;
       i += 1;
     } else bytes += 3;
@@ -903,27 +906,65 @@ function utf8Length(text: string): number {
   return bytes;
 }
 
+/** UTF-8 byte length of `text` without encoding ({@link utf8LengthRange}). */
+function utf8Length(text: string): number {
+  return utf8LengthRange(text, 0, text.length);
+}
+
 /** Whether `code` is a blank as CommonMark reads one in a heading: a space or a tab. */
 function isBlank(code: number): boolean {
   return code === SPACE || code === TAB;
 }
 
-/**
- * A heading's text, from the rest of its line: trailing blanks dropped, and a closing run of `#`
- * with the blanks before it where the run is the whole of it or follows a blank, as CommonMark
- * reads `## Zu Z 1 ##`; then trimmed. A hand scan, since a pattern for the closing run would
- * re-read a long run of `#` from every position in it.
- */
-function headingText(rest: string): string {
-  let end = rest.length;
-  while (end > 0 && isBlank(rest.charCodeAt(end - 1))) end -= 1;
-  let run = end;
-  while (run > 0 && rest.charCodeAt(run - 1) === HASH) run -= 1;
-  if (run < end && (run === 0 || isBlank(rest.charCodeAt(run - 1)))) {
-    end = run;
-    while (end > 0 && isBlank(rest.charCodeAt(end - 1))) end -= 1;
+/** Whether `code` ends a line under JavaScript multiline semantics (`\n`, `\r`, U+2028, U+2029). */
+function isLineBreak(code: number): boolean {
+  return code === NEWLINE || code === CARRIAGE_RETURN || code === LINE_SEP || code === PARA_SEP;
+}
+
+/** Offset of the next line break at or after `from`, or `text.length` if none. */
+function findLineEnd(text: string, from: number, hasOtherBreaks: boolean): number {
+  const len = text.length;
+  if (!hasOtherBreaks) {
+    let i = from;
+    while (i < len && text.charCodeAt(i) !== NEWLINE) i += 1;
+    return i;
   }
-  return rest.slice(0, end).trim();
+  for (let i = from; i < len; i += 1) {
+    if (isLineBreak(text.charCodeAt(i))) return i;
+  }
+  return len;
+}
+
+/** Offset immediately past the line break at `lineEnd`, collapsing `\r\n` as one break. */
+function nextLineStart(text: string, lineEnd: number, hasOtherBreaks: boolean): number {
+  return hasOtherBreaks &&
+    text.charCodeAt(lineEnd) === CARRIAGE_RETURN &&
+    text.charCodeAt(lineEnd + 1) === NEWLINE
+    ? lineEnd + 2
+    : lineEnd + 1;
+}
+
+/** Whether `text.slice(start, end)` carries any non-whitespace character, without slicing ASCII. */
+function hasNonWhitespace(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= SPACE) {
+      if (
+        code !== SPACE &&
+        code !== TAB &&
+        code !== NEWLINE &&
+        code !== CARRIAGE_RETURN &&
+        code !== 0x0b &&
+        code !== 0x0c
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (code < 0xa0) return true;
+    return text.slice(i, end).trim() !== '';
+  }
+  return false;
 }
 
 /**
@@ -952,9 +993,11 @@ const CLOSING_QUOTE = 0x201c;
  * „…“ and straight quotes cannot be paired by direction, so neither is read.
  */
 function quotations(text: string): [number, number][] {
+  const first = text.indexOf('\u201e');
+  if (first === -1) return [];
   const open: number[] = [];
   const outermost: [number, number][] = [];
-  for (let index = 0; index < text.length; index += 1) {
+  for (let index = first; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
     if (code === OPENING_QUOTE) {
       open.push(index);
@@ -971,15 +1014,15 @@ function quotations(text: string): [number, number][] {
 }
 
 /**
- * One heading: its offset (the start of its line), its text, whether its line is indented, and
- * whether a „…“ quotation holds it.
+ * One non-empty ATX heading: its offset (the start of its line), its text, whether its line is
+ * indented, and whether a „…“ quotation holds it.
  */
 interface Heading {
   /** Indented headings are read since 0.6.3; the names of earlier outlines never saw them. */
   readonly indented: boolean;
   readonly index: number;
   readonly quoted: boolean;
-  /** Its text as CommonMark reads it ({@link headingText}); `''` for an empty heading. */
+  /** Non-empty heading text as CommonMark reads it (trailing blanks and closing `#` dropped). */
   readonly text: string;
 }
 
@@ -994,15 +1037,23 @@ interface HeadingMark extends Omit<Heading, 'text'> {
   readonly statutory: boolean;
 }
 
-/** Every heading in `text` and, of those, every one opening with a marker, in document order. */
+/** Every non-empty heading in `text` and, of those, every one opening with a marker, in document order. */
 interface HeadingScan {
   readonly headings: readonly Heading[];
   readonly marks: readonly HeadingMark[];
 }
 
 /**
- * Read every heading in `text` once, each marked quoted or not. Every roster a call resolves —
- * the current one, 0.6.2's, and 0.6.1's quoted headings — reads this one scan.
+ * Read every non-empty ATX heading in `text` in one linear pass, each marked quoted or not.
+ * Every roster a call resolves — the current one, 0.6.2's, and 0.6.1's quoted headings — reads
+ * this one scan.
+ *
+ * CommonMark ATX rules: up to three leading spaces (four spaces or a tab open a code block,
+ * never a heading; RIS indents some of a translation's headings one space, ` ### § 7a.`), one to
+ * six `#`, then a space/tab and text with trailing blanks and any closing `#` run preceded by a
+ * blank (or filling the line) dropped. Empty headings (`#`, `##   `, `## ##`) never match
+ * `MARKER`, open roster entries, or enter `formerEntries`/`quotedHeadings`, so they are skipped
+ * without allocating.
  *
  * A heading is quoted when a quotation opens before its line, or opens with its text and runs
  * past its line: an amending act opens each quoted replacement on its first heading's line
@@ -1012,30 +1063,92 @@ interface HeadingScan {
  */
 function scanHeadings(text: string): HeadingScan {
   const quoted = quotations(text);
+  const hasQuotes = quoted.length > 0;
+  const hasOtherBreaks = text.includes('\r') || text.includes('\u2028') || text.includes('\u2029');
   let next = 0; // the first quotation that does not end before the heading being judged
   const headings: Heading[] = [];
   const marks: HeadingMark[] = [];
-  for (const match of text.matchAll(ATX_HEADING)) {
-    while ((quoted[next]?.[1] ?? Number.POSITIVE_INFINITY) < match.index) next += 1;
-    const rest = match[1] ?? '';
-    const lineEnd = match.index + match[0].length;
-    const [open, close] = quoted[next] ?? [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
-    const heading: Heading = {
-      index: match.index,
-      indented: text.charCodeAt(match.index) === SPACE,
-      quoted: open < match.index || (open === lineEnd - rest.length && close >= lineEnd),
-      text: headingText(rest),
-    };
-    headings.push(heading);
-    const marker = MARKER.exec(rest)?.[0];
+  const len = text.length;
+  let pos = 0;
+
+  while (pos < len) {
+    const lineStart = pos;
+    const lead = text.charCodeAt(pos);
+    if (lead !== HASH && lead !== SPACE) {
+      pos = nextLineStart(text, findLineEnd(text, pos, hasOtherBreaks), hasOtherBreaks);
+      continue;
+    }
+
+    let at = pos;
+    let spaces = 0;
+    while (spaces < 3 && at < len && text.charCodeAt(at) === SPACE) {
+      spaces += 1;
+      at += 1;
+    }
+    if (at >= len || text.charCodeAt(at) !== HASH) {
+      pos = nextLineStart(text, findLineEnd(text, at, hasOtherBreaks), hasOtherBreaks);
+      continue;
+    }
+
+    const hashStart = at;
+    while (at < len && text.charCodeAt(at) === HASH && at - hashStart < 7) at += 1;
+    if (at - hashStart > 6 || at >= len || !isBlank(text.charCodeAt(at))) {
+      pos = nextLineStart(text, findLineEnd(text, at, hasOtherBreaks), hasOtherBreaks);
+      continue;
+    }
+
+    while (at < len && isBlank(text.charCodeAt(at))) at += 1;
+    const restStart = at;
+    const lineEnd = findLineEnd(text, restStart, hasOtherBreaks);
+    pos = nextLineStart(text, lineEnd, hasOtherBreaks);
+    if (restStart === lineEnd) continue;
+
+    let end = lineEnd;
+    while (end > restStart && isBlank(text.charCodeAt(end - 1))) end -= 1;
+    let run = end;
+    while (run > restStart && text.charCodeAt(run - 1) === HASH) run -= 1;
+    if (run < end && (run === restStart || isBlank(text.charCodeAt(run - 1)))) {
+      end = run;
+      while (end > restStart && isBlank(text.charCodeAt(end - 1))) end -= 1;
+    }
+    if (end === restStart) continue;
+
+    const firstCode = text.charCodeAt(restStart);
+    const lastCode = text.charCodeAt(end - 1);
+    const raw = text.slice(restStart, end);
+    const headingStr =
+      firstCode > SPACE && firstCode < 0xa0 && lastCode > SPACE && lastCode < 0xa0
+        ? raw
+        : raw.trim();
+    if (headingStr === '') continue;
+
+    let isQuoted = false;
+    if (hasQuotes) {
+      while ((quoted[next]?.[1] ?? Number.POSITIVE_INFINITY) < lineStart) next += 1;
+      const pair = quoted[next];
+      isQuoted =
+        pair !== undefined &&
+        (pair[0] < lineStart || (pair[0] === restStart && pair[1] >= lineEnd));
+    }
+    const indented = spaces > 0;
+    headings.push({ index: lineStart, indented, quoted: isQuoted, text: headingStr });
+
+    // Every MARKER match starts at `restStart` with `§`, `Ar…` (`Art.`/`Artikel`), or `An…` (`Anlage`).
+    const mayBeMarker =
+      firstCode === SECTION_SIGN ||
+      ((firstCode === 0x41 || firstCode === 0x61) &&
+        headingStr.length >= 5 &&
+        ((text.charCodeAt(restStart + 1) | 0x20) === 0x72 ||
+          (text.charCodeAt(restStart + 1) | 0x20) === 0x6e));
+    if (!mayBeMarker) continue;
+    const marker = MARKER.exec(headingStr)?.[0];
     if (marker === undefined) continue;
-    // Fields written out rather than spread: a long document carries tens of thousands of these.
     marks.push({
-      index: heading.index,
-      indented: heading.indented,
+      index: lineStart,
+      indented,
       marker: /\t| {2}|[ \t]$/u.test(marker) ? marker.replace(/[ \t]+/gu, ' ').trim() : marker,
-      quoted: heading.quoted,
-      statutory: isStatutory(marker, heading.text),
+      quoted: isQuoted,
+      statutory: isStatutory(marker, headingStr),
     });
   }
   return { headings, marks };
@@ -1044,7 +1157,7 @@ function scanHeadings(text: string): HeadingScan {
 /** A heading's offset, the name it is listed under, and whether a quotation holds it. */
 interface NamedMark {
   readonly index: number;
-  readonly name: string;
+  name: string;
   readonly quoted: boolean;
 }
 
@@ -1064,35 +1177,73 @@ function qualifyHeadings(marks: readonly HeadingMark[]): NamedMark[] {
 }
 
 /**
- * Append `suffix(n)` to the n-th occurrence of each name, from the second on, so every entry
- * carries a name of its own. Where that suffixed name is one an entry already carries — a heading
- * reading `Allgemeines [2]` with `Allgemeines` repeated before it — n counts on past it; every
- * name is taken before numbering starts, so a numbered name never takes one an entry further
- * down carries. A marker carries no suffix, so marker names number exactly as they always have.
- * Each name's count resumes where its last search stopped, which keeps the pass linear.
+ * Append `${open}${n}${close}` to the n-th occurrence of each name, from the second on, mutating
+ * a freshly built item array in place so every entry carries a name of its own. Where that
+ * suffixed name is one an entry already carries — a heading reading `Allgemeines [2]` with
+ * `Allgemeines` repeated before it — n counts on past it; every name is taken before numbering
+ * starts, so a numbered name never takes one an entry further down carries. Delimiter-wrapped
+ * suffixes (` [n]`, ` (n)`) make `(base, n) → ${base}${open}${n}${close}` injective, so a
+ * generated name can collide only with an original entry already carrying `${open}<n>${close}`
+ * for that base — tracked as integers per base so skipping a numbered chain allocates no strings.
+ * Each name's count resumes where its last search stopped, keeping the pass linear.
  */
-function numberRepeats<T extends { readonly name: string }>(
-  items: readonly T[],
-  suffix: (n: number) => string,
-): T[] {
-  const taken = new Set(items.map((item) => item.name));
-  const counts = new Map<string, number>();
-  return items.map((item) => {
-    const last = counts.get(item.name);
-    if (last === undefined) {
-      counts.set(item.name, 1);
-      return item;
+function numberRepeats<T extends { name: string }>(items: T[], open: string, close: string): T[] {
+  const seen = new Set<string>();
+  let repeats: Map<string, number> | undefined;
+  let takenNums: Map<string, Set<number>> | undefined;
+  for (const item of items) {
+    const name = item.name;
+    if (seen.has(name)) {
+      repeats ??= new Map();
+      repeats.set(name, 0);
+      continue;
+    }
+    seen.add(name);
+    if (!name.endsWith(close)) continue;
+    const end = name.length - close.length;
+    let d = end;
+    while (d > 0) {
+      const code = name.charCodeAt(d - 1);
+      if (code < 0x30 || code > 0x39) break;
+      d -= 1;
+    }
+    if (
+      d < end &&
+      name.charCodeAt(d) !== 0x30 &&
+      d >= open.length &&
+      name.startsWith(open, d - open.length)
+    ) {
+      const num = Number(name.slice(d, end));
+      if (num >= 2 && Number.isSafeInteger(num)) {
+        const base = name.slice(0, d - open.length);
+        takenNums ??= new Map();
+        let set = takenNums.get(base);
+        if (set === undefined) {
+          set = new Set();
+          takenNums.set(base, set);
+        }
+        set.add(num);
+      }
+    }
+  }
+  if (repeats === undefined) return items;
+  for (const item of items) {
+    const base = item.name;
+    const last = repeats.get(base);
+    if (last === undefined) continue;
+    if (last === 0) {
+      repeats.set(base, 1);
+      continue;
     }
     let n = last + 1;
-    let name = `${item.name}${suffix(n)}`;
-    while (taken.has(name)) {
-      n += 1;
-      name = `${item.name}${suffix(n)}`;
+    const taken = takenNums?.get(base);
+    if (taken !== undefined) {
+      while (taken.has(n)) n += 1;
     }
-    taken.add(name);
-    counts.set(item.name, n);
-    return { ...item, name };
-  });
+    repeats.set(base, n);
+    item.name = `${base}${open}${n}${close}`;
+  }
+  return items;
 }
 
 /**
@@ -1107,7 +1258,8 @@ function entryHeadings(marks: readonly HeadingMark[]): NamedMark[] {
   const named = qualifyHeadings(marks);
   return numberRepeats(
     named.filter((mark, i) => mark.name !== named[i - 1]?.name),
-    (n) => ` [${n}]`,
+    ' [',
+    ']',
   );
 }
 
@@ -1117,7 +1269,7 @@ function entryHeadings(marks: readonly HeadingMark[]): NamedMark[] {
  * {@link quotedSpans} and {@link formerEntries} answer them.
  */
 function formerNames(marks: readonly HeadingMark[]): NamedMark[] {
-  return numberRepeats(qualifyHeadings(marks.filter((mark) => !mark.indented)), (n) => ` (${n})`);
+  return numberRepeats(qualifyHeadings(marks.filter((mark) => !mark.indented)), ' (', ')');
 }
 
 /**
@@ -1131,7 +1283,11 @@ function formerNames(marks: readonly HeadingMark[]): NamedMark[] {
  * rendition) — the caller reads that as "nothing to outline".
  */
 export function segmentDocument(text: string): DocumentSection[] {
-  return entriesOf(text, markSpans(text, sectionHeadings(scanHeadings(text))), 'section');
+  return entriesOf(
+    text,
+    sizedSpans(text, markSpans(text, sectionHeadings(scanHeadings(text)))),
+    'section',
+  );
 }
 
 /** The headings that open a document's §/Artikel/Anlage sections, named. */
@@ -1146,16 +1302,44 @@ interface EntrySpan {
   readonly start: number;
 }
 
+/** An entry span paired with the UTF-8 byte size of its slice. */
+interface SizedSpan extends EntrySpan {
+  readonly bytes: number;
+}
+
+/** An unsplit oversized section paired with the sub-entries it expanded into. */
+interface SplitParent {
+  readonly entries: readonly string[];
+  readonly span: EntrySpan;
+}
+
+/** A resolved roster before any entry text is sliced. */
+interface Roster {
+  readonly entries: readonly SizedSpan[];
+  readonly kind: DocumentSection['kind'] | undefined;
+  readonly splitParents?: ReadonlyMap<string, SplitParent>;
+}
+
+/** Pair each span with the UTF-8 byte size of its slice, without slicing `text`. */
+function sizedSpans(text: string, spans: readonly EntrySpan[]): SizedSpan[] {
+  const out: SizedSpan[] = [];
+  for (const { name, start, end } of spans) {
+    out.push({ name, start, end, bytes: utf8LengthRange(text, start, end) });
+  }
+  return out;
+}
+
 /** Slice `text` into the entries `spans` mark out, each of `kind`. */
 function entriesOf(
   text: string,
-  spans: readonly EntrySpan[],
+  spans: readonly SizedSpan[],
   kind: DocumentSection['kind'],
 ): DocumentSection[] {
-  return spans.map(({ name, start, end }) => {
-    const slice = text.slice(start, end);
-    return { kind, name, text: slice, bytes: utf8Length(slice) };
-  });
+  const out: DocumentSection[] = [];
+  for (const { name, start, end, bytes } of spans) {
+    out.push({ kind, name, text: text.slice(start, end), bytes });
+  }
+  return out;
 }
 
 /**
@@ -1168,24 +1352,20 @@ function markSpans(
 ): EntrySpan[] {
   const firstMark = marks[0];
   if (firstMark === undefined) return [];
-  const spans = marks.map((mark, i) => ({
-    name: mark.name,
-    start: mark.index,
-    end: marks[i + 1]?.index ?? text.length,
-  }));
-  return text.slice(0, firstMark.index).trim() !== ''
-    ? [{ name: 'Präambel', start: 0, end: firstMark.index }, ...spans]
-    : spans;
-}
-
-/** Where each entry sits in `text`: entries tile it from the first one's offset to its end. */
-function entrySpans(text: string, entries: readonly DocumentSection[]): EntrySpan[] {
-  let cursor = text.length - entries.reduce((sum, entry) => sum + entry.text.length, 0);
-  return entries.map(({ name, text: slice }) => {
-    const start = cursor;
-    cursor += slice.length;
-    return { name, start, end: cursor };
-  });
+  const spans: EntrySpan[] = [];
+  if (hasNonWhitespace(text, 0, firstMark.index)) {
+    spans.push({ name: 'Präambel', start: 0, end: firstMark.index });
+  }
+  for (let i = 0; i < marks.length; i += 1) {
+    const mark = marks[i];
+    if (mark === undefined) continue;
+    spans.push({
+      name: mark.name,
+      start: mark.index,
+      end: marks[i + 1]?.index ?? text.length,
+    });
+  }
+  return spans;
 }
 
 /**
@@ -1201,10 +1381,15 @@ function formerEntries(
   scan: HeadingScan,
   wanted: ReadonlySet<string>,
 ): EntrySpan[] {
-  const sections = markSpans(text, formerNames(scan.marks.filter((mark) => !mark.quoted)));
-  if (sections.length >= 2) return sections;
-  if (format !== 'markdown' || ![...wanted].some((name) => WINDOW_NAME.test(name))) return [];
-  return entrySpans(text, windowDocument(text, OUTLINE_BUDGET_BYTES));
+  if (scan.marks.length > 0) {
+    const sections = markSpans(text, formerNames(scan.marks.filter((mark) => !mark.quoted)));
+    if (sections.length >= 2) return sections;
+  }
+  if (format !== 'markdown') return [];
+  for (const name of wanted) {
+    if (WINDOW_NAME.test(name)) return windowRange(text, 0, text.length, OUTLINE_BUDGET_BYTES);
+  }
+  return [];
 }
 
 /**
@@ -1253,6 +1438,7 @@ export function quotedHeadings(text: string): QuotedHeading[] {
 
 /** {@link quotedHeadings} over a scan already read. */
 function quotedSpans(text: string, scan: HeadingScan): QuotedHeading[] {
+  if (scan.marks.length === 0) return [];
   const marks = formerNames(scan.marks);
   return marks.flatMap((mark, i) => {
     if (!mark.quoted) return [];
@@ -1269,8 +1455,116 @@ function quotedSpans(text: string, scan: HeadingScan): QuotedHeading[] {
  */
 const WINDOW_NAME = /^Part \d+ of \d+$/u;
 
-/** Shape of the name of a part a heading roster cuts an over-budget entry into. */
+/** Shape of the name of a part an over-budget entry is cut into. */
 const PART_NAME = / \(Part \d+ of \d+\)$/u;
+
+/** Delimiter between a split §/Artikel/Anlage section name and its inner-heading sub-entry name. */
+const SUB_SECTION_SEP = ' — ';
+
+/**
+ * Span-only counterpart to {@link windowDocument}: cuts `text.slice(rangeStart, rangeEnd)` into
+ * near-even line-bounded windows using line-start offsets and cumulative UTF-8 bytes in one pass,
+ * without `split('\n')`, repeated `utf8Length`, or slicing unused strings.
+ */
+function windowRange(
+  text: string,
+  rangeStart: number,
+  rangeEnd: number,
+  budget: number,
+): SizedSpan[] {
+  const firstNl = text.indexOf('\n', rangeStart);
+  if (firstNl === -1 || firstNl >= rangeEnd) return []; // no line break to cut on
+
+  const lineStarts: number[] = [rangeStart];
+  const prefixBytes: number[] = [0];
+  let total = 0;
+  for (let i = rangeStart; i < rangeEnd; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      total += 1;
+      if (code === NEWLINE) {
+        lineStarts.push(i + 1);
+        prefixBytes.push(total);
+      }
+    } else if (code < 0x800) {
+      total += 2;
+    } else if (
+      code >= 0xd800 &&
+      code < 0xdc00 &&
+      i + 1 < rangeEnd &&
+      (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+    ) {
+      total += 4;
+      i += 1;
+    } else {
+      total += 3;
+    }
+  }
+  if (total <= budget) return [];
+  lineStarts.push(rangeEnd);
+  prefixBytes.push(total);
+  const lineCount = lineStarts.length - 1;
+
+  /** Line-index boundaries of `count` runs, each targeting an even share of what is left. */
+  const cut = (count: number): number[] => {
+    const bounds = [0];
+    let cursor = 0;
+    let consumed = 0;
+    for (let remaining = count; remaining > 1; remaining -= 1) {
+      const target = (total - consumed) / remaining;
+      const limit = lineCount - (remaining - 1); // leave one line per remaining window
+      let bytes = 0;
+      while (cursor < limit && bytes < target) {
+        const next = (prefixBytes[cursor + 1] ?? total) - (prefixBytes[cursor] ?? 0);
+        if (bytes > 0 && bytes + next > budget) break;
+        bytes += next;
+        cursor += 1;
+      }
+      bounds.push(cursor);
+      consumed += bytes;
+    }
+    bounds.push(lineCount);
+    return bounds;
+  };
+
+  /** Every run fits the budget, or is the lone over-budget line nothing can split. */
+  const fits = (bounds: readonly number[]): boolean => {
+    for (let i = 0; i < bounds.length - 1; i += 1) {
+      const from = bounds[i] ?? 0;
+      const to = bounds[i + 1] ?? lineCount;
+      if (to - from > 1 && (prefixBytes[to] ?? total) - (prefixBytes[from] ?? 0) > budget) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // A document with fewer lines than the budget asks windows for cannot have more windows
+  // than it has lines — every line over the budget is one nothing can split.
+  const floor = Math.min(Math.ceil(total / budget), lineCount);
+  let bounds = cut(floor);
+  for (let count = floor + 1; count <= lineCount && !fits(bounds); count += 1) {
+    bounds = cut(count);
+  }
+
+  const runs: { bytes: number; end: number; start: number }[] = [];
+  for (let i = 0; i < bounds.length - 1; i += 1) {
+    const from = bounds[i] ?? 0;
+    const to = bounds[i + 1] ?? lineCount;
+    const start = lineStarts[from] ?? rangeStart;
+    const end = lineStarts[to] ?? rangeEnd;
+    if (start < end) {
+      runs.push({ start, end, bytes: (prefixBytes[to] ?? total) - (prefixBytes[from] ?? 0) });
+    }
+  }
+  if (runs.length < 2) return [];
+  return runs.map(({ start, end, bytes }, i) => ({
+    name: `Part ${i + 1} of ${runs.length}`,
+    start,
+    end,
+    bytes,
+  }));
+}
 
 /**
  * Cut rendered document text into near-even windows snapped to line boundaries, named
@@ -1296,63 +1590,22 @@ const PART_NAME = / \(Part \d+ of \d+\)$/u;
  * input, so nothing is dropped or double-counted.
  */
 export function windowDocument(text: string, budget: number): DocumentSection[] {
-  const total = utf8Length(text);
-  if (total <= budget) return [];
+  return entriesOf(text, windowRange(text, 0, text.length, budget), 'window');
+}
 
-  const lines = text.split('\n');
-  if (lines.length < 2) return []; // no line break to cut on
-  const lineBytes = lines.map((line, i) => utf8Length(line) + (i === lines.length - 1 ? 0 : 1));
-
-  /** Line-index boundaries of `count` runs, each targeting an even share of what is left. */
-  const cut = (count: number): number[] => {
-    const bounds = [0];
-    let cursor = 0;
-    let consumed = 0;
-    for (let remaining = count; remaining > 1; remaining -= 1) {
-      const target = (total - consumed) / remaining;
-      const limit = lines.length - (remaining - 1); // leave one line per remaining window
-      let bytes = 0;
-      while (cursor < limit && bytes < target) {
-        const next = lineBytes[cursor] ?? 0;
-        if (bytes > 0 && bytes + next > budget) break;
-        bytes += next;
-        cursor += 1;
-      }
-      bounds.push(cursor);
-      consumed += bytes;
-    }
-    bounds.push(lines.length);
-    return bounds;
-  };
-
-  /** Every run fits the budget, or is the lone over-budget line nothing can split. */
-  const fits = (bounds: readonly number[]): boolean =>
-    bounds.slice(0, -1).every((from, i) => {
-      const to = bounds[i + 1] ?? lines.length;
-      return to - from <= 1 || lineBytes.slice(from, to).reduce((sum, n) => sum + n, 0) <= budget;
-    });
-
-  // A document with fewer lines than the budget asks windows for cannot have more windows
-  // than it has lines — every line over the budget is one nothing can split.
-  const floor = Math.min(Math.ceil(total / budget), lines.length);
-  let bounds = cut(floor);
-  for (let count = floor + 1; count <= lines.length && !fits(bounds); count += 1) {
-    bounds = cut(count);
-  }
-
-  const slices = bounds
-    .slice(0, -1)
-    .map((from, i) => {
-      const to = bounds[i + 1] ?? lines.length;
-      return lines.slice(from, to).join('\n') + (to < lines.length ? '\n' : '');
-    })
-    .filter((slice) => slice !== '');
-  if (slices.length < 2) return [];
-  return slices.map((slice, i) => ({
-    kind: 'window' as const,
-    name: `Part ${i + 1} of ${slices.length}`,
-    text: slice,
-    bytes: utf8Length(slice),
+/**
+ * Window `span` into `<name> (Part n of N)` parts when it exceeds {@link OUTLINE_BUDGET_BYTES},
+ * returning `undefined` when it fits or carries no line break to cut on.
+ */
+function windowEntry(text: string, span: SizedSpan): SizedSpan[] | undefined {
+  if (span.bytes <= OUTLINE_BUDGET_BYTES) return undefined;
+  const parts = windowRange(text, span.start, span.end, OUTLINE_BUDGET_BYTES);
+  if (parts.length === 0) return undefined;
+  return parts.map((part) => ({
+    name: `${span.name} (${part.name})`,
+    start: part.start,
+    end: part.end,
+    bytes: part.bytes,
   }));
 }
 
@@ -1363,27 +1616,199 @@ export function windowDocument(text: string, budget: number): DocumentSection[] 
  * before the first. A heading inside a „…“ quotation stays in the entry quoting it. Names are
  * numbered ` [n]` where they repeat further down, `Präambel` among them, so a heading reading
  * `Präambel` is `Präambel [2]` after a preamble. An entry over the budget is cut by
- * {@link windowDocument} into parts named `<name> (Part n of N)`, since one heading can hold
+ * {@link windowRange} into parts named `<name> (Part n of N)`, since one heading can hold
  * most of a document — a VfGH decision's `Begründung` runs to 185 KB.
  * Returns `[]` where fewer than two entries open at a heading.
  */
-function headingRoster(text: string, headings: readonly Heading[]): DocumentSection[] {
-  const named: { index: number; name: string }[] = [];
+function headingRoster(text: string, headings: readonly Heading[]): SizedSpan[] {
+  const spans: { bytes: number; end: number; name: string; start: number }[] = [];
+  let headingCount = 0;
+  let prevName: string | undefined;
   for (const { index, quoted, text: name } of headings) {
-    if (!quoted && name !== '' && name !== named.at(-1)?.name) named.push({ index, name });
-  }
-  if (named.length < 2) return [];
-  const spans = numberRepeats(markSpans(text, named), (n) => ` [${n}]`);
-  const roster: DocumentSection[] = [];
-  for (const entry of entriesOf(text, spans, 'heading')) {
-    const parts =
-      entry.bytes > OUTLINE_BUDGET_BYTES ? windowDocument(entry.text, OUTLINE_BUDGET_BYTES) : [];
-    if (parts.length === 0) roster.push(entry);
-    for (const part of parts) {
-      roster.push({ ...part, kind: 'heading', name: `${entry.name} (${part.name})` });
+    if (quoted || name === prevName) continue;
+    if (headingCount === 0) {
+      if (hasNonWhitespace(text, 0, index)) {
+        spans.push({ name: 'Präambel', start: 0, end: index, bytes: 0 });
+      }
+    } else {
+      const prev = spans[spans.length - 1];
+      if (prev !== undefined) prev.end = index;
     }
+    spans.push({ name, start: index, end: text.length, bytes: 0 });
+    headingCount += 1;
+    prevName = name;
+  }
+  if (headingCount < 2) return [];
+  numberRepeats(spans, ' [', ']');
+
+  let needsSplit = false;
+  for (const span of spans) {
+    const bytes = utf8LengthRange(text, span.start, span.end);
+    span.bytes = bytes;
+    if (bytes > OUTLINE_BUDGET_BYTES) needsSplit = true;
+  }
+  if (!needsSplit) return spans;
+
+  const roster: SizedSpan[] = [];
+  for (const span of spans) {
+    const parts = windowEntry(text, span);
+    if (parts !== undefined) roster.push(...parts);
+    else roster.push(span);
   }
   return roster;
+}
+
+/**
+ * Expand any §/Artikel/Anlage section over {@link OUTLINE_BUDGET_BYTES} inside a markdown section
+ * roster: by its own unquoted inner ATX headings (`<section> — <heading>`, `textSource !== 'pdf'`)
+ * when at least two exist (adjacent duplicates merged, repeats numbered ` [n]`, a header-only
+ * prefix folded into the first sub-entry vs `<section> — Vorspann` when body text precedes it,
+ * and any sub-entry still over the budget cut via {@link windowRange} into `(Part n of N)` parts),
+ * else directly via {@link windowRange} into `<section> (Part n of N)`. Walks `headings` with one
+ * monotonic pointer across section spans so the pass stays linear. Returns the unsplit roster
+ * untouched when every section fits the budget.
+ */
+function expandSectionRoster(
+  text: string,
+  sections: readonly SizedSpan[],
+  textSource: TextSource | undefined,
+  headings: readonly Heading[],
+): Roster {
+  let needsSplit = false;
+  for (const section of sections) {
+    if (section.bytes > OUTLINE_BUDGET_BYTES) {
+      needsSplit = true;
+      break;
+    }
+  }
+  if (!needsSplit) return { kind: 'section', entries: sections };
+
+  const allowHeadings = textSource !== 'pdf';
+  const hasOtherBreaks =
+    allowHeadings && (text.includes('\r') || text.includes('\u2028') || text.includes('\u2029'));
+  const entries: SizedSpan[] = [];
+  const splitParents = new Map<string, SplitParent>();
+  let hIdx = 0;
+
+  for (let sIdx = 0; sIdx < sections.length; sIdx += 1) {
+    const section = sections[sIdx];
+    if (section === undefined) continue;
+    if (section.bytes <= OUTLINE_BUDGET_BYTES) {
+      entries.push(section);
+      continue;
+    }
+
+    let expanded: SizedSpan[] | undefined;
+    if (allowHeadings) {
+      const isPreamble = sIdx === 0 && section.name === 'Präambel';
+      const minIndex = isPreamble ? section.start : section.start + 1;
+      while (hIdx < headings.length && (headings[hIdx]?.index ?? 0) < minIndex) hIdx += 1;
+
+      const inner: { index: number; text: string }[] = [];
+      let prevName: string | undefined;
+      while (hIdx < headings.length) {
+        const heading = headings[hIdx];
+        if (heading === undefined || heading.index >= section.end) break;
+        hIdx += 1;
+        if (heading.quoted || heading.text === prevName) continue;
+        inner.push({ index: heading.index, text: heading.text });
+        prevName = heading.text;
+      }
+
+      const firstInner = inner[0];
+      if (inner.length >= 2 && firstInner !== undefined) {
+        const prefixCheckStart = isPreamble
+          ? section.start
+          : findLineEnd(text, section.start, hasOtherBreaks);
+        const hasVorspann = hasNonWhitespace(text, prefixCheckStart, firstInner.index);
+
+        const subSpans: { bytes: number; end: number; name: string; start: number }[] = [];
+        if (hasVorspann) {
+          subSpans.push({
+            name: `${section.name}${SUB_SECTION_SEP}Vorspann`,
+            start: section.start,
+            end: firstInner.index,
+            bytes: 0,
+          });
+        }
+        for (let i = 0; i < inner.length; i += 1) {
+          const current = inner[i];
+          if (current === undefined) continue;
+          subSpans.push({
+            name: `${section.name}${SUB_SECTION_SEP}${current.text}`,
+            start: i === 0 && !hasVorspann ? section.start : current.index,
+            end: inner[i + 1]?.index ?? section.end,
+            bytes: 0,
+          });
+        }
+        numberRepeats(subSpans, ' [', ']');
+
+        expanded = [];
+        for (const sub of subSpans) {
+          sub.bytes = utf8LengthRange(text, sub.start, sub.end);
+          const parts = windowEntry(text, sub);
+          if (parts !== undefined) expanded.push(...parts);
+          else expanded.push(sub);
+        }
+      }
+    }
+
+    expanded ??= windowEntry(text, section);
+    if (expanded !== undefined && expanded.length >= 2) {
+      entries.push(...expanded);
+      splitParents.set(section.name, {
+        span: { name: section.name, start: section.start, end: section.end },
+        entries: expanded.map((entry) => entry.name),
+      });
+    } else {
+      entries.push(section);
+    }
+  }
+
+  return splitParents.size > 0
+    ? { kind: 'section', entries, splitParents }
+    : { kind: 'section', entries };
+}
+
+/**
+ * Top-level section name an entry of a section roster belongs to: strips any ` — <sub-entry>`
+ * suffix or trailing ` (Part n of N)` window suffix. Top-level section names never contain ` — `
+ * or end in ` (Part n of N)`, so the mapping is unambiguous.
+ */
+function sectionParentName(name: string): string {
+  const sep = name.indexOf(SUB_SECTION_SEP);
+  if (sep !== -1) return name.slice(0, sep);
+  return PART_NAME.test(name) ? name.replace(PART_NAME, '') : name;
+}
+
+/**
+ * Order a document-order section roster for an outline or `available` list: top-level sections
+ * ranked largest-first by whole-section byte size, with each split section's sub-entries kept
+ * grouped together in document order. Unsplit rosters sort identically to `b.bytes - a.bytes`.
+ */
+function orderSectionOutline(entries: readonly SectionMeta[]): SectionMeta[] {
+  const groups: {
+    readonly entries: SectionMeta[];
+    readonly order: number;
+    readonly parent: string;
+    totalBytes: number;
+  }[] = [];
+  for (const { name, bytes } of entries) {
+    const parent = sectionParentName(name);
+    const prev = groups.at(-1);
+    if (prev !== undefined && prev.parent === parent) {
+      prev.entries.push({ name, bytes });
+      prev.totalBytes += bytes;
+    } else {
+      groups.push({ parent, totalBytes: bytes, order: groups.length, entries: [{ name, bytes }] });
+    }
+  }
+  groups.sort((a, b) => b.totalBytes - a.totalBytes || a.order - b.order);
+  const out: SectionMeta[] = [];
+  for (const group of groups) {
+    for (const entry of group.entries) out.push(entry);
+  }
+  return out;
 }
 
 /**
@@ -1416,23 +1841,37 @@ export function addressableSections(
   format: DocumentFormat,
   textSource?: TextSource,
 ): DocumentSection[] {
-  return rosterOf(text, format, textSource, scanHeadings(text));
+  const { kind, entries } = rosterOf(text, format, textSource, scanHeadings(text));
+  return kind === undefined ? [] : entriesOf(text, entries, kind);
 }
 
-/** {@link addressableSections} over a scan already read. */
+/** {@link addressableSections} over a scan already read, carrying spans without slicing text. */
 function rosterOf(
   text: string,
   format: DocumentFormat,
   textSource: TextSource | undefined,
   scan: HeadingScan,
-): DocumentSection[] {
+): Roster {
   const spans = markSpans(text, sectionHeadings(scan));
-  if (spans.length >= 2) return entriesOf(text, spans, 'section');
-  if (format === 'markdown' && textSource !== 'pdf' && utf8Length(text) > OUTLINE_BUDGET_BYTES) {
-    const headings = headingRoster(text, scan.headings);
-    if (headings.length > 0) return headings;
+  if (spans.length >= 2) {
+    const sections = sizedSpans(text, spans);
+    return format === 'markdown'
+      ? expandSectionRoster(text, sections, textSource, scan.headings)
+      : { kind: 'section', entries: sections };
   }
-  return format === 'markdown' ? windowDocument(text, OUTLINE_BUDGET_BYTES) : [];
+  if (
+    format === 'markdown' &&
+    textSource !== 'pdf' &&
+    (text.length > OUTLINE_BUDGET_BYTES || utf8Length(text) > OUTLINE_BUDGET_BYTES)
+  ) {
+    const headings = headingRoster(text, scan.headings);
+    if (headings.length > 0) return { kind: 'heading', entries: headings };
+  }
+  if (format === 'markdown') {
+    const windows = windowRange(text, 0, text.length, OUTLINE_BUDGET_BYTES);
+    if (windows.length > 0) return { kind: 'window', entries: windows };
+  }
+  return { kind: undefined, entries: [] };
 }
 
 /** A requested name that selected a quoted heading's passage ({@link quotedHeadings}). */
@@ -1449,30 +1888,40 @@ export interface FormerPick {
   readonly name: string;
 }
 
+/** A requested name that matched an unsplit parent of an oversized section ({@link expandSectionRoster}). */
+export interface SplitPick {
+  /** The sub-entries this section expanded into, in document order. */
+  readonly entries: string[];
+  readonly name: string;
+}
+
 /** Outcome of resolving a `sections:[…]` selector against a rendered document. */
 export interface SectionSelection {
   /**
-   * The document's whole entry roster — what the caller can re-pick from. Sections come
-   * largest first; headings and windows keep document order (see {@link outlineDocument}).
+   * The document's whole entry roster — what the caller can re-pick from. Top-level sections come
+   * largest first (with split sub-entries grouped in document order); headings and windows keep
+   * document order (see {@link outlineDocument}).
    */
   readonly available: SectionMeta[];
-  /** Requested names no entry carries that 0.6.2's outline listed, in document order. */
+  /** Requested names no entry or split parent carries that 0.6.2's outline listed, in document order. */
   readonly former: FormerPick[];
   /**
-   * Requested names no entry or former entry carries that selected a quoted heading's passage,
-   * in document order.
+   * Requested names no entry, split parent, or former entry carries that selected a quoted
+   * heading's passage, in document order.
    */
   readonly quoted: QuotedPick[];
   /** The kind of entry `available` lists ({@link DocumentSection}); `undefined` when it is empty. */
   readonly roster: DocumentSection['kind'] | undefined;
+  /** Requested names that matched an unsplit parent of a split oversized section, in document order. */
+  readonly split: SplitPick[];
   /**
-   * Text of the matched entries and former and quoted passages, in document order and each byte
-   * once; `''` when none matched.
+   * Text of the matched entries, split parents, and former and quoted passages, in document order
+   * and each byte once; `''` when none matched.
    */
   readonly text: string;
   /**
-   * Requested names that matched no entry, former entry, or quoted heading, in the order
-   * requested.
+   * Requested names that matched no entry, split parent, former entry, or quoted heading, in the
+   * order requested.
    */
   readonly unmatched: string[];
 }
@@ -1482,12 +1931,13 @@ export interface SectionSelection {
  * counterpart to the outline, resolving through the same {@link addressableSections} roster
  * so every advertised name retrieves. The handler re-fetches the document (the upstream query
  * is deterministic, so it reproduces the same text) and slices it to the requested entries.
- * A name no entry carries that an earlier outline listed selects the passage it did: an entry
- * of 0.6.2's outline ({@link formerEntries}), else a quoted heading under the name outlines gave
- * it before quotations were read ({@link quotedHeadings}). An entry's name always wins, and a
- * 0.6.2 entry wins over a quoted heading, as it did in 0.6.2. Reports the unmatched names and
- * the full roster alongside the matched text so the handler can disclose a mismatch instead of
- * silently returning something the caller didn't ask for.
+ * A name matching an unsplit parent of an oversized section resolves to its full unsplit section
+ * before 0.6.2 {@link formerEntries} and 0.6.1 {@link quotedHeadings}, reporting its sub-entries
+ * in `split`. Otherwise a name no entry carries that an earlier outline listed selects the passage
+ * it did: an entry of 0.6.2's outline ({@link formerEntries}), else a quoted heading under the
+ * name outlines gave it before quotations were read ({@link quotedHeadings}). Reports the
+ * unmatched names and the full roster alongside the matched text so the handler can disclose a
+ * mismatch instead of silently returning something the caller didn't ask for.
  */
 export function selectDocumentSections(
   text: string,
@@ -1496,13 +1946,40 @@ export function selectDocumentSections(
   textSource?: TextSource,
 ): SectionSelection {
   const scan = scanHeadings(text);
-  const sections = rosterOf(text, format, textSource, scan);
-  const roster = sections[0]?.kind;
-  const entries = entrySpans(text, sections);
-  const names = new Set(sections.map((section) => section.name));
+  const { kind: roster, entries, splitParents } = rosterOf(text, format, textSource, scan);
   const wanted = new Set(want);
   const requested = [...wanted];
-  const missing = new Set(requested.filter((name) => !names.has(name)));
+  const available: SectionMeta[] = [];
+  const matchedEntries: EntrySpan[] = [];
+  const found = new Set<string>();
+  const hasWanted = wanted.size > 0;
+  for (const entry of entries) {
+    available.push({ name: entry.name, bytes: entry.bytes });
+    if (hasWanted && wanted.has(entry.name)) {
+      matchedEntries.push(entry);
+      found.add(entry.name);
+    }
+  }
+  const missing = new Set<string>();
+  for (const name of requested) {
+    if (!found.has(name)) missing.add(name);
+  }
+
+  const splitMatches: SplitParent[] = [];
+  if (missing.size > 0 && splitParents !== undefined) {
+    for (const name of missing) {
+      const parent = splitParents.get(name);
+      if (parent === undefined) continue;
+      splitMatches.push(parent);
+      missing.delete(name);
+    }
+    splitMatches.sort((a, b) => a.span.start - b.span.start);
+  }
+  const splitPassages = splitMatches.map((match) => match.span);
+  const split: SplitPick[] = splitMatches.map((match) => ({
+    name: match.span.name,
+    entries: [...match.entries],
+  }));
 
   const formerPassages =
     missing.size > 0
@@ -1533,13 +2010,11 @@ export function selectDocumentSections(
   // it, so a multi-entry selection reassembles the source byte for byte and its size is the sum
   // of the byte sizes the outline advertised. Inserting one would put bytes on the wire that are
   // not in the document — enough, in a table-heavy RIS body, to split a table at the seam and
-  // orphan its rows from their header row. A former or quoted passage overlapping a selected
-  // entry is already in its text, so the spans are merged rather than concatenated.
-  const spans = [
-    ...entries.filter((entry) => wanted.has(entry.name)),
-    ...formerPassages,
-    ...quotedPassages,
-  ].sort((a, b) => a.start - b.start);
+  // orphan its rows from their header row. A split parent, former, or quoted passage overlapping
+  // a selected entry is already in its text, so the spans are merged rather than concatenated.
+  const spans = [...matchedEntries, ...splitPassages, ...formerPassages, ...quotedPassages].sort(
+    (a, b) => a.start - b.start,
+  );
   let reach = 0;
   const pieces: string[] = [];
   for (const { start, end } of spans) {
@@ -1548,16 +2023,21 @@ export function selectDocumentSections(
     reach = Math.max(reach, end);
   }
 
-  const available = sections.map(({ name, bytes }) => ({ name, bytes }));
-  // Same split as the outline's: a section roster is a menu, so largest first puts the
-  // substantial units on top; a heading or window roster is a reading sequence and keeps
-  // document order.
-  if (roster === 'section') available.sort((a, b) => b.bytes - a.bytes);
+  // Same split as the outline's: a section roster is a menu, so top-level sections rank largest
+  // first with each split section's sub-entries grouped in document order; a heading or window
+  // roster is a reading sequence and keeps document order.
+  const orderedAvailable =
+    roster === 'section'
+      ? splitParents !== undefined
+        ? orderSectionOutline(available)
+        : available.sort((a, b) => b.bytes - a.bytes)
+      : available;
   return {
-    available,
+    available: orderedAvailable,
     former,
     quoted,
     roster,
+    split,
     text: pieces.join(''),
     unmatched: requested.filter((name) => stillMissing.has(name) && !quotedNamed.has(name)),
   };
@@ -1646,32 +2126,52 @@ function formerNameNotice(picks: readonly FormerPick[]): string {
 }
 
 /**
+ * The notice for names that matched an unsplit parent of an oversized §/Artikel/Anlage section:
+ * each parent name, the sub-entries it expanded into, and that it returns the full unsplit
+ * section.
+ */
+function splitParentNotice(picks: readonly SplitPick[]): string {
+  const one = picks.length === 1;
+  const list = picks
+    .map(({ name, entries }) => `${quoteNames([name])} (split into ${quoteEntries(entries)})`)
+    .join(', ');
+  return `${list}: ${one ? 'a section' : 'sections'} over the ${OUTLINE_BUDGET_BYTES}-byte budget, split in this document’s outline, so ${one ? 'it returns' : 'each returns'} the full unsplit section. Select individual sub-entries in parentheses for smaller pieces.`;
+}
+
+/**
  * Apply the outline-on-overflow contract to rendered document text: whole under the byte
  * budget (or with fewer than two addressable entries), else an outline of `roster`. The
  * caller passes the roster it already resolved through {@link addressableSections}, so the
  * outline it advertises and the wording of its notice describe the same entries; the `notice`
  * builder is caller-specific (each points at its own re-call).
  *
- * `outlineOnOverflow` sorts entries largest first and offers no opt-out. That reads as a menu
- * for a section roster, where the names say what each entry is. A heading or window roster is a
- * reading sequence — notes follow the order of the items they explain, and an entry's parts
- * follow each other — and a caller that walks `sections` in array order, the obvious way to
- * read one, would take the document out of order, so document order is restored for it here.
+ * For a section roster, top-level sections are ranked largest-first by whole-section byte size
+ * while each split section's sub-entries stay grouped together in document order. A heading or
+ * window roster is a reading sequence — notes follow the order of the items they explain, and an
+ * entry's parts follow each other — so document order is restored for it here.
  */
 export function outlineDocument(
   text: string,
   roster: readonly DocumentSection[],
   notice: (sections: SectionMeta[]) => string,
 ): OutlineResult<{ text: string }> {
+  let ordered: SectionMeta[] | undefined;
   const decision = outlineOnOverflow(
     { text },
     {
       budget: OUTLINE_BUDGET_BYTES,
       extract: () => roster.map(({ name, bytes }) => ({ name, bytes })),
-      notice,
+      notice: (rawSections) => {
+        if (roster[0]?.kind === 'section') {
+          ordered = orderSectionOutline(roster);
+          return notice(ordered);
+        }
+        return notice(rawSections);
+      },
     },
   );
-  if (decision.kind === 'full' || roster[0]?.kind === 'section') return decision;
+  if (decision.kind === 'full') return decision;
+  if (ordered !== undefined) return { ...decision, sections: ordered };
   const order = new Map(roster.map((entry, i) => [entry.name, i] as const));
   return {
     ...decision,
@@ -1695,6 +2195,32 @@ export function headingRosterLayout(roster: readonly DocumentSection[]): string 
     ? `; an entry over the ${OUTLINE_BUDGET_BYTES}-byte budget is cut at line breaks into parts named "<heading> (Part n of N)", which can open mid-sentence`
     : '';
   return `${roster.length} entries for its own headings, in document order${parts}`;
+}
+
+/**
+ * Disclosure appended to a section-outline or selector-miss notice when any §/Artikel/Anlage
+ * section over {@link OUTLINE_BUDGET_BYTES} was expanded into inner-heading sub-entries or
+ * `(Part n of N)` byte windows. Empty when no section was split, leaving under-budget notices
+ * untouched.
+ */
+export function sectionSplitDisclosure(sections: readonly Pick<SectionMeta, 'name'>[]): string {
+  let hasSubHeadings = false;
+  let hasParts = false;
+  for (const { name } of sections) {
+    if (!hasSubHeadings && name.includes(SUB_SECTION_SEP)) hasSubHeadings = true;
+    if (!hasParts && PART_NAME.test(name)) hasParts = true;
+    if (hasSubHeadings && hasParts) break;
+  }
+  if (hasSubHeadings && hasParts) {
+    return ` Sections over the ${OUTLINE_BUDGET_BYTES}-byte budget are split by their own headings ("<section> — <heading>") in document order within each section, with any entry still over the budget cut at line breaks into "(Part n of N)" parts (which can open mid-sentence).`;
+  }
+  if (hasSubHeadings) {
+    return ` Sections over the ${OUTLINE_BUDGET_BYTES}-byte budget are split by their own headings ("<section> — <heading>") in document order within each section.`;
+  }
+  if (hasParts) {
+    return ` Sections over the ${OUTLINE_BUDGET_BYTES}-byte budget are cut at line breaks into "<section> (Part n of N)" parts in document order within each section, which can open mid-sentence.`;
+  }
+  return '';
 }
 
 /**
@@ -1873,7 +2399,7 @@ const ContentUrlsSchema = z
 export const risGetDocument = tool('ris_get_document', {
   title: 'Get RIS Document',
   description:
-    'Fetch one RIS document’s full text or its rendition URLs, with explicit binding status and the amtssigniert authentic PDF surfaced wherever it exists. Address the document exactly one of two ways: document_number plus application (both copied verbatim from a ris_search_* or ris_lookup_citation result), or a document_url — a record’s own document_url or eli (an ELI or Dokument.wxe web view, read for the document it names without fetching the link), one of its content_urls, or, for a draft’s companion documents (Erläuterungen, Textgegenüberstellung, WFA, cover letter, annexes), a ris_search_drafts record’s materials[].url, which is the only route to them. format: markdown (default — the HTML rendition converted to markdown, or the PDF’s extracted text where a PDF is the only rendition), html (raw HTML rendition), xml (the RIS Nutzdaten XML), or urls_only (no fetch — every rendition URL, including the Authentisch PDF). Format availability varies by application and the tool degrades explicitly, never silently: consolidated law, gazettes, case law, drafts, and most sectoral collections carry full text; district and municipal promulgations and court rules (Bvb, GrA, KmGer) publish only the signed authentic PDF; party-transparency decisions and council minutes (Upts, Mrp) are PDF-only; the 1848–1940 imperial gazettes (BgblAlt) are metadata-only. Where a PDF is the only rendition — those PDF-only and authentic-PDF-only applications, and a draft companion filed with no html twin — markdown returns the text extracted from it (text_source: pdf, a "--- Page N of M ---" line before each page, a notice naming the PDF); for an authentic application the signed PDF stays the binding artifact to cite. html and xml there, every format on BgblAlt, and a PDF whose text cannot be extracted (a scan with no text layer — no OCR is performed — or an oversized, unreadable, or unreachable file) return a format_unavailable notice with the usable URL, not an error. Every result carries binding_status; only authentic (amtssigniert) publications are legally binding. This tool returns content, not fresh metadata — the metadata rides the search/lookup step that produced the document number. When the markdown text overflows the 40,000-byte budget the tool returns an outline (kind: outline) instead of truncating: the document’s §/Artikel/Anlage sections, with text before the first as a Präambel, where that makes at least two entries, listed largest first; otherwise its own headings in document order — a draft’s Erläuterungen by its notes (Zu Z 10 (§ 14 Abs. 3 EU-JZG)), a decision by Spruch and Begründung — with an entry over the budget cut into parts named "<heading> (Part 1 of 2)"; and where it has fewer than two headings, contiguous byte windows named Part 1 of N … Part N of N covering the whole text, in document order. Re-call with sections:[…] naming outline entries to retrieve just those; a name matching nothing returns the outline again with a notice rather than the whole document. Windows and parts are cut at line breaks, not at sentence or § boundaries, so one can open mid-sentence — read them in order and pull the neighbour when a passage straddles a cut. Raw html and xml renditions are never sliced: at or under the 40,000-byte budget they return whole; over it the result is kind: link — no text, truncated: true, the full byte_size, and content_urls, whose html or xml entry fetches the whole artifact in one GET. Every HTML rendition opens with a 40–70 KB stylesheet, so html practically always returns kind: link — read with markdown, parse with xml, and fetch content_urls.html for the authentic markup. Markdown drops the screen-reader expansions RIS ships alongside each abbreviated citation, keeping the visible citation form, and prints each Absatz, Ziffer, and litera under its own statutory label — (1a), 2., b) — with no generated list number in front; raw html/xml renditions are returned exactly as published.',
+    'Fetch one RIS document’s full text or its rendition URLs, with explicit binding status and the amtssigniert authentic PDF surfaced wherever it exists. Address the document exactly one of two ways: document_number plus application (both copied verbatim from a ris_search_* or ris_lookup_citation result), or a document_url — a record’s own document_url or eli (an ELI or Dokument.wxe web view, read for the document it names without fetching the link), one of its content_urls, or, for a draft’s companion documents (Erläuterungen, Textgegenüberstellung, WFA, cover letter, annexes), a ris_search_drafts record’s materials[].url, which is the only route to them. format: markdown (default — the HTML rendition converted to markdown, or the PDF’s extracted text where a PDF is the only rendition), html (raw HTML rendition), xml (the RIS Nutzdaten XML), or urls_only (no fetch — every rendition URL, including the Authentisch PDF). Format availability varies by application and the tool degrades explicitly, never silently: consolidated law, gazettes, case law, drafts, and most sectoral collections carry full text; district and municipal promulgations and court rules (Bvb, GrA, KmGer) publish only the signed authentic PDF; party-transparency decisions and council minutes (Upts, Mrp) are PDF-only; the 1848–1940 imperial gazettes (BgblAlt) are metadata-only. Where a PDF is the only rendition — those PDF-only and authentic-PDF-only applications, and a draft companion filed with no html twin — markdown returns the text extracted from it (text_source: pdf, a "--- Page N of M ---" line before each page, a notice naming the PDF); for an authentic application the signed PDF stays the binding artifact to cite. html and xml there, every format on BgblAlt, and a PDF whose text cannot be extracted (a scan with no text layer — no OCR is performed — or an oversized, unreadable, or unreachable file) return a format_unavailable notice with the usable URL, not an error. Every result carries binding_status; only authentic (amtssigniert) publications are legally binding. This tool returns content, not fresh metadata — the metadata rides the search/lookup step that produced the document number. When the markdown text overflows the 40,000-byte budget the tool returns an outline (kind: outline) instead of truncating: the document’s §/Artikel/Anlage sections, with text before the first as a Präambel, where that makes at least two entries, top-level sections listed largest first — with any section over the 40,000-byte budget split by its own unquoted inner headings into "<section> — <heading>" sub-entries (grouped in document order within the section, any sub-entry still over the budget cut into "(Part n of N)" parts) or directly into "<section> (Part n of N)" byte windows when it carries fewer than two unquoted inner headings; otherwise its own headings in document order — a draft’s Erläuterungen by its notes (Zu Z 10 (§ 14 Abs. 3 EU-JZG)), a decision by Spruch and Begründung — with an entry over the budget cut into parts named "<heading> (Part 1 of 2)"; and where it has fewer than two headings, contiguous byte windows named Part 1 of N … Part N of N covering the whole text, in document order. Re-call with sections:[…] naming outline entries to retrieve just those; a name matching nothing returns the outline again with a notice rather than the whole document. Windows and parts are cut at line breaks, not at sentence or § boundaries, so one can open mid-sentence — read them in order and pull the neighbour when a passage straddles a cut. Raw html and xml renditions are never sliced: at or under the 40,000-byte budget they return whole; over it the result is kind: link — no text, truncated: true, the full byte_size, and content_urls, whose html or xml entry fetches the whole artifact in one GET. Every HTML rendition opens with a 40–70 KB stylesheet, so html practically always returns kind: link — read with markdown, parse with xml, and fetch content_urls.html for the authentic markup. Markdown drops the screen-reader expansions RIS ships alongside each abbreviated citation, keeping the visible citation form, and prints each Absatz, Ziffer, and litera under its own statutory label — (1a), 2., b) — with no generated list number in front; raw html/xml renditions are returned exactly as published.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     document_number: z
@@ -1904,7 +2430,7 @@ export const risGetDocument = tool('ris_get_document', {
       .array(z.string())
       .optional()
       .describe(
-        'Entry names to retrieve, each copied verbatim from a prior outline response (kind: outline) — §/Artikel/Anlage section names, a document’s own heading names (a part of one ends " (Part 1 of 2)"), or window names of the form "Part 2 of 6". Omit for the full document, which returns an outline instead when the markdown overflows the 40,000-byte budget. A name that matches no entry is never silently ignored: one an earlier outline of the document listed (a "§ 1 (2)" before a translation’s German and English headings shared one entry, a "Part 2 of 3" window before the document was outlined by its own headings) returns the passage it returned then, with a notice naming the entries now holding it; one naming a heading inside quoted replacement text (an amending act’s „…“ wording, which stays inside the entry quoting it) returns that heading’s passage with a notice naming the entry; otherwise a total miss returns the outline (kind: outline) with a notice, a partial miss returns the matched entries with a notice naming others to pick from. Applies to markdown only. html and xml are never sliced — the selector is ignored with a notice, and they return whole under the 40,000-byte budget and as kind: link over it; urls_only carries no text to select from.',
+        'Entry names to retrieve, each copied verbatim from a prior outline response (kind: outline) — §/Artikel/Anlage section names (including split sub-entries "<section> — <heading>" or "<section> (Part n of N)"), a document’s own heading names (a part of one ends " (Part 1 of 2)"), or window names of the form "Part 2 of 6". Omit for the full document, which returns an outline instead when the markdown overflows the 40,000-byte budget. A name that matches no entry is never silently ignored: an unsplit parent name of an oversized section (e.g. "Anlage" or "Artikel 1") returns the full unsplit section with a notice naming its sub-entries; one an earlier outline of the document listed (a "§ 1 (2)" before a translation’s German and English headings shared one entry, a "Part 2 of 3" window before the document was outlined by its own headings) returns the passage it returned then, with a notice naming the entries now holding it; one naming a heading inside quoted replacement text (an amending act’s „…“ wording, which stays inside the entry quoting it) returns that heading’s passage with a notice naming the entry; otherwise a total miss returns the outline (kind: outline) with a notice, a partial miss returns the matched entries with a notice naming others to pick from. Applies to markdown only. html and xml are never sliced — the selector is ignored with a notice, and they return whole under the 40,000-byte budget and as kind: link over it; urls_only carries no text to select from.',
       ),
   }),
   output: z.object({
@@ -1943,12 +2469,12 @@ export const risGetDocument = tool('ris_get_document', {
     sections: z
       .array(
         OUTLINE_VARIANT.shape.sections.element.describe(
-          'A retrievable entry — a §/Artikel/Anlage section, one of the document’s own headings or a part of one, or a Part n of N byte window — with its UTF-8 byte size.',
+          'A retrievable entry — a §/Artikel/Anlage section (or a split sub-entry "<section> — <heading>" / "<section> (Part n of N)"), one of the document’s own headings or a part of one, or a Part n of N byte window — with its UTF-8 byte size.',
         ),
       )
       .optional()
       .describe(
-        'Present when kind = outline: the document’s addressable entries, each with its UTF-8 byte size — §/Artikel/Anlage sections listed largest first; where the markdown is not divided into such sections, its own headings in document order, an entry over the budget split into "<heading> (Part n of N)" parts; where it has fewer than two headings, Part n of N byte windows in document order, summing to byte_size. A translation’s German and English headings for one provision are one section holding both languages; a section name repeated further down the document carries [2], [3] (never an Absatz number). Copy names into the sections input verbatim to retrieve them; naming several in one call returns their text concatenated in document order, with nothing inserted between them.',
+        'Present when kind = outline: the document’s addressable entries, each with its UTF-8 byte size — §/Artikel/Anlage sections with top-level sections listed largest first by whole-section size, any section over the 40,000-byte budget split into "<section> — <heading>" sub-entries (or "<section> (Part n of N)" byte windows) grouped in document order within its section; where the markdown is not divided into such sections, its own headings in document order, an entry over the budget split into "<heading> (Part n of N)" parts; where it has fewer than two headings, Part n of N byte windows in document order, summing to byte_size. A translation’s German and English headings for one provision are one section holding both languages; a section name repeated further down the document carries [2], [3] (never an Absatz number). Copy names into the sections input verbatim to retrieve them; naming several in one call returns their text concatenated in document order, with nothing inserted between them.',
       ),
     binding_status: z
       .enum(BINDING_STATUSES)
@@ -1970,7 +2496,7 @@ export const risGetDocument = tool('ris_get_document', {
       .string()
       .optional()
       .describe(
-        'Present when the text was extracted from a PDF (names the PDF and what extraction loses, ahead of any other notice below), when an html rendition carries only page images and its PDF has no extractable text (gives the image count, names content_urls.pdf and why, ahead of any other notice below), when the requested text format is unavailable or a PDF’s text could not be extracted (names why and the usable URL, and that a sections:[…] selector was ignored), when the document overflowed to an outline (names what its entries are, their order, and how to retrieve them), when an html or xml rendition overflowed to a link (names content_urls.<format> and format: markdown), when a sections:[…] entry matched no section or was ignored (names the unmatched entries), or when one selected the passage of a name an earlier outline listed or of a heading inside quoted replacement text (names the entries holding it).',
+        'Present when the text was extracted from a PDF (names the PDF and what extraction loses, ahead of any other notice below), when an html rendition carries only page images and its PDF has no extractable text (gives the image count, names content_urls.pdf and why, ahead of any other notice below), when the requested text format is unavailable or a PDF’s text could not be extracted (names why and the usable URL, and that a sections:[…] selector was ignored), when the document overflowed to an outline (names what its entries are, their order, any over-budget section splits or part cuts, and how to retrieve them), when an html or xml rendition overflowed to a link (names content_urls.<format> and format: markdown), when a sections:[…] entry matched no section or was ignored (names the unmatched entries), or when one selected an unsplit parent of an oversized section, the passage of a name an earlier outline listed, or a heading inside quoted replacement text (names the entries holding it).',
       ),
   },
   // Notices quote caller text — unmatched sections:[…] names and URLs carrying the
@@ -2191,12 +2717,13 @@ export const risGetDocument = tool('ris_get_document', {
         // without sections:[…] — that re-call only outlines a document over the byte
         // budget, and returns the whole text for every document under it.
         const notice = joinNotices(
+          selection.split.length > 0 ? splitParentNotice(selection.split) : undefined,
           selection.quoted.length > 0 ? quotedPassageNotice(selection.quoted) : undefined,
           selection.former.length > 0 ? formerNameNotice(selection.former) : undefined,
           selection.unmatched.length === 0
             ? undefined
             : selection.available.length > 0
-              ? `Returned only the matched entries — ${quoteNames(selection.unmatched)} named no entry of this document and ${skipped} This document has ${roster}; copy a name verbatim and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`
+              ? `Returned only the matched entries — ${quoteNames(selection.unmatched)} named no entry of this document and ${skipped} This document has ${roster}; copy a name verbatim and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.${selection.roster === 'section' ? sectionSplitDisclosure(selection.available) : ''}`
               : `Returned only the matched passages — ${quoteNames(selection.unmatched)} named no heading of this document and ${skipped}`,
         );
         if (notice !== undefined) notify(notice);
@@ -2210,7 +2737,7 @@ export const risGetDocument = tool('ris_get_document', {
       if (selection.available.length > 0) {
         notify(
           selection.roster === 'section'
-            ? `sections:[…] matched nothing — ${quoteNames(selection.unmatched)} named no section of this document, so the outline below is a selector mismatch, not a size overflow. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`
+            ? `sections:[…] matched nothing — ${quoteNames(selection.unmatched)} named no section of this document, so the outline below is a selector mismatch, not a size overflow.${sectionSplitDisclosure(selection.available)} Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`
             : `sections:[…] matched nothing — ${quoteNames(selection.unmatched)} named no entry of this document. It is addressed as ${roster}. Copy a name verbatim from sections and re-call ris_get_document with the same addressing — e.g. ${exampleSectionNames(selection.available)}.`,
         );
         return {
@@ -2243,7 +2770,7 @@ export const risGetDocument = tool('ris_get_document', {
           // The three largest, which `sections` lists first, as for a section roster.
           return `Document too large to return in full${size}. It is not divided into §/Artikel/Anlage sections, so the outline lists ${headingRosterLayout(addressable)}. ${recall} — e.g. ${exampleSectionNames(sections)}.`;
         default:
-          return `Document too large to return in full${size}. ${recall} — e.g. ${exampleSectionNames(sections)}.`;
+          return `Document too large to return in full${size}.${sectionSplitDisclosure(sections)} ${recall} — e.g. ${exampleSectionNames(sections)}.`;
       }
     });
     if (decision.kind === 'full') {
