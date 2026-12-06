@@ -55,6 +55,7 @@ await createApp({
   ],
   resources: [risDocumentResource],
   skills: 'skills',
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
   setup(core) {
     // Parse RIS_* here so a bad value stops startup behind the config banner, not every call.
     getServerConfig();

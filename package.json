@@ -94,7 +94,7 @@
   },
   "trustedDependencies": ["@socketsecurity/bun-security-scanner"],
   "dependencies": {
-    "@cyanheads/mcp-ts-core": "^0.13.24",
+    "@cyanheads/mcp-ts-core": "^0.13.26",
     "node-html-markdown": "^2.0.0",
     "pino-pretty": "^13.2.0",
     "unpdf": "^2.2.3",
