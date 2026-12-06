@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.4](changelog/0.6.x/0.6.4.md) — 2026-12-06
+
+Split oversized §/Artikel/Anlage sections in ris_get_document, resolve VwGH dated E/B and year-before-Nr. gazette cites, add consolidated-law gazette filters and section-prefix folding, fix Gr states, BgblAlt queries, and History fields, and wire opt-in usage reports.
+
 ## [0.6.3](changelog/0.6.x/0.6.3.md) — 2026-11-29
 
 ris_lookup_citation resolves a VwGH Rechtssatz by case number and ordinal, ris_get_document outlines oversized documents by their own headings and keeps a translation's provisions whole, Justiz records carry subject_areas and reported_in, and a RIS redirect loop is reported as not worth retrying.
