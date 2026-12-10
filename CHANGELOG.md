@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.5](changelog/0.6.x/0.6.5.md) — 2026-12-10
+
+Filter Austrian district and municipal gazettes by state and search legacy Niederösterreich by classification or date in force.
+
 ## [0.6.4](changelog/0.6.x/0.6.4.md) — 2026-12-06
 
 Split oversized §/Artikel/Anlage sections in ris_get_document, resolve VwGH dated E/B and year-before-Nr. gazette cites, add consolidated-law gazette filters and section-prefix folding, fix Gr states, BgblAlt queries, and History fields, and wire opt-in usage reports.
