@@ -339,7 +339,7 @@ function openSideNotice(
 export const risSearchLegislation = tool('ris_search_legislation', {
   title: 'Search Austrian Legislation',
   description:
-    'Search Austrian consolidated law and English translations: federal law (scope: federal, the default), one Bundesland (scope: burgenland … wien), municipal law (municipality plus a state scope — selected norms in 7 Bundesländer; none from Burgenland or Tirol), or English translations of selected federal laws (language: english, federal only, ~138 documents). One document is one § / Artikel / Anlage; fetch a whole law by filtering law_id, or filter consolidated provisions by original/latest-change gazette via gazette_number and gazette_organ. Searches apply the version in force today in Austria by default — set in_force_as_of for another date, include_all_versions: true for full version history, or an entered_force / left_force window for new-law and repeal tracking; the three version filters are mutually exclusive, and the applied date is echoed back in the result. query is full text (boolean UND/ODER/NICHT or AND/OR/NOT, trailing-only * wildcard); title matches title, short title, and abbreviation ("DSG"). For a specific citation like "§ 6 DSG", ris_lookup_citation resolves it deterministically instead. Consolidated text is informational, not legally binding — the authentic gazette artifact lives in ris_search_gazette.',
+    'Search Austrian consolidated law and English translations: federal law (scope: federal, the default), one Bundesland (scope: burgenland … wien), municipal law (municipality plus a state scope — selected norms in 7 Bundesländer; none from Burgenland or Tirol), or English translations of selected federal laws (language: english, federal only, ~138 documents). One document is one § / Artikel / Anlage; fetch a whole law by filtering law_id, or filter consolidated provisions by original/latest-change gazette via gazette_number and gazette_organ. German searches apply the version in force today in Austria by default and echo the applied date. Set in_force_as_of for another date or include_all_versions: true to override it and search every version. English translations reject in_force_as_of and ignore include_all_versions. Use an entered_force_* or left_force_* window for new-law and repeal tracking without either filter. query is full text (boolean UND/ODER/NICHT or AND/OR/NOT, trailing-only * wildcard); title matches title, short title, and abbreviation ("DSG"). For a specific citation like "§ 6 DSG", ris_lookup_citation resolves it deterministically instead. Consolidated text is informational, not legally binding — the authentic gazette artifact lives in ris_search_gazette.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     query: filterText
@@ -361,13 +361,13 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     municipality: filterText
       .optional()
       .describe(
-        'Municipality name for municipal law (e.g. "Graz" — RIS’s spelling, not "Stadt Graz"). Requires a state scope; combines only with query, title, and in_force_as_of. Coverage is selected norms in 7 Bundesländer (no Burgenland/Tirol). Omit to search consolidated law; a blank value is rejected.',
+        'Municipality name for municipal law (e.g. "Graz" — RIS’s spelling, not "Stadt Graz"). Requires a state scope and supports query, title, in_force_as_of, and include_all_versions. Coverage is selected norms in 7 Bundesländer (no Burgenland/Tirol). Omit to search consolidated law; a blank value is rejected.',
       ),
     language: z
       .enum(['german', 'english'])
       .default('german')
       .describe(
-        'german (default) searches the authoritative German corpus; english searches the ~138 unofficial English translations of selected federal laws (requires scope: federal; combines only with query and title).',
+        'german (default) searches the authoritative German corpus; english searches the ~138 unofficial English translations of selected federal laws (requires scope: federal; supports query and title). English translations have no version history: in_force_as_of is rejected and include_all_versions has no effect.',
       ),
     in_force_as_of: isoDateString
       .optional()
@@ -378,7 +378,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .boolean()
       .optional()
       .describe(
-        'true searches every historical version (no in-force date filter) — version-history research. Overrides in_force_as_of; mutually exclusive with the force-window filters.',
+        'true searches every historical version (no in-force date filter). Overrides in_force_as_of and cannot be combined with force-window filters. Has no effect with language: english, whose translations have no version history.',
       ),
     entered_force_from: isoDateString
       .optional()
@@ -481,16 +481,16 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then any in_force_as_of date ignored because include_all_versions is true; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   errors: [
     {
       reason: 'scope_filter_mismatch',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A filter was combined with a scope, municipality, or language that does not support it, or mutually exclusive version filters were combined — rejected locally before any upstream call; the message names the offending pair.',
+      when: 'A filter was combined with a scope, municipality, or language that does not support it, or a force window was combined with in_force_as_of or include_all_versions: true — rejected locally before any upstream call; the message names the offending pair.',
       recovery:
-        'Drop the named filter or adjust scope: municipality needs a state scope and supports query/title/in_force_as_of; english supports query/title under scope: federal. Version filters are exclusive — pick in_force_as_of, include_all_versions, OR a force-window.',
+        'Drop the named filter or adjust scope: municipality needs a state scope and supports query, title, in_force_as_of, and include_all_versions. English translations support query and title under scope: federal, reject in_force_as_of, and ignore include_all_versions. For German searches, include_all_versions overrides in_force_as_of. Use a force window without either filter.',
     },
     {
       reason: 'invalid_query',
@@ -606,7 +606,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
               : undefined;
     if (windowParam !== undefined && (explicitAsOf !== undefined || includeAllVersions)) {
       throw fail(
-        `${windowParam} cannot be combined with ${includeAllVersions ? 'include_all_versions' : 'in_force_as_of'} — version filters are exclusive: pick in_force_as_of, include_all_versions, OR a force-window.`,
+        `${windowParam} cannot be combined with ${includeAllVersions ? 'include_all_versions' : 'in_force_as_of'}. Use a force window without either filter.`,
       );
     }
 
@@ -614,6 +614,10 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       application === 'Erv' || includeAllVersions || windowParam !== undefined
         ? undefined
         : (explicitAsOf ?? todayInAustria());
+    const versionOverrideNotice =
+      includeAllVersions && explicitAsOf !== undefined
+        ? `Ignored in_force_as_of (${explicitAsOf}) because include_all_versions searches every version.`
+        : undefined;
     const served = servePageSize(input.page_size);
 
     // Two calls are answered here with an empty page instead of a RIS request: Burgenland and
@@ -629,7 +633,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     if (localAnswer !== undefined) {
       ctx.enrich.total(0);
       ctx.enrich({ page: input.page ?? 1, pageSize: served.pageSize ?? 20 });
-      ctx.enrich.notice(joinNotices(served.notice, localAnswer));
+      ctx.enrich.notice(joinNotices(served.notice, versionOverrideNotice, localAnswer));
       return { results: [] };
     }
 
@@ -808,6 +812,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     const results = keptHits.map((hit) => toRecord(hit, application));
     const notice = joinNotices(
       served.notice,
+      versionOverrideNotice,
       sectionFoldNotice,
       enteredForceTo !== undefined && enteredForceFrom === undefined
         ? openSideNotice(results, OPEN_SIDES.entry)

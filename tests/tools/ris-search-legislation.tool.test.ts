@@ -18,6 +18,7 @@ import {
 } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
   type LegislationRecord,
@@ -230,6 +231,86 @@ describe('risSearchLegislation — in_force_as_of defaulting', () => {
     const input = risSearchLegislation.input.parse({ language: 'english' });
     await risSearchLegislation.handler(input, ctx);
     expect(getEnrichment(ctx).appliedInForceAsOf).toBeUndefined();
+  });
+
+  it('treats all versions as a no-op in English while still rejecting an explicit date', async () => {
+    const english = { language: 'english', title: 'Data Protection' } as const;
+    const plain = await runToolContract(risSearchLegislation, english);
+    const withHistory = await runToolContract(risSearchLegislation, {
+      ...english,
+      include_all_versions: true,
+    });
+    expect(withHistory.structuredContent).toEqual(plain.structuredContent);
+    expect(searchLegislation.mock.calls.map(([params]) => params)).toEqual([
+      { application: 'Erv', title: 'Data Protection' },
+      { application: 'Erv', title: 'Data Protection' },
+    ]);
+
+    const error = await contractError(risSearchLegislation, {
+      ...english,
+      include_all_versions: true,
+      in_force_as_of: '2020-01-01',
+    });
+    expect(error.data).toMatchObject({ reason: 'scope_filter_mismatch' });
+    expect(searchLegislation).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('risSearchLegislation — all-versions override (#131)', () => {
+  const override = { in_force_as_of: '2020-01-01', include_all_versions: true } as const;
+  const notice =
+    'Ignored in_force_as_of (2020-01-01) because include_all_versions searches every version.';
+
+  it('keeps the all-versions request and combines the override with paging and zero-hit guidance', async () => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+    const search = { title: 'DSG', section_from: '1', section_to: '1', page_size: 12 };
+    const history = await runToolContract(risSearchLegislation, {
+      ...search,
+      include_all_versions: true,
+    });
+    const combined = await runToolContract(risSearchLegislation, { ...search, ...override });
+    expect(searchLegislation).toHaveBeenCalledTimes(2);
+    const [historyParams, combinedParams] = searchLegislation.mock.calls.map(([params]) => params);
+    expect(combinedParams).toEqual(historyParams);
+    expect(combinedParams).not.toHaveProperty('inForceAsOf');
+    expect(combined.structuredContent).not.toHaveProperty('appliedInForceAsOf');
+    expect(history.structuredContent).not.toMatchObject({
+      notice: expect.stringContaining(notice),
+    });
+    const { notice: combinedNotice } = z
+      .object({ notice: z.string() })
+      .parse(combined.structuredContent);
+    expect(combinedNotice).toMatch(/page_size.*Ignored in_force_as_of.*0 documents matched\./u);
+    expect(combinedNotice).toContain(notice);
+    expect(contentText(combined)).toContain(combinedNotice);
+  });
+
+  it('adds the override to the local municipal coverage notice without querying RIS', async () => {
+    const result = await runToolContract(risSearchLegislation, {
+      scope: 'tirol',
+      municipality: 'Innsbruck',
+      ...override,
+    });
+    expect(result.structuredContent).not.toHaveProperty('appliedInForceAsOf');
+    const { notice: municipalNotice } = z
+      .object({ notice: z.string() })
+      .parse(result.structuredContent);
+    expect(municipalNotice).toContain(notice);
+    expect(municipalNotice).toContain('RIS was not queried');
+    expect(contentText(result)).toContain(municipalNotice);
+    expect(searchLegislation).not.toHaveBeenCalled();
+  });
+
+  it('explains the override in force-window recovery while still rejecting the window', async () => {
+    const args = { ...override, entered_force_from: '2021-01-01' };
+    const error = await contractError(risSearchLegislation, args);
+    expect(error.data).toMatchObject({
+      reason: 'scope_filter_mismatch',
+      recovery: { hint: expect.stringContaining('include_all_versions overrides in_force_as_of') },
+    });
+    const result = await runToolContract(risSearchLegislation, args);
+    expect(contentText(result)).toContain('include_all_versions overrides in_force_as_of');
+    expect(searchLegislation).not.toHaveBeenCalled();
   });
 });
 
