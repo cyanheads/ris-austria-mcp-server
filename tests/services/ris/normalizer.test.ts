@@ -66,6 +66,32 @@ function withMetadata(
 
 const NIL = { '@xsi:nil': 'true' };
 
+describe('GBK Judikatur metadata (#134)', () => {
+  const fields = ['senate', 'discriminationGround', 'discriminationConduct'];
+
+  it('omits blank, nil, and missing values on a sparse GBK record', () => {
+    const response = withMetadata('search-vfgh.json', 'JFR_20260616_26V00023_01', ['Judikatur'], {
+      Vfgh: undefined,
+      Gbk: { Senat: ' \t ', Diskriminierungstatbestand: NIL },
+    });
+    const hit = parseSearchResponse(response).hits[0]!;
+    expect(hit.documentNumber).toBe('JFR_20260616_26V00023_01');
+    for (const field of fields) expect(hit.metadata).not.toHaveProperty(field);
+  });
+
+  it('ignores GBK-shaped keys on another court’s metadata', () => {
+    const response = withMetadata(
+      'search-vfgh.json',
+      'JFR_20260616_26V00023_01',
+      ['Judikatur', 'Vfgh'],
+      { Senat: 'I', Diskriminierungsgrund: 'Alter', Diskriminierungstatbestand: 'Kündigung' },
+    );
+    const hit = parseSearchResponse(response).hits[0]!;
+    expect(hit.application).toBe('Vfgh');
+    for (const field of fields) expect(hit.metadata).not.toHaveProperty(field);
+  });
+});
+
 /** Every record of a page by document number — the page has to parse whole for any of them to exist. */
 function metadataById<T>(payload: unknown): Map<string, T> {
   const { hits } = parseSearchResponse(payload);

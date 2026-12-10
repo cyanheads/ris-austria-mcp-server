@@ -257,6 +257,7 @@ export interface RawJudikaturAppNode {
   readonly Anmerkung?: string;
   readonly Bundesland?: string;
   readonly Diskriminierungsgrund?: string;
+  readonly Diskriminierungstatbestand?: string;
   readonly EntscheidendeBehoerde?: string;
   readonly Entscheidungsart?: string;
   /** Justiz subject areas (Fachgebiete) — on tagged decision texts only, never on headnotes. */
@@ -561,6 +562,10 @@ export interface RisJudikaturMetadata {
   readonly decisionKind?: string;
   /** Full-decision web view (GesamteEntscheidungUrl). */
   readonly decisionUrl?: string;
+  /** GBK's description of the conduct at issue (Diskriminierungstatbestand). */
+  readonly discriminationConduct?: string;
+  /** GBK's discrimination ground label (Diskriminierungsgrund). */
+  readonly discriminationGround?: string;
   /** ECLI (EuropeanCaseLawIdentifier). */
   readonly ecli?: string;
   /** Vfgh guiding principle (Leitsatz). */
@@ -593,6 +598,8 @@ export interface RisJudikaturMetadata {
   readonly reference?: string;
   /** Where a Justiz decision is reported (Justiz Fundstelle), unsplit — Justiz only. */
   readonly reportedIn?: string;
+  /** Deciding GBK senate (Senat). */
+  readonly senate?: string;
   /** Bundesland (Lvwg/Uvs). */
   readonly state?: string;
   /** Justiz subject areas (Fachgebiete) in upstream order, absent when RIS sends none. */

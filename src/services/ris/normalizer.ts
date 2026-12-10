@@ -115,6 +115,12 @@ function rawText(value: string | { readonly '@xsi:nil': string } | undefined): s
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+/** Trim outer whitespace and use the LF line endings CommonMark reads back. */
+function trimmedText(value: string | undefined): string | undefined {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed === '' ? undefined : trimmed.replace(/\r\n?/gu, '\n');
+}
+
 /**
  * Clean a Schlagworte value into one comma-separated list. RIS breaks keyword groups with
  * `<br/>` ("e-rk3, Inh<br/>Gewinnabsicht, …"), which cleaning turns into line breaks; a
@@ -564,6 +570,7 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
   // Justiz only: an LVwG headnote's Rechtssatznummern is its ordinal within the decision ("12"),
   // not a number decisions cite it by.
   const justiz = appKey === 'Justiz';
+  const gbk = appKey === 'Gbk' ? node : undefined;
   const rechtssatzNumbers = justiz ? coerceWrappedList(node.Rechtssatznummern) : [];
   const subjectAreas = justiz ? coerceWrappedList(node.Fachgebiete) : [];
   return prune<RisJudikaturMetadata>({
@@ -577,6 +584,8 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
     decisionDocumentType: rawText(raw.Dokumenttyp),
     decisionKind: rawText(node.Entscheidungsart),
     decisionUrl: rawText(raw.GesamteEntscheidungUrl),
+    discriminationConduct: trimmedText(gbk?.Diskriminierungstatbestand),
+    discriminationGround: trimmedText(gbk?.Diskriminierungsgrund),
     ecli: rawText(raw.EuropeanCaseLawIdentifier),
     guidingPrinciple: cleanText(node.Leitsatz),
     headnotesUrl: rawText(raw.RechtssaetzeUrl),
@@ -598,6 +607,7 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
     // carries the norm reference that marks a norm-index record.
     reference: appKey === 'Normenliste' ? cleanText(node.Fundstelle) : undefined,
     reportedIn: justiz ? cleanText(node.Fundstelle) : undefined,
+    senate: trimmedText(gbk?.Senat),
     state: rawText(node.Bundesland),
     subjectAreas: subjectAreas.length > 0 ? subjectAreas : undefined,
     summary: cleanText(node.Kurzinformation),

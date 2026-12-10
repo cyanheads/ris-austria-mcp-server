@@ -142,6 +142,17 @@ export const CaseLawRecordSchema = z
       .string()
       .optional()
       .describe('Issuing body name (Organ), e.g. "Verfassungsgerichtshof".'),
+    senate: z.string().optional().describe('Deciding senate on GBK records (Senat).'),
+    discrimination_ground: z
+      .string()
+      .optional()
+      .describe('German discrimination ground label on GBK records (Diskriminierungsgrund).'),
+    discrimination_conduct: z
+      .string()
+      .optional()
+      .describe(
+        'RIS description of the conduct at issue on GBK records (Diskriminierungstatbestand).',
+      ),
     case_numbers: z
       .array(z.string().describe('One Geschäftszahl.'))
       .describe(
@@ -295,6 +306,12 @@ export function toRecord(hit: RisHit, fallbackApplication: string): CaseLawRecor
       ...(md.decisionKind !== undefined && { decision_kind: md.decisionKind }),
       ...(md.decisionDocumentType !== undefined && { decision_type: md.decisionDocumentType }),
       ...(md.decisionUrl !== undefined && { decision_url: md.decisionUrl }),
+      ...(md.discriminationConduct !== undefined && {
+        discrimination_conduct: md.discriminationConduct,
+      }),
+      ...(md.discriminationGround !== undefined && {
+        discrimination_ground: md.discriminationGround,
+      }),
       ...(md.ecli !== undefined && { ecli: md.ecli }),
       ...(md.headnotesUrl !== undefined && { headnotes_url: md.headnotesUrl }),
       indexes: [...md.indexes],
@@ -309,6 +326,7 @@ export function toRecord(hit: RisHit, fallbackApplication: string): CaseLawRecor
       }),
       ...(md.rechtssatzOrdinal !== undefined && { rechtssatz_ordinal: md.rechtssatzOrdinal }),
       ...(md.reportedIn !== undefined && { reported_in: md.reportedIn }),
+      ...(md.senate !== undefined && { senate: md.senate }),
       ...(md.state !== undefined && { state: md.state }),
       ...(md.subjectAreas !== undefined && { subject_areas: [...md.subjectAreas] }),
       ...(md.summary !== undefined && { summary: md.summary }),
@@ -778,6 +796,13 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
         facts.push(`**Subject areas:** ${joined(r.subject_areas, ', ')}`);
       }
       if (facts.length > 0) lines.push(facts.join(' | '));
+      if (r.senate !== undefined) lines.push(labeled('Senate', r.senate));
+      if (r.discrimination_ground !== undefined) {
+        lines.push(labeled('Discrimination ground', r.discrimination_ground));
+      }
+      if (r.discrimination_conduct !== undefined) {
+        lines.push(labeled('Discrimination conduct', r.discrimination_conduct));
+      }
       if (r.norm_index !== undefined) {
         const norm: string[] = [];
         if (r.norm_index.abbreviation !== undefined) {

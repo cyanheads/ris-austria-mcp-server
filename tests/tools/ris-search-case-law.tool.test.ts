@@ -863,6 +863,56 @@ describe('risSearchCaseLaw — record mapping and format() parity', () => {
   });
 });
 
+describe('risSearchCaseLaw — GBK metadata (#134)', () => {
+  it('preserves a spaced ground and multiline conduct on both response surfaces', async () => {
+    const conduct =
+      'Belästigung *und* Benachteiligung\nbei der Begründung des Arbeitsverhältnisses';
+    searchCaseLaw.mockResolvedValue(
+      parseSearchResponse({
+        OgdSearchResult: {
+          OgdDocumentResults: {
+            Hits: { '#text': '1', '@pageNumber': '1', '@pageSize': '20' },
+            OgdDocumentReference: {
+              Data: {
+                Metadaten: {
+                  Technisch: {
+                    ID: 'GBK_TEST',
+                    Applikation: 'Gbk',
+                    Organ: 'Gleichbehandlungskommission',
+                  },
+                  Judikatur: {
+                    Gbk: {
+                      Kommission: 'Gleichbehandlungskommission',
+                      Senat: ' III ',
+                      Diskriminierungsgrund: ' Ethnische Zugehörigkeit ',
+                      Diskriminierungstatbestand:
+                        ' Belästigung *und* Benachteiligung\r\nbei der Begründung des Arbeitsverhältnisses ',
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      }),
+    );
+    const result = await runToolContract(risSearchCaseLaw, { court: 'gbk' });
+    expect(risSearchCaseLaw.output.parse(result.structuredContent).results).toMatchObject([
+      {
+        court: 'Gbk',
+        organ: 'Gleichbehandlungskommission',
+        senate: 'III',
+        discrimination_ground: 'Ethnische Zugehörigkeit',
+        discrimination_conduct: conduct,
+      },
+    ]);
+    const text = readCommonMark(contentText(result));
+    expect(text).toContain('⟨strong⟩Senate:⟨/strong⟩ III');
+    expect(text).toContain('⟨strong⟩Discrimination ground:⟨/strong⟩ Ethnische Zugehörigkeit');
+    expect(text).toContain(conduct);
+  });
+});
+
 describe('risSearchCaseLaw — Rechtssatz numbers and legal areas on Justiz records (#104)', () => {
   async function callWire(page: unknown, input: Record<string, unknown>) {
     searchCaseLaw.mockResolvedValue(page);
