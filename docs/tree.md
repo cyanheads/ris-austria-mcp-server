@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-11-30 06:33:25
+Generated on: 2026-12-10 10:47:44
 
 ```text
 ris-austria-mcp-server/
@@ -138,6 +138,7 @@ ris-austria-mcp-server/
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
 │   ├── prune-musl-packages.ts
+│   ├── refresh-ris-municipalities.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -179,6 +180,7 @@ ris-austria-mcp-server/
 │   │       │   ├── justiz-subject-areas.ts
 │   │       │   ├── law-types.ts
 │   │       │   ├── ministries.ts
+│   │       │   ├── municipal-gazette-names.ts
 │   │       │   ├── search-syntax.ts
 │   │       │   ├── section-types.ts
 │   │       │   ├── stages.ts

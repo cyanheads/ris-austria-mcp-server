@@ -403,6 +403,50 @@ describe('buildCaseLawRequest', () => {
 });
 
 describe('buildGazetteRequest', () => {
+  it('keeps legacy Niederösterreich publication dates independent of the force date', () => {
+    expect(buildGazetteRequest({ application: 'LgblNO', publishedTo: '2010-01-01' })).toEqual({
+      controller: 'Landesrecht',
+      params: { Applikation: 'LgblNO', 'Ausgabedatum.Bis': '2010-01-01' },
+    });
+  });
+
+  it.each(['0001/1-62', '6075-1', '0001', '0001/1-6'])(
+    'passes Gliederungszahl %s to RIS unchanged without a default force date',
+    (systematicNumber) => {
+      expect(buildGazetteRequest({ application: 'LgblNO', systematicNumber })).toEqual({
+        controller: 'Landesrecht',
+        params: { Applikation: 'LgblNO', Gliederungszahl: systematicNumber },
+      });
+    },
+  );
+
+  it('combines legacy Niederösterreich classification, force date, and publication date', () => {
+    expect(
+      buildGazetteRequest({
+        application: 'LgblNO',
+        inForceAsOf: '2010-01-01',
+        publishedFrom: '1990-01-01',
+        systematicNumber: '0001',
+      }).params,
+    ).toEqual({
+      Applikation: 'LgblNO',
+      'Ausgabedatum.Von': '1990-01-01',
+      FassungVom: '2010-01-01',
+      Gliederungszahl: '0001',
+    });
+  });
+
+  it.each([
+    ['systematicNumber', '0001'],
+    ['inForceAsOf', '2010-01-01'],
+  ] as const)('rejects %s outside the LgblNO builder route', (param, value) => {
+    const error = captureThrow(() =>
+      buildGazetteRequest({ application: 'LgblAuth', [param]: value }),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(error.data).toMatchObject({ application: 'LgblAuth', param });
+  });
+
   it('maps BgblAuth filters including part and type flags', () => {
     const { controller, params } = buildGazetteRequest({
       application: 'BgblAuth',

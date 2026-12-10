@@ -870,6 +870,26 @@ describe('risLookupCitation — state gazette legacy-series fallback (#27)', () 
     expect(result.guidance).toContain('Gliederungszahl');
     expect(result.guidance).toContain('state_era: legacy');
   });
+
+  it('names systematic_number on both surfaces when a Niederösterreich citation misses', async () => {
+    searchGazette.mockResolvedValue(zeroHits());
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'LGBl. Nr. 61/2010',
+      state: 'niederoesterreich',
+    });
+
+    expect(searchGazette).toHaveBeenCalledExactlyOnceWith(
+      { application: 'LgblAuth', number: '61/2010', state: 'niederoesterreich' },
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(result.structuredContent).toMatchObject({
+      found: false,
+      guidance: expect.stringContaining('systematic_number'),
+      kind: 'gazette',
+    });
+    expect(contentText(result)).toContain('systematic_number');
+  });
 });
 
 describe('risLookupCitation — a resolved gazette names its application (#105)', () => {

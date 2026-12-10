@@ -20,14 +20,15 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 
-import { RIS_STATES } from '@/services/ris/reference/index.js';
+import { MUNICIPAL_GAZETTE_NAMES } from '@/services/ris/reference/municipal-gazette-names.js';
+import { foldStateName, RIS_STATES } from '@/services/ris/reference/states.js';
 import type {
   GazetteApplication,
   GazetteSearchParams,
   RisStateCode,
 } from '@/services/ris/request-builder.js';
 import { getRisService } from '@/services/ris/ris-service.js';
-import type { RisHit } from '@/services/ris/types.js';
+import type { RisHit, RisSearchResult } from '@/services/ris/types.js';
 
 import {
   failMinistrySearchError,
@@ -51,6 +52,53 @@ const GAZETTE_SCOPE_VALUES = ['federal', ...STATE_CODES, 'district', 'municipal'
   'municipal',
 ];
 const STATE_CODE_SET = new Set<string>(STATE_CODES);
+const STATES_BY_ELI_CODE = new Map<string, RisStateCode>(
+  RIS_STATES.map((s) => [s.eliCode, s.code]),
+);
+
+/** RIS ignores this Bundesland on GrA. Filter the municipality search one upstream page at a time. */
+function filterUpperAustria(result: RisSearchResult) {
+  const hits: RisHit[] = [];
+  const otherStates = new Set<string>();
+  let otherCount = 0;
+  let unknownCount = 0;
+  for (const hit of result.hits) {
+    const metadataState =
+      hit.metadata.controller === 'Gemeinden'
+        ? foldStateName(hit.metadata.state, STATE_CODE_SET)
+        : undefined;
+    let state: RisStateCode | undefined;
+    if (typeof metadataState === 'string' && isStateScope(metadataState)) {
+      state = metadataState;
+    } else {
+      const eliCode = /^GEMREA_([a-z]{2})_\d{5}_\d{8}_\S+$/iu.exec(hit.documentNumber)?.[1];
+      if (eliCode !== undefined) state = STATES_BY_ELI_CODE.get(eliCode.toUpperCase());
+    }
+    if (state === 'oberoesterreich') {
+      hits.push(hit);
+    } else if (state === undefined) {
+      unknownCount += 1;
+    } else {
+      otherCount += 1;
+      otherStates.add(state);
+    }
+  }
+
+  const exact = result.page === 1 && result.total === result.hits.length && unknownCount === 0;
+  const total = exact ? hits.length : result.total;
+  const other =
+    otherCount > 0
+      ? `Excluded ${otherCount} on this page from ${[...otherStates].sort().join(', ')}.`
+      : undefined;
+  const unknown =
+    unknownCount > 0
+      ? `Excluded ${unknownCount} on this page because RIS did not identify their Bundesland.`
+      : undefined;
+  const count = exact
+    ? undefined
+    : `Only verified Oberösterreich entries are shown. totalCount (${total}) is the upstream municipality total before state filtering.`;
+  return { hits, total, notice: joinNotices(other, unknown, count) };
+}
 
 /** Binding label per gazette application (canonical seven-label list, Design Decisions). */
 const GAZETTE_BINDING: Record<
@@ -294,7 +342,7 @@ function callerFacingRejection(rejected: UnsupportedParam, where: string): strin
     case 'issuer':
       return `issuer is not available for ${where} — the issuing-body filter covers the 2004-and-later federal gazette and ordinance gazettes. Drop issuer.`;
     case 'number':
-      return `number is not available for ${where}. Drop number, or set state_era: 'current' to search Niederösterreich's authentic Landesgesetzblatt by number.`;
+      return `number is not available for ${where}. Use systematic_number for the Gliederungszahl, or set state_era: 'current' to search Niederösterreich's authentic Landesgesetzblatt by number.`;
     case 'part':
       return `part is not available for ${where} — federal gazette parts I/II/III exist only from 1997. Drop part.`;
     case 'sortBy':
@@ -344,7 +392,7 @@ export const GazetteRecordSchema = z
       .string()
       .optional()
       .describe(
-        'The gazette that carried the entry — on the 1945–2003 federal tier its citation (Fundstelle, e.g. "StGBl. Nr. 1/1945", "BGBl. I Nr. 50/1999"), on the 1848–1940 tier the gazette title (Kundmachungsorgan, e.g. "Staatsgesetzblatt für die Republik Österreich"). Gazettes filed in one tier can share a gazette_number — the 1945 StGBl. and BGBl., and the 1848–1940 gazettes in their changeover years — and this tells them apart.',
+        'The gazette that carried the entry — on the 1945–2003 federal tier its citation (Fundstelle, e.g. "StGBl. Nr. 1/1945", "BGBl. I Nr. 50/1999"), on the 1848–1940 tier the gazette title (Kundmachungsorgan, e.g. "Staatsgesetzblatt für die Republik Österreich"), or on district gazettes the promulgation organ (Kundmachungsorgan, e.g. "VBl. JE Nr."). Gazettes filed in one tier can share a gazette_number — the 1945 StGBl. and BGBl., and the 1848–1940 gazettes in their changeover years — and this tells them apart.',
       ),
     part: z
       .string()
@@ -364,6 +412,14 @@ export const GazetteRecordSchema = z
       .string()
       .optional()
       .describe('Issuing body (Einbringer / Organ), where the record carries one.'),
+    state: z
+      .string()
+      .optional()
+      .describe('Bundesland as RIS writes it — district and municipal gazettes.'),
+    district: z
+      .string()
+      .optional()
+      .describe('Bezirk as RIS writes it — municipal gazettes, where RIS supplies it.'),
     district_authority: z
       .string()
       .optional()
@@ -373,7 +429,9 @@ export const GazetteRecordSchema = z
     municipality: z
       .string()
       .optional()
-      .describe('Municipality the promulgation belongs to (Gemeinde) — municipal gazettes only.'),
+      .describe(
+        'Municipality the promulgation belongs to (Gemeinde) — municipal gazettes only. When RIS omits Gemeinde, derived only for Organ names that exactly match the RIS municipality vocabulary.',
+      ),
     title: z.string().optional().describe('Full document title, HTML markup stripped.'),
     short_title: z.string().optional().describe('Short title (Kurztitel), where assigned.'),
     eli: z
@@ -500,20 +558,27 @@ export function toRecord(hit: RisHit, application: GazetteApplication): GazetteR
       ...(md.districtAuthority !== undefined && { district_authority: md.districtAuthority }),
       ...(md.gazetteNumber !== undefined && { gazette_number: md.gazetteNumber }),
       ...(issuer !== undefined && { issuer }),
+      ...(md.promulgation !== undefined && { promulgation: md.promulgation }),
       ...(md.publishedDate !== undefined && { published: md.publishedDate }),
       ...(md.shortTitle !== undefined && { short_title: md.shortTitle }),
+      ...(md.state !== undefined && { state: md.state }),
       ...(md.title !== undefined && { title: md.title }),
       ...(md.normType !== undefined && { type: md.normType }),
     };
   }
   if (md.controller === 'Gemeinden') {
+    const municipality =
+      md.municipality ??
+      (hit.organ !== undefined && MUNICIPAL_GAZETTE_NAMES.has(hit.organ) ? hit.organ : undefined);
     return {
       ...base,
+      ...(md.district !== undefined && { district: md.district }),
       ...(md.gazetteNumber !== undefined && { gazette_number: md.gazetteNumber }),
       ...(issuer !== undefined && { issuer }),
-      ...(md.municipality !== undefined && { municipality: md.municipality }),
+      ...(municipality !== undefined && { municipality }),
       ...(md.publishedDate !== undefined && { published: md.publishedDate }),
       ...(md.shortTitle !== undefined && { short_title: md.shortTitle }),
+      ...(md.state !== undefined && { state: md.state }),
       ...(md.title !== undefined && { title: md.title }),
       ...(md.normType !== undefined && { type: md.normType }),
     };
@@ -524,7 +589,7 @@ export function toRecord(hit: RisHit, application: GazetteApplication): GazetteR
 export const risSearchGazette = tool('ris_search_gazette', {
   title: 'Search Austrian Gazettes',
   description:
-    'Browse Austria’s promulgation record — the authentic, legally binding gazettes — at every level of government. scope picks the jurisdiction: federal (default; the Bundesgesetzblatt across three era tiers auto-routed by year — BgblAuth 2004+ authentic, BgblPdf 1945–2003, BgblAlt 1848–1940 metadata-only ÖNB scans; one call serves one tier, so a published_from/published_to interval crossing 2004-01-01 or 1945-01-01 is rejected with the boundaries to split at, and RIS carries no federal gazette for 1941–1944), one Bundesland (its Landesgesetzblatt), district (Bezirke promulgations), or municipal (Gemeinde promulgations). For a state scope, series selects law gazettes (law_gazette, the default → LGBl) vs ordinance gazettes (ordinance_gazette → Verordnungsblätter, currently Tirol only), and state_era picks which era of that series to search: current (the default → the authentic LGBl) or legacy (the state’s earlier non-authentic series — Niederösterreich’s systematic LgblNO, or the older Lgbl elsewhere; Wien carries neither, and ordinance gazettes have no legacy series). Filter by query (full text; on metadata-only BgblAlt 1848–1940, which has no full text, query searches titles unless title is also set — narrow BgblAlt with title, number, and published_from/published_to), title, number ("171/2026" — a pre-2004 number auto-routes to the right era tier), part (federal I/II/III or pre_1997), type (laws/regulations/announcements/other), published_from/to, issuer (federal or ordinance gazettes only), district_authority (district only), or municipality (municipal only). Every result carries a binding label (authentic vs historical_record vs consolidated_informational) and the amtssigniert authentic PDF wherever it exists — the binding artifact, never a paraphrase. For one known gazette number, ris_lookup_citation resolves it directly. Coverage windows, era tiers, and part semantics: ris_list_reference topic applications or gazette_parts.',
+    'Browse Austria’s promulgation record — the authentic, legally binding gazettes — at every level of government. scope picks the jurisdiction: federal (default; the Bundesgesetzblatt across three era tiers auto-routed by year — BgblAuth 2004+ authentic, BgblPdf 1945–2003, BgblAlt 1848–1940 metadata-only ÖNB scans; one call serves one tier, so a published_from/published_to interval crossing 2004-01-01 or 1945-01-01 is rejected with the boundaries to split at, and RIS carries no federal gazette for 1941–1944), one Bundesland (its Landesgesetzblatt), district (Bezirke promulgations), or municipal (Gemeinde promulgations). For a state scope, series selects law gazettes (law_gazette, the default → LGBl) vs ordinance gazettes (ordinance_gazette → Verordnungsblätter, currently Tirol only), and state_era picks which era of that series to search: current (the default → the authentic LGBl) or legacy (the state’s earlier non-authentic series — Niederösterreich’s systematic LgblNO, or the older Lgbl elsewhere; Wien carries neither, and ordinance gazettes have no legacy series). Filter by query (full text; on metadata-only BgblAlt 1848–1940, which has no full text, query searches titles unless title is also set — narrow BgblAlt with title, number, and published_from/published_to), title, number ("171/2026" — a pre-2004 number auto-routes to the right era tier), part (federal I/II/III or pre_1997), type (laws/regulations/announcements/other), published_from/to, issuer (federal or ordinance gazettes only), district_authority (district only), municipality (municipal only), or state (district and municipal only). Use systematic_number and in_force_as_of for legacy Niederösterreich only. Municipal Oberösterreich requires an exact municipality name; RIS cannot serve a state-wide query there. Every result carries a binding label (authentic vs historical_record vs consolidated_informational) and the amtssigniert authentic PDF wherever it exists — the binding artifact, never a paraphrase. For one known gazette number, ris_lookup_citation resolves it directly. Coverage windows, era tiers, and part semantics: ris_list_reference topic applications or gazette_parts.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     scope: foldStateNames(z.enum(GAZETTE_SCOPE_VALUES).default('federal'), {
@@ -532,6 +597,12 @@ export const risSearchGazette = tool('ris_search_gazette', {
       field: 'scope',
     }).describe(
       'Jurisdiction level: federal (default — the Bundesgesetzblatt, era tier auto-routed), a Bundesland (burgenland … wien, its Landesgesetzblatt), district (Bezirke promulgations), or municipal (Gemeinde promulgations).',
+    ),
+    state: foldStateNames(z.enum(STATE_CODES).optional(), {
+      definition: 'ris_search_gazette',
+      field: 'state',
+    }).describe(
+      'District or municipal only. Filter by Bundesland. Municipal Oberösterreich requires municipality because RIS does not support the state filter there.',
     ),
     series: z
       .enum(['law_gazette', 'ordinance_gazette'])
@@ -559,6 +630,17 @@ export const risSearchGazette = tool('ris_search_gazette', {
       .optional()
       .describe(
         'Gazette number, e.g. "171/2026" (federal; the cited form "BGBl. II Nr. 171/2026" works from 2004 only — earlier tiers match the bare "194/1961"), "61/2026" (state), a Kundmachungsnummer (district/municipal). A trailing year routes a federal query to the right era tier; a bare number searches the current tier. Omit to leave unfiltered; a blank value is rejected.',
+      ),
+    systematic_number: filterText
+      .regex(/^[^*?]*$/u, 'Use a full classification or its four-digit family without wildcards.')
+      .optional()
+      .describe(
+        'Gliederungszahl for scope niederoesterreich with state_era legacy only. Pass the full classification (0001/1-62 or 6075-1) or its four-digit family (0001). Preserve leading zeros. RIS matches families and full classifications; partial compound codes do not prefix-match. Omit to leave unfiltered.',
+      ),
+    in_force_as_of: isoDateString
+      .optional()
+      .describe(
+        'Date in force (FassungVom, YYYY-MM-DD) for scope niederoesterreich with state_era legacy only. Omit to search across all versions without a force-date restriction.',
       ),
     part: z
       .enum(['part1', 'part2', 'part3', 'pre_1997'])
@@ -595,7 +677,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
     municipality: filterText
       .optional()
       .describe(
-        'Municipal only. Exact municipality name (Gemeinde), RIS’s spelling. Omit to leave unfiltered; a blank value is rejected.',
+        'Municipal only. Exact municipality name (Gemeinde), as indexed by RIS, including capitalization, accents and punctuation. RIS rejects wildcards here. Omit to leave unfiltered; a blank value is rejected.',
       ),
     sort_by: z
       .enum(['published', 'number'])
@@ -618,7 +700,11 @@ export const risSearchGazette = tool('ris_search_gazette', {
       ),
   }),
   enrichment: {
-    totalCount: z.number().describe('Total matching entries across all pages.'),
+    totalCount: z
+      .number()
+      .describe(
+        'Total entries across all pages. A municipal Oberösterreich notice identifies when this counts upstream matches before local state filtering.',
+      ),
     page: z.number().describe('1-based page number RIS served.'),
     pageSize: z.number().describe('Page size RIS applied.'),
     truncated: z
@@ -634,16 +720,16 @@ export const risSearchGazette = tool('ris_search_gazette', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size, then a BgblAlt query-handling note when query is passed on the metadata-only 1848–1940 tier (routed to titles, or not applied when title is also set), then zero-hit guidance — the likely cause and the concrete next call. A reversed window (published_from later than published_to) is answered without a RIS request: 0 entries, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size, then a BgblAlt query-handling note when query is passed on the metadata-only 1848–1940 tier (routed to titles, or not applied when title is also set), then municipal Oberösterreich filtering and how to interpret totalCount, then zero-hit guidance — the likely cause and the concrete next call. A reversed window (published_from later than published_to) is answered without a RIS request: 0 entries, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   errors: [
     {
       reason: 'scope_filter_mismatch',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A filter was combined with a scope that does not support it (part off federal; series/state_era off a state scope; district_authority off district; municipality off municipal; issuer outside federal/ordinance gazettes), or series: ordinance_gazette was combined with state_era: legacy (ordinance gazettes have no legacy counterpart) — rejected locally before any upstream call; the message names the offending pair.',
+      when: 'A filter was combined with a scope that does not support it (part off federal; series/state_era off a state scope; state outside district/municipal; district_authority off district; municipality off municipal; issuer outside federal/ordinance gazettes; systematic_number or in_force_as_of outside legacy Niederösterreich), municipal Oberösterreich was requested without municipality, or series: ordinance_gazette was combined with state_era: legacy (ordinance gazettes have no legacy counterpart) — rejected locally before any upstream call; the message names the offending pair.',
       recovery:
-        'Drop the named filter or adjust scope: part applies only to scope: federal; series and state_era only to a state scope; district_authority only to scope: district; municipality only to scope: municipal; issuer only to federal or ordinance gazettes. state_era: legacy has no ordinance-gazette counterpart — drop one of that pair. Semantics: ris_list_reference topic gazette_parts or applications.',
+        'Drop the named filter or adjust scope: part applies only to scope: federal; series and state_era only to a state scope; state only to scope: district or municipal; district_authority only to scope: district; municipality only to scope: municipal; issuer only to federal or ordinance gazettes. systematic_number and in_force_as_of require scope: niederoesterreich and state_era: legacy in the law gazette. For municipal Oberösterreich, provide the exact municipality name as indexed by RIS. state_era: legacy has no ordinance-gazette counterpart — drop one of that pair. Semantics: ris_list_reference topic gazette_parts or applications.',
     },
     {
       reason: 'cross_tier_range',
@@ -691,6 +777,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
   async handler(input, ctx) {
     const {
       district_authority: districtAuthority,
+      in_force_as_of: inForceAsOf,
       issuer,
       municipality,
       number,
@@ -699,13 +786,24 @@ export const risSearchGazette = tool('ris_search_gazette', {
       query,
       scope,
       series,
+      state,
       state_era: stateEra,
+      systematic_number: systematicNumber,
       title,
     } = input;
     const isState = isStateScope(scope);
 
     const fail = (message: string) => ctx.fail('scope_filter_mismatch', message);
 
+    if (
+      (systematicNumber !== undefined || inForceAsOf !== undefined) &&
+      !(scope === 'niederoesterreich' && stateEra === 'legacy' && series !== 'ordinance_gazette')
+    ) {
+      const field = systematicNumber !== undefined ? 'systematic_number' : 'in_force_as_of';
+      throw fail(
+        `${field} applies only to the law gazette with scope: 'niederoesterreich' and state_era: 'legacy'.`,
+      );
+    }
     if (input.part !== undefined && scope !== 'federal') {
       throw fail(`part applies only to scope: federal — got scope: '${scope}'.`);
     }
@@ -720,6 +818,15 @@ export const risSearchGazette = tool('ris_search_gazette', {
     }
     if (municipality !== undefined && scope !== 'municipal') {
       throw fail(`municipality applies only to scope: municipal — got scope: '${scope}'.`);
+    }
+    if (state !== undefined && scope !== 'district' && scope !== 'municipal') {
+      throw fail(`state applies only to scope: district or municipal — got scope: '${scope}'.`);
+    }
+    const filterMunicipalState = scope === 'municipal' && state === 'oberoesterreich';
+    if (filterMunicipalState && municipality === undefined) {
+      throw fail(
+        'RIS cannot filter the municipal gazette by Oberösterreich. Set municipality to the exact name as indexed by RIS.',
+      );
     }
     if (
       issuer !== undefined &&
@@ -782,8 +889,8 @@ export const risSearchGazette = tool('ris_search_gazette', {
       return { results: [] };
     }
 
-    const stateForBuilder: RisStateCode | undefined =
-      isStateScope(scope) && application !== 'LgblNO' ? scope : undefined;
+    const stateForBuilder =
+      isState && application !== 'LgblNO' ? scope : filterMunicipalState ? undefined : state;
 
     /**
      * BgblAlt (1848–1940) is metadata-only with no document text, so RIS silently ignores
@@ -809,6 +916,8 @@ export const risSearchGazette = tool('ris_search_gazette', {
       ...(effectiveQuery !== undefined && { query: effectiveQuery }),
       ...(effectiveTitle !== undefined && { title: effectiveTitle }),
       ...(number !== undefined && { number }),
+      ...(systematicNumber !== undefined && { systematicNumber }),
+      ...(inForceAsOf !== undefined && { inForceAsOf }),
       ...(input.part !== undefined && { part: input.part }),
       ...(input.type !== undefined && { type: input.type }),
       ...(publishedFrom !== undefined && { publishedFrom }),
@@ -838,21 +947,32 @@ export const risSearchGazette = tool('ris_search_gazette', {
           { state: 'state_era' },
         );
       });
+    const filtered = filterMunicipalState ? filterUpperAustria(result) : undefined;
+    const hits = filtered?.hits ?? result.hits;
+    const total = filtered?.total ?? result.total;
     ctx.log.info('Gazette search completed', {
       application,
-      hits: result.hits.length,
-      total: result.total,
+      hits: hits.length,
+      total,
     });
 
-    ctx.enrich.total(result.total);
+    ctx.enrich.total(total);
     ctx.enrich({ page: result.page, pageSize: result.pageSize, servedApplication: application });
     if (result.total > (result.page - 1) * result.pageSize + result.hits.length) {
       ctx.enrich({ truncated: true });
     }
 
     let zeroHit: string | undefined;
-    if (result.total === 0) {
+    if (total === 0) {
       const fragments = ['0 gazette entries matched.'];
+      if (systematicNumber !== undefined) {
+        fragments.push(
+          'Verify the Gliederungszahl or retry with its four-digit family. Partial compound codes do not match.',
+        );
+      }
+      if (inForceAsOf !== undefined) {
+        fragments.push('Verify the date in force, or omit in_force_as_of to search every version.');
+      }
       if (number !== undefined) {
         fragments.push(
           "Verify part and year — a 'BGBl. II' number returns nothing when filtered to part1. For a single known number, ris_lookup_citation resolves it directly (and routes pre-2004 numbers to the right era tier).",
@@ -894,6 +1014,11 @@ export const risSearchGazette = tool('ris_search_gazette', {
           'District promulgations cover NÖ (2021+), OÖ/Tirol (2022+), Vorarlberg (2022-07+), Burgenland (2023+), Steiermark (2013+); Salzburg districts publish in the Salzburg LGBl. Windows: ris_list_reference topic applications.',
         );
       }
+      if (scope === 'municipal' && result.total === 0) {
+        fragments.push(
+          'Municipal gazettes in RIS currently cover Oberösterreich, Tirol and Vorarlberg. A municipality filter uses the exact RIS spelling.',
+        );
+      }
       if (isState && series === 'ordinance_gazette') {
         fragments.push(
           "Verordnungsblätter in RIS currently cover Tirol (2022+) — other states' ordinance gazettes are not yet published here.",
@@ -901,10 +1026,10 @@ export const risSearchGazette = tool('ris_search_gazette', {
       }
       zeroHit = fragments.join(' ');
     }
-    const notice = joinNotices(served.notice, bgblAltQueryNotice, zeroHit);
+    const notice = joinNotices(served.notice, bgblAltQueryNotice, filtered?.notice, zeroHit);
     if (notice !== undefined) ctx.enrich.notice(notice);
 
-    return { results: result.hits.map((hit) => toRecord(hit, application)) };
+    return { results: hits.map((hit) => toRecord(hit, application)) };
   },
 
   // format() populates content[] — the markdown twin of structuredContent. Every output
@@ -935,6 +1060,8 @@ export const risSearchGazette = tool('ris_search_gazette', {
       if (facts.length > 0) lines.push(facts.join(' | '));
       const origin: string[] = [];
       if (r.issuer !== undefined) origin.push(`**Issuer:** ${esc(r.issuer)}`);
+      if (r.state !== undefined) origin.push(`**State:** ${esc(r.state)}`);
+      if (r.district !== undefined) origin.push(`**District:** ${esc(r.district)}`);
       if (r.district_authority !== undefined) {
         origin.push(`**District authority:** ${esc(r.district_authority)}`);
       }

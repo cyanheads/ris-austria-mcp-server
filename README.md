@@ -58,7 +58,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 ### `ris_search_legislation` <sub>tool</sub>
 
 - Search by `query` (full text) or `title` (title, short title, or abbreviation such as "DSG"). `scope` is `federal` (default) or a Bundesland, `municipality` switches a state scope to municipal law (`Gr`, selected norms across 7 Bundesländer — none from Burgenland or Tirol), and `language: english` searches the ~138 English translations
-- `in_force_as_of` defaults to today in Austria and is echoed as `appliedInForceAsOf`; `include_all_versions` and the `entered_force_*` / `left_force_*` windows are mutually exclusive alternatives. Consolidated federal/state searches (`BrKons`/`LrKons`) also filter by `gazette_number` and `gazette_organ` (original or latest-change gazette within the active version filter)
+- `in_force_as_of` defaults to today in Austria and is echoed as `appliedInForceAsOf`. Setting `include_all_versions: true` overrides an explicit date and names it in a notice. When filtering by an `entered_force_*` or `left_force_*` window, omit both `in_force_as_of` and `include_all_versions: true`. English translations have no version history. Consolidated federal/state searches (`BrKons`/`LrKons`) also filter by `gazette_number` and `gazette_organ` (original or latest-change gazette within the active version filter)
 - Records carry `law_id` (filter on it for every section of a law), `section_label`, `abbreviation`, `keywords`, in-force dates, `eli`, `celex_references`, and `content_urls`. Consolidated records carry the cites that make up `promulgation` as `original_gazette`, `latest_change_gazette`, and `latest_change_relation`
 
 ---
@@ -67,16 +67,16 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 
 - `court` is required, one code per call. Filter by `query`, cited `norm` ("DSG §1"), `case_number`, `decided_from`/`decided_to`, and `decision_type` (`headnote`, `full_text`, or `all`, the default). Court-specific filters include `court_name` (justiz), `state` (lvwg/uvs), and `collection_number` (vfgh/vwgh/uvs); one sent to the wrong court fails as `court_filter_mismatch`
 - `norm` searches an article in any spelling ("Art. 6 DSGVO", "DSGVO Art6", "Artikel 6 MRK") under all three spellings RIS indexes, and the notice names the expression sent
-- Records carry `case_numbers` (a headnote lists every decision it covers), `decision_date`, `ecli`, `norms_cited`, and `guiding_principle` on headnotes; justiz records add `legal_areas`, justiz decision texts `subject_areas` (Fachgebiete) and `reported_in` (the journals reporting the decision), justiz headnotes `rechtssatz_numbers`, and vwgh headnotes `rechtssatz_ordinal`
+- Records carry `case_numbers` (a headnote lists every decision it covers), `decision_date`, `ecli`, `norms_cited`, and `guiding_principle` on headnotes; justiz records add `legal_areas`, justiz decision texts `subject_areas` (Fachgebiete) and `reported_in` (the journals reporting the decision), justiz headnotes `rechtssatz_numbers`, and vwgh headnotes `rechtssatz_ordinal`. GBK opinions include the senate, discrimination ground, and conduct described by RIS when available
 - `court: normenliste` returns indexed laws under `norm_index` instead of decisions
 
 ---
 
 ### `ris_search_gazette` <sub>tool</sub>
 
-- `scope` is `federal` (default), a Bundesland, `district`, or `municipal`. Filter by `number`, `part`, `type`, `published_from`/`published_to`, `issuer`, `district_authority`, or `municipality`; state scopes also take `series` and `state_era`
+- `scope` is `federal` (default), a Bundesland, `district`, or `municipal`. Filter by `number`, `part`, `type`, `published_from`/`published_to`, `issuer`, `district_authority`, or `municipality`; state scopes also take `series` and `state_era`. For district or municipal entries, pass the Bundesland as `state`. Searching municipal Oberösterreich by state requires the municipality’s exact RIS spelling. In Niederösterreich’s `legacy` series, use `systematic_number` for a Gliederungszahl such as `0001/1-62`, optionally with `in_force_as_of`
 - Federal queries are served from one era (BgblAuth 2004+, BgblPdf 1945–2003, BgblAlt 1848–1940), echoed as `servedApplication`; a date range spanning two eras fails as `cross_tier_range` with the dates to split at. `BgblAlt` (1848–1940) is metadata-only with no full text: narrow it with `title`, `number`, and `published_from`/`published_to` — passing `query` searches `Titel` (German operators `UND`/`ODER`/`NICHT`) when `title` is omitted, or is not applied when `title` is also set, with a notice
-- Records carry `application` (the code `ris_get_document` takes with `document_number`, equal to `servedApplication`), `binding` (`authentic`, `historical_record`, `consolidated_informational`), `authentic_pdf_url` where one exists, `alex_url` (ÖNB scan) for 1848–1940, `celex_references` where applicable, and `promulgation` on federal entries from 1848–2003
+- Records carry `application` (the code `ris_get_document` takes with `document_number`, equal to `servedApplication`), `binding` (`authentic`, `historical_record`, `consolidated_informational`), `authentic_pdf_url` where one exists, `alex_url` (ÖNB scan) for 1848–1940, `celex_references` where applicable, and `promulgation` on federal entries from 1848–2003 and on district entries. District and municipal records carry the state when available. Municipal records can also identify the district and municipality. A municipal association is identified by `issuer`
 
 ---
 

@@ -637,6 +637,7 @@ export type GazetteApplication =
 export interface GazetteSearchParams extends RisPagingParams {
   readonly application: GazetteApplication;
   readonly districtAuthority?: string;
+  readonly inForceAsOf?: string;
   readonly issuer?: string;
   readonly municipality?: string;
   /**
@@ -653,6 +654,7 @@ export interface GazetteSearchParams extends RisPagingParams {
   readonly sortBy?: 'number' | 'published';
   readonly sortDirection?: RisSortDirection;
   readonly state?: RisStateCode;
+  readonly systematicNumber?: string;
   readonly title?: string;
   readonly type?: 'announcements' | 'laws' | 'other' | 'regulations';
   /** Volume year filter — BgblAlt only (`Jahrgang`). */
@@ -738,6 +740,14 @@ export function buildGazetteRequest(params: GazetteSearchParams): RisRequest {
     const name = GAZETTE_NUMBER_PARAMS[app];
     if (!name) unsupported('number', app);
     bag.set(name, params.number);
+  }
+  if (params.systematicNumber !== undefined) {
+    if (app !== 'LgblNO') unsupported('systematicNumber', app);
+    bag.set('Gliederungszahl', params.systematicNumber);
+  }
+  if (params.inForceAsOf !== undefined) {
+    if (app !== 'LgblNO') unsupported('inForceAsOf', app);
+    bag.set('FassungVom', params.inForceAsOf);
   }
   if (params.year !== undefined) {
     if (app !== 'BgblAlt') unsupported('year', app);

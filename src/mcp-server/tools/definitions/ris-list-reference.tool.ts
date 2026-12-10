@@ -118,7 +118,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
   }),
   states: () => ({
     summary:
-      'The nine Bundesländer and their RIS request spellings. RIS uses three shapes: Bundesland.SucheIn<Land> boolean flags (consolidated state law and state gazettes), a flat ASCII enum without umlauts (municipal law, state administrative courts, ordinance gazettes, health-plan regions), and a flat umlauted enum (district promulgations only).',
+      'The nine Bundesländer and their RIS request spellings. RIS uses three shapes: Bundesland.SucheIn<Land> boolean flags (consolidated state law and state gazettes), a flat ASCII enum without umlauts (municipal law and gazettes, state administrative courts, ordinance gazettes, health-plan regions), and a flat umlauted enum (district promulgations only).',
     entries: RIS_STATES.map((s) => ({
       value: s.code,
       label: s.name,
@@ -133,6 +133,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
       'Sending the wrong spelling fails schema validation — "Kaernten" errors on Bvb, "Kärnten" errors everywhere else.',
       'The historical non-authentic Lgbl gazette has no Niederösterreich and no Wien; Niederösterreich uses the LgblNO systematic collection instead.',
       'Vbl (ordinance gazettes) accepts every ASCII state value in its schema, but only Tirol resolves — other states fail on the RIS backend.',
+      'GrA (municipal gazettes) can filter Tirol and Vorarlberg upstream. For Oberösterreich, ris_search_gazette requires municipality and filters the returned page by Bundesland because the upstream state filter returns zero.',
     ],
   }),
   decision_types: () => ({

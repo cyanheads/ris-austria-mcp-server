@@ -2104,7 +2104,7 @@ function gazetteGuidance(parsed: GazetteParse): string {
       return `No gazette entry for ${number} in LgblAuth or the legacy Lgbl series — both were searched. The two are chronologically disjoint at that Bundesland's e-Recht switch, so a wrong year misses both. Verify the number and year against the cite; browse the surrounding range with ris_search_gazette scope: ${state ?? 'the Bundesland'}, published_from/published_to, adding state_era: legacy for the pre-switch series.`;
     }
     if (legacyApplication === 'LgblNO') {
-      return `No gazette entry for ${number} in LgblAuth. Niederösterreich's pre-e-Recht record is the systematic LgblNO collection, keyed by Gliederungszahl rather than an LGBl. number, so it cannot be reached by this citation — search it with ris_search_gazette scope: niederoesterreich, state_era: legacy plus title or published_from/published_to. Otherwise verify the number and year against the cite.`;
+      return `No gazette entry for ${number} in LgblAuth. Niederösterreich's pre-e-Recht LgblNO collection is indexed by Gliederungszahl, so an LGBl. number cannot resolve there. Call ris_search_gazette with scope: niederoesterreich, state_era: legacy and the Gliederungszahl as systematic_number. Use the full classification or its four-digit family. Browse by title or published_from/published_to if you lack the classification. For an authentic gazette citation, verify the number and year against the cite.`;
     }
     return `No gazette entry for ${number} in LgblAuth. Wien is carried in neither legacy series, so a pre-e-Recht Wiener number has no route here. Verify the number and year against the cite; browse the surrounding range with ris_search_gazette scope: wien, published_from/published_to.`;
   }

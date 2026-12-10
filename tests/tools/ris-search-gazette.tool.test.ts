@@ -156,6 +156,175 @@ describe('risSearchGazette — local guards (no service call)', () => {
   });
 });
 
+describe('risSearchGazette — Bundesland filter', () => {
+  it('preserves the municipality request value when state is omitted', async () => {
+    const page = parseSearchResponse(fixture('search-gra.json'));
+    searchGazette.mockResolvedValue(page);
+    const result = await runToolContract(risSearchGazette, {
+      scope: 'municipal',
+      municipality: 'Aurolz*',
+    });
+    expect(result.isError).not.toBe(true);
+    const [params] = searchGazette.mock.calls[0]!;
+    expect(buildGazetteRequest(params).params).toMatchObject({ Gemeinde: 'Aurolz*' });
+    expect(params).not.toHaveProperty('state');
+  });
+
+  it('omits broken Oberösterreich Bundesland and discards other states on later pages', async () => {
+    const page = parseSearchResponse(fixture('search-gra.json'));
+    const tyrolHit = { ...page.hits[0]!, metadata: { ...page.hits[0]!.metadata, state: 'Tirol' } };
+    searchGazette.mockResolvedValue({ ...page, hits: [tyrolHit], page: 2, total: 30 });
+
+    const result = await runToolContract(risSearchGazette, {
+      scope: 'municipal',
+      state: 'Upper Austria' as never,
+      municipality: 'Innsbruck',
+      page: 2,
+      page_size: 10,
+    });
+    expect(result.isError).not.toBe(true);
+    const [params] = searchGazette.mock.calls[0]!;
+    expect(buildGazetteRequest(params).params).toMatchObject({ Gemeinde: 'Innsbruck' });
+    expect(params).not.toHaveProperty('state');
+    expect(result.structuredContent).toMatchObject({
+      results: [],
+      totalCount: 30,
+      page: 2,
+      truncated: true,
+      notice: expect.stringContaining('tirol'),
+    });
+    expect(contentText(result)).toContain('tirol');
+  });
+
+  it.each([
+    ['district', 'Lower Austria', 'Niederösterreich'],
+    ['district', 'Kärnten', 'Kärnten'],
+    ['municipal', 'Tyrol', 'Tirol'],
+    ['municipal', 'Vorarlberg', 'Vorarlberg'],
+    ['municipal', 'Burgenland', 'Burgenland'],
+  ] as const)('sends the %s state %s upstream as %s', async (scope, state, spelling) => {
+    searchGazette.mockResolvedValue({ hits: [], page: 1, pageSize: 20, total: 0 });
+    const result = await runToolContract(risSearchGazette, { scope, state: state as never });
+    expect(result.structuredContent).toMatchObject({ results: [], totalCount: 0 });
+    expect(contentText(result)).toContain('0 gazette entries matched');
+    const [params] = searchGazette.mock.calls[0]!;
+    expect(buildGazetteRequest(params).params).toMatchObject({ Bundesland: spelling });
+  });
+
+  it.each([
+    [{ scope: 'federal', state: 'tirol' }, 'state applies only'],
+    [{ scope: 'tirol', state: 'tirol' }, 'state applies only'],
+    [{ scope: 'municipal', state: 'oberoesterreich' }, 'Set municipality'],
+  ] as const)('rejects unsupported state combinations %j locally', async (input, message) => {
+    const result = await runToolContract(risSearchGazette, input);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message: expect.stringContaining(message),
+        data: {
+          reason: 'scope_filter_mismatch',
+          recovery: { hint: expect.stringContaining('municipality') },
+        },
+      },
+    });
+    expect(contentText(result)).toContain(message);
+    expect(searchGazette).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid state name before calling RIS', async () => {
+    const result = await runToolContract(risSearchGazette, {
+      scope: 'district',
+      state: 'Austria' as never,
+    });
+    expectArgumentRejection(result, ['state', 'oberoesterreich']);
+    expect(searchGazette).not.toHaveBeenCalled();
+  });
+
+  it('prefers recognized state metadata and excludes unknown state even on a complete page', async () => {
+    const hit = parseSearchResponse(fixture('search-gra.json')).hits[0];
+    if (hit?.metadata.controller !== 'Gemeinden') throw new Error('Expected a GrA fixture');
+    const fallback = {
+      ...hit,
+      documentNumber: 'GEMREA_OB_41203_20260703_4',
+      metadata: { ...hit.metadata, state: undefined },
+    };
+    const other = {
+      ...hit,
+      documentNumber: 'GEMREA_OB_41203_20260703_5',
+      metadata: { ...hit.metadata, state: 'Tirol' },
+    };
+    const unknown = {
+      ...hit,
+      documentNumber: 'GEMREA_ZZ_41203_20260703_6',
+      metadata: { ...hit.metadata, state: 'Unbekannt' },
+    };
+    searchGazette.mockResolvedValue({
+      hits: [hit, fallback, other, unknown],
+      page: 1,
+      pageSize: 10,
+      total: 4,
+    });
+    const result = await runToolContract(risSearchGazette, {
+      scope: 'municipal',
+      state: 'oberoesterreich',
+      municipality: 'Aurolzmünster',
+    });
+    expect(result.structuredContent).toMatchObject({
+      results: [
+        { document_number: 'GEMREA_OB_41203_20260703_3' },
+        { document_number: 'GEMREA_OB_41203_20260703_4' },
+      ],
+      totalCount: 4,
+    });
+    expect(result.structuredContent).not.toHaveProperty('truncated');
+    expect(contentText(result)).toContain('Excluded 1 on this page from tirol.');
+    expect(contentText(result)).toContain('RIS did not identify their Bundesland');
+    expect(contentText(result)).toContain('totalCount (4) is the upstream municipality total');
+  });
+
+  it.each([
+    [1, 1, 0, false],
+    [1, 20, 20, true],
+    [2, 11, 11, false],
+  ])(
+    'uses verified totals only for a complete first page (%s of total %s)',
+    async (page, total, expected, more) => {
+      const hit = parseSearchResponse(fixture('search-gra.json')).hits[0];
+      if (hit?.metadata.controller !== 'Gemeinden') throw new Error('Expected a GrA fixture');
+      const other = { ...hit, metadata: { ...hit.metadata, state: 'Tirol' } };
+      searchGazette.mockResolvedValue({ hits: [other], page, pageSize: 10, total });
+      const result = await runToolContract(risSearchGazette, {
+        scope: 'municipal',
+        state: 'oberoesterreich',
+        municipality: 'Innsbruck',
+        page,
+        page_size: 10,
+      });
+      expect(result.structuredContent).toMatchObject({ results: [], totalCount: expected, page });
+      if (more) expect(result.structuredContent).toHaveProperty('truncated', true);
+      else expect(result.structuredContent).not.toHaveProperty('truncated');
+    },
+  );
+
+  it('preserves a RIS page-past-end error when using the local state filter', async () => {
+    searchGazette.mockRejectedValue(validationError('Die Seitennummer ist höher als erlaubt.'));
+    const result = await runToolContract(risSearchGazette, {
+      scope: 'municipal',
+      state: 'oberoesterreich',
+      municipality: 'Linz',
+      page: 999,
+    });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'invalid_query',
+          recovery: { hint: expect.stringContaining('lower page') },
+        },
+      },
+    });
+    expect(contentText(result)).toContain('lower page');
+  });
+});
+
 describe('risSearchGazette — Vbl non-Tirol short-circuit', () => {
   it('returns a zero-hit success without calling the service for a non-Tirol ordinance-gazette request', async () => {
     const ctx = createMockContext({ errors: risSearchGazette.errors });
@@ -693,7 +862,7 @@ describe('risSearchGazette — error mapping', () => {
     [
       'number on the Niederösterreich legacy series',
       { scope: 'niederoesterreich', state_era: 'legacy', number: '61/2026' },
-      "number is not available for the Niederösterreich systematic collection (scope 'niederoesterreich', state_era 'legacy'). Drop number, or set state_era: 'current' to search Niederösterreich's authentic Landesgesetzblatt by number.",
+      "number is not available for the Niederösterreich systematic collection (scope 'niederoesterreich', state_era 'legacy'). Use systematic_number for the Gliederungszahl, or set state_era: 'current' to search Niederösterreich's authentic Landesgesetzblatt by number.",
       'Change or drop number, as the message describes.',
     ],
     [
@@ -829,6 +998,34 @@ describe('risSearchGazette — text filters: blank rejected, non-blank passed th
 });
 
 describe('risSearchGazette — record mapping, binding labels, and format() parity', () => {
+  it('returns normalized local gazette origins on both wire surfaces', async () => {
+    searchGazette.mockResolvedValueOnce(parseSearchResponse(fixture('search-gra.json')));
+    searchGazette.mockResolvedValueOnce(parseSearchResponse(fixture('search-bvb.json')));
+
+    const municipal = await runToolContract(risSearchGazette, { scope: 'municipal' });
+    expect(municipal.structuredContent).toMatchObject({
+      results: expect.arrayContaining([
+        expect.objectContaining({
+          municipality: 'Aurolzmünster',
+          state: 'Oberösterreich',
+          district: 'Ried',
+        }),
+      ]),
+    });
+    expect(contentText(municipal)).toContain('**Municipality:** Aurolzmünster');
+    expect(contentText(municipal)).toContain('**State:** Oberösterreich');
+    expect(contentText(municipal)).toContain('**District:** Ried');
+
+    const district = await runToolContract(risSearchGazette, { scope: 'district' });
+    expect(district.structuredContent).toMatchObject({
+      results: expect.arrayContaining([
+        expect.objectContaining({ state: 'Burgenland', promulgation: 'VBl. JE Nr.' }),
+      ]),
+    });
+    expect(contentText(district)).toContain('**State:** Burgenland');
+    expect(contentText(district)).toContain('**Promulgation:** VBl. JE Nr.');
+  });
+
   it('maps a Bvb (district) hit — authentic binding, PDF surfaced only via authentic_pdf_url', async () => {
     searchGazette.mockResolvedValue(parseSearchResponse(fixture('search-bvb.json')));
     const ctx = createMockContext({ errors: risSearchGazette.errors });
@@ -851,7 +1048,7 @@ describe('risSearchGazette — record mapping, binding labels, and format() pari
     expect(text).toContain(record.authentic_pdf_url);
   });
 
-  it('maps a GrA (municipal) hit — sparse payload with no municipality field, never fabricated', async () => {
+  it('maps a GrA municipality from a confirmed Organ when the raw payload omits Gemeinde', async () => {
     searchGazette.mockResolvedValue(parseSearchResponse(fixture('search-gra.json')));
     const ctx = createMockContext({ errors: risSearchGazette.errors });
     const input = risSearchGazette.input.parse({ scope: 'municipal' });
@@ -861,11 +1058,46 @@ describe('risSearchGazette — record mapping, binding labels, and format() pari
     expect(record.gazette_number).toBe('VBl. Nr. 3/2026');
     expect(record.issuer).toBe('Aurolzmünster');
     expect(record.short_title).toBe('Hebesatzverordnung 2026');
-    // The live payload omits the Gemeinde field entirely — must stay absent, not defaulted.
-    expect(record.municipality).toBeUndefined();
+    expect(record.municipality).toBe('Aurolzmünster');
     const text = (risSearchGazette.format!(result)[0] as { type: 'text'; text: string }).text;
     expect(text).toContain('**Issuer:** Aurolzmünster');
-    expect(text).not.toContain('**Municipality:**');
+    expect(text).toContain('**Municipality:** Aurolzmünster');
+  });
+
+  it('keeps association and unknown Organ names as issuer and honors an explicit Gemeinde', async () => {
+    const page = parseSearchResponse(fixture('search-gra.json'));
+    const hit = page.hits[0];
+    if (hit?.metadata.controller !== 'Gemeinden') throw new Error('Expected a GrA fixture');
+    const association = 'Gemeindeverband Neue Mittelschule Sillian';
+    const unknown = 'Engelhartszell an der Donau';
+    const distinctSubmitter =
+      'Gemeindeverband für die Kranken- und Unfallfürsorge der Tiroler Gemeindebeamten';
+    searchGazette.mockResolvedValue({
+      ...page,
+      hits: [
+        { ...hit, organ: association, submitter: undefined },
+        { ...hit, organ: unknown, submitter: undefined },
+        {
+          ...hit,
+          submitter: distinctSubmitter,
+          metadata: { ...hit.metadata, municipality: 'St. Florian', district: 'Linz\nLand' },
+        },
+      ],
+    });
+    const result = await runToolContract(risSearchGazette, { scope: 'municipal' });
+    const records = (result.structuredContent as { results: unknown[] }).results;
+    expect(records[0]).toMatchObject({ issuer: association });
+    expect(records[1]).toMatchObject({ issuer: unknown });
+    expect(records[0]).not.toHaveProperty('municipality');
+    expect(records[1]).not.toHaveProperty('municipality');
+    expect(records[2]).toMatchObject({
+      municipality: 'St. Florian',
+      issuer: distinctSubmitter,
+      district: 'Linz\nLand',
+    });
+    const text = contentText(result);
+    expect(text.match(/\*\*Municipality:\*\*/gu)).toHaveLength(1);
+    expect(readCommonMark(text)).toContain('Linz\nLand');
   });
 
   it('renders every populated field for a multi-hit LgblAuth result (format() parity)', async () => {
@@ -980,6 +1212,135 @@ async function callWire(fixtureName: string, input: Record<string, unknown>) {
   const byId = new Map(results.map((record) => [record.document_number, record]));
   return { blockFor, byId, results };
 }
+
+describe('risSearchGazette — legacy Niederösterreich classification and force date (#133)', () => {
+  const legacy = { scope: 'niederoesterreich', state_era: 'legacy' } as const;
+
+  it('sends the full classification unchanged with no date default and renders the result', async () => {
+    const page = parseSearchResponse(fixture('search-lgblno.json'));
+    searchGazette.mockResolvedValue({
+      ...page,
+      hits: page.hits.slice(0, 1),
+      pageSize: 20,
+      total: 1,
+    });
+    const result = await runToolContract(risSearchGazette, {
+      ...legacy,
+      systematic_number: '0001/1-62',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(buildGazetteRequest(searchGazette.mock.calls[0]![0]).params).toEqual({
+      Applikation: 'LgblNO',
+      Gliederungszahl: '0001/1-62',
+    });
+    expect(result.structuredContent).toMatchObject({
+      results: [{ document_number: 'LRNI_2007006', systematic_number: '0001/1-62' }],
+      totalCount: 1,
+    });
+    expect(contentText(result)).toContain('**Gliederungszahl:** 0001/1-62');
+  });
+
+  it.each([
+    [{ in_force_as_of: '1900-01-01' }, { FassungVom: '1900-01-01' }, 'omit in_force_as_of'],
+    [{ systematic_number: '0001/1-6' }, { Gliederungszahl: '0001/1-6' }, 'four-digit family'],
+  ])('reports an empty match for %j on both surfaces', async (filters, params, guidance) => {
+    searchGazette.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+    const result = await runToolContract(risSearchGazette, { ...legacy, ...filters });
+    expect(result.isError).not.toBe(true);
+    expect(buildGazetteRequest(searchGazette.mock.calls[0]![0]).params).toEqual({
+      Applikation: 'LgblNO',
+      ...params,
+    });
+    expect(result.structuredContent).toMatchObject({
+      notice: expect.stringContaining(guidance),
+      results: [],
+      totalCount: 0,
+    });
+    expect(contentText(result)).toContain(guidance);
+  });
+
+  it.each([
+    [{ scope: 'federal' }, { systematic_number: '0001' }, 'systematic_number'],
+    [{ scope: 'niederoesterreich' }, { in_force_as_of: '2010-01-01' }, 'in_force_as_of'],
+    [
+      { scope: 'salzburg', state_era: 'legacy' },
+      { systematic_number: '0001' },
+      'systematic_number',
+    ],
+    [
+      { ...legacy, series: 'ordinance_gazette' },
+      { in_force_as_of: '2010-01-01' },
+      'in_force_as_of',
+    ],
+    [{ scope: 'district' }, { in_force_as_of: '2010-01-01' }, 'in_force_as_of'],
+    [{ scope: 'municipal' }, { systematic_number: '0001' }, 'systematic_number'],
+  ] as const)(
+    'rejects %j with unsupported legacy filters %j locally',
+    async (scope, filters, field) => {
+      const result = await runToolContract(risSearchGazette, { ...scope, ...filters });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          data: {
+            reason: 'scope_filter_mismatch',
+            recovery: { hint: expect.stringContaining('niederoesterreich') },
+          },
+          message: expect.stringContaining(field),
+        },
+      });
+      expect(contentText(result)).toContain(field);
+      expect(searchGazette).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['0001*', '0001?'])('rejects the wildcard %s locally', async (systematicNumber) => {
+    const result = await runToolContract(risSearchGazette, {
+      ...legacy,
+      systematic_number: systematicNumber,
+    });
+    expectArgumentRejection(result, ['systematic_number', 'four-digit family']);
+    expect(searchGazette).not.toHaveBeenCalled();
+  });
+
+  it('rejects an impossible force date locally', async () => {
+    const result = await runToolContract(risSearchGazette, {
+      ...legacy,
+      in_force_as_of: '2010-02-29',
+    });
+    expectArgumentRejection(result, ['in_force_as_of', 'No such calendar date']);
+    expect(searchGazette).not.toHaveBeenCalled();
+  });
+
+  it('preserves the out-of-range page error and carries both filters into a capped search', async () => {
+    searchGazette.mockRejectedValue(
+      validationError('Die Seitennummer ist höher als die Anzahl der verfügbaren Seiten', {}),
+    );
+    const result = await runToolContract(risSearchGazette, {
+      ...legacy,
+      in_force_as_of: '2010-01-01',
+      page: 3,
+      page_size: 100,
+      systematic_number: '0001',
+    });
+    expect(buildGazetteRequest(searchGazette.mock.calls[0]![0]).params).toEqual({
+      Applikation: 'LgblNO',
+      DokumenteProSeite: 'Twenty',
+      FassungVom: '2010-01-01',
+      Gliederungszahl: '0001',
+      Seitennummer: '3',
+    });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'invalid_query',
+          recovery: { hint: expect.stringContaining('lower page') },
+        },
+      },
+    });
+    expect(contentText(result)).toContain('lower page');
+  });
+});
 
 describe('risSearchGazette — CELEX references, Gliederungszahl, issue and start page (#55)', () => {
   it('surfaces the BgblAuth CELEX list, and [] with no CELEX line when an entry has none', async () => {

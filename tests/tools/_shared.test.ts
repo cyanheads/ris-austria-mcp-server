@@ -124,8 +124,8 @@ const DATE_PARAMS: ReadonlyArray<{
   {
     tool: 'ris_search_gazette',
     schema: risSearchGazette.input,
-    base: {},
-    params: ['published_from', 'published_to'],
+    base: { scope: 'niederoesterreich', state_era: 'legacy' },
+    params: ['published_from', 'published_to', 'in_force_as_of'],
   },
   {
     tool: 'ris_search_drafts',
@@ -235,12 +235,13 @@ describe('isoDateString — reach across the tool surface (#14)', () => {
     );
 
     expect(advertised.toSorted()).toEqual(swept.toSorted());
-    expect(swept).toHaveLength(20);
+    expect(swept).toHaveLength(21);
   });
 });
 
 /** The slice of an advertised JSON Schema node the sweeps below read. */
 interface SchemaNode {
+  readonly allOf?: readonly SchemaNode[];
   readonly anyOf?: readonly SchemaNode[];
   readonly const?: unknown;
   readonly enum?: readonly unknown[];
@@ -338,7 +339,15 @@ const FREE_TEXT_FILTERS: Readonly<Record<string, readonly string[]>> = {
     'party',
     'subject_law',
   ],
-  ris_search_gazette: ['query', 'title', 'number', 'issuer', 'district_authority', 'municipality'],
+  ris_search_gazette: [
+    'query',
+    'title',
+    'number',
+    'systematic_number',
+    'issuer',
+    'district_authority',
+    'municipality',
+  ],
   ris_search_drafts: ['query', 'title', 'ministry'],
   ris_search_announcements: [
     'query',
@@ -380,7 +389,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
     ]);
   });
 
-  it('finds exactly the pinned free-text filters on the six filter tools — 37 in all', () => {
+  it('finds exactly the pinned free-text filters on the six filter tools — 38 in all', () => {
     const derived = Object.fromEntries(
       FILTER_TOOLS.map(({ definition }) => [
         definition.name,
@@ -390,7 +399,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
       ]),
     );
     expect(derived).toEqual(FREE_TEXT_FILTERS);
-    expect(DERIVED_FILTERS).toHaveLength(37);
+    expect(DERIVED_FILTERS).toHaveLength(38);
   });
 
   describe.each(DERIVED_FILTERS)('$label', ({ base, definition, path }) => {
@@ -435,10 +444,11 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
           (segment === '[]' ? current.items : current.properties?.[segment]) as SchemaNode,
         advertisedInput(definition),
       );
-      expect(node.pattern).toBeDefined();
-      const pattern = new RegExp(node.pattern as string, 'u');
-      expect(pattern.test('   ')).toBe(false);
-      expect(pattern.test('x')).toBe(true);
+      const patterns = [node, ...(node.allOf ?? [])].flatMap(({ pattern }) =>
+        pattern === undefined ? [] : [new RegExp(pattern, 'u')],
+      );
+      expect(patterns.some((pattern) => !pattern.test('   '))).toBe(true);
+      expect(patterns.every((pattern) => pattern.test('x'))).toBe(true);
     });
   });
 });
@@ -861,6 +871,12 @@ const STATE_FIELDS: ReadonlyArray<{
     base: {},
     values: ['federal', ...STATE_CODES, 'district', 'municipal'],
     default: 'federal',
+  },
+  {
+    definition: risSearchGazette,
+    field: 'state',
+    base: { scope: 'district' },
+    values: STATE_CODES as [string, ...string[]],
   },
   {
     definition: risSearchCaseLaw,

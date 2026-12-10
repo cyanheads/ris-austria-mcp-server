@@ -4,7 +4,7 @@ description: Austrian legal research with the ris_* tools — from a citation to
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.4"
+  version: "1.5"
 ---
 
 ## Scope
@@ -27,6 +27,7 @@ A federal gazette entry from before 2004 (`BgblPdf`) is `historical_record`. RIS
 |:--|:--|:--|:--|
 | `law_id` (Gesetzesnummer) | `10001597` (DSG) | any consolidated-law record | `ris_search_legislation` `law_id`, for every section or every version of one law |
 | `original_gazette`, `latest_change_gazette` on a consolidated record | `BGBl. I Nr. 165/1999`, `BGBl. I 1999 Nr. 165`, `RGBl. 1916 Nr. 427` | the same record; `promulgation` joins them (`… zuletzt geändert durch …`) and `latest_change_relation` says what the change did | `ris_lookup_citation`, one cite per call: the original act, then the act that produced this version (number-first, year-first `BGBl I 2018/24`, and year-before-`Nr.` forms all resolve). A BGBl., RGBl., StGBl., or state-marked cite (`LGBlNÖ Nr. 72/2016`) resolves as written, a plain `LGBl.` cite needs `state` set to the record's Bundesland, and other organs (dRGBl., GZ, ABl., `GVBlTirVbg.`) do not resolve. The whole `promulgation` string also works: it resolves the first cite and names the rest |
+| Niederösterreich Gliederungszahl | `0001/1-62` | `systematic_number` on an `LgblNO` historical gazette record | `ris_search_gazette` with `scope: niederoesterreich`, `state_era: legacy`, and `systematic_number`. Use the four-digit family (`0001`) to find related entries, or add `in_force_as_of` to select a date. |
 | Geschäftszahl | `1Ob78/26s`, `Ro 2026/03/0016` | `case_numbers` on case-law records | `ris_search_case_law` `case_number` (same court), or `ris_lookup_citation` |
 | RIS-Justiz RS number | `RS0022961` | OGH headnote citations in decisions and commentary | `ris_lookup_citation` resolves it to that headnote (`RIS-Justiz RS0022961 [T3]` too; the bracketed T number is a Beisatz inside the same Rechtssatz and is not searched). `rechtssatz_numbers` on a justiz headnote carries it. A full-text search lists the decisions citing it (see Gates) |
 | VwGH Rechtssatz ordinal / dated cite | `Ra 2023/21/0160 RS 3`, `2006/08/0319 E 19. Dezember 2007 RS 2`, `Ra 2021/03/0328 E VS 27. Juni 2022 RS 3`, `Ra 2023/21/0101 B 09.02.2026` | VwGH headnote and decision cites | `ris_lookup_citation` resolves `E\|B [VS] <date>` (calendar-checked offline; filtered by `decision_date` and `E`/`B` kind before ranking or ordinal selection) and/or `RS <n>` via `rechtssatz_ordinal` on a vwgh headnote record |

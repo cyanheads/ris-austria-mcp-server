@@ -60,7 +60,7 @@ export const RIS_SEARCH_SYNTAX = [
   {
     element: '* (phrase fields)',
     appliesTo:
-      'Phrase fields: title (Titel), number fields (Bgblnummer, Lgblnummer, Avnnummer), issuer (EinbringendeStelle), gazette_organ (Kundmachungsorgan), municipality (Gemeinde)',
+      'Phrase fields: title (Titel), number fields (Bgblnummer, Lgblnummer, Avnnummer), issuer (EinbringendeStelle), gazette_organ (Kundmachungsorgan), municipality on consolidated municipal law (Gr) only',
     description:
       'Wildcard allowed leading or trailing; at least two literal characters must adjoin the star. For consolidated-law gazette filtering, gazette_number (KundmachungsorganNummer) validates standard "<number>/<YYYY>" or Niederösterreich systematic ("6075-1", "8240/2-0") shapes without wildcards.',
     example: 'DSG* or *gesetz',
@@ -68,10 +68,17 @@ export const RIS_SEARCH_SYNTAX = [
   {
     element: 'exact-match fields',
     appliesTo:
-      'law_id (Gesetzesnummer), Kundmachungsnummer, Avsv issuer (Urheber), Erlaesse ministry (Bundesministerium), Mrp issuer (Einbringer), session_number (Sitzungsnummer), legislature (Gesetzgebungsperiode), Gliederungszahl, district_authority (Bezirksverwaltungsbehoerde)',
+      'law_id (Gesetzesnummer), Kundmachungsnummer, Avsv issuer (Urheber), Erlaesse ministry (Bundesministerium), Mrp issuer (Einbringer), session_number (Sitzungsnummer), legislature (Gesetzgebungsperiode), district_authority (Bezirksverwaltungsbehoerde), municipality on municipal gazettes (GrA)',
     description:
       'No wildcards, no partial matching — the value must match the stored string completely, including any "(ABBR)"-style suffix.',
     example: 'Urheber: "Österreichische Gesundheitskasse (ÖGK)"',
+  },
+  {
+    element: 'Gliederungszahl',
+    appliesTo: 'systematic_number (legacy Niederösterreich gazette, LgblNO)',
+    description:
+      'Matches a full classification or its four-digit family. Preserve leading zeros. Partial compound codes do not prefix-match, and wildcards are rejected.',
+    example: '0001/1-62, 6075-1, or the family 0001',
   },
   {
     element: 'full-text-typed identifiers',
