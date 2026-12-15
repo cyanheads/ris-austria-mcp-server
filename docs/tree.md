@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-12-10 10:47:44
+Generated on: 2026-12-15 14:20:04
 
 ```text
 ris-austria-mcp-server/
@@ -153,6 +153,7 @@ ris-austria-mcp-server/
 │   │   │       └── ris-document.resource.ts
 │   │   └── tools/
 │   │       └── definitions/
+│   │           ├── _dropped-filters.ts
 │   │           ├── _shared.ts
 │   │           ├── ris-get-document.tool.ts
 │   │           ├── ris-list-reference.tool.ts
@@ -185,7 +186,9 @@ ris-austria-mcp-server/
 │   │       │   ├── section-types.ts
 │   │       │   ├── stages.ts
 │   │       │   └── states.ts
+│   │       ├── case-number.ts
 │   │       ├── document-link.ts
+│   │       ├── law-title.ts
 │   │       ├── normalizer.ts
 │   │       ├── request-builder.ts
 │   │       ├── ris-service.ts
@@ -196,6 +199,7 @@ ris-austria-mcp-server/
 │   │   └── server-config.test.ts
 │   ├── fixtures/
 │   │   └── ris/
+│   │       ├── case-numbers.json
 │   │       ├── document-avsv-images.html
 │   │       ├── document-begut-companion-text-layer.pdf
 │   │       ├── document-begut-f2f0af89-erl.html
@@ -252,6 +256,7 @@ ris-austria-mcp-server/
 │   │       ├── search-bgblpdf-celex.json
 │   │       ├── search-brkons-alvg-1977.json
 │   │       ├── search-brkons-asylg-section-1.json
+│   │       ├── search-brkons-aufenthaltsgesetz-section-6.json
 │   │       ├── search-brkons-ausstrg-section-43.json
 │   │       ├── search-brkons-avg-section-1.json
 │   │       ├── search-brkons-bfa-vg-section-21.json
@@ -263,6 +268,7 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-dsg-section-1.json
 │   │       ├── search-brkons-dsg-section-6.json
 │   │       ├── search-brkons-estg-section-2.json
+│   │       ├── search-brkons-gesundheitstelematikgesetz-section-24b.json
 │   │       ├── search-brkons-gewo-section-1.json
 │   │       ├── search-brkons-gspg-section-2.json
 │   │       ├── search-brkons-kfg-section-1.json
@@ -272,8 +278,12 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-nor12017691.json
 │   │       ├── search-brkons-nor12029618.json
 │   │       ├── search-brkons-nor40212006.json
+│   │       ├── search-brkons-notariatsordnung-section-1.json
 │   │       ├── search-brkons-orf-g.json
 │   │       ├── search-brkons-praemien-section-2.json
+│   │       ├── search-brkons-privatstiftungsgesetz-section-17.json
+│   │       ├── search-brkons-registergesetz-section-2.json
+│   │       ├── search-brkons-telekommunikationsgesetz-section-107.json
 │   │       ├── search-brkons-tkg-section-5.json
 │   │       ├── search-brkons-ugb-section-1.json
 │   │       ├── search-brkons-ustg-section-1.json
@@ -290,6 +300,7 @@ ris-austria-mcp-server/
 │   │       ├── search-erlaesse-befoerderungszuschuss.json
 │   │       ├── search-erlaesse.json
 │   │       ├── search-erv-translations.json
+│   │       ├── search-gbk-i-135-14.json
 │   │       ├── search-gra.json
 │   │       ├── search-gz-array.json
 │   │       ├── search-justiz-1ob948-52-both.json
@@ -297,6 +308,8 @@ ris-austria-mcp-server/
 │   │       ├── search-justiz-gz-joined.json
 │   │       ├── search-justiz-rli0000012.json
 │   │       ├── search-justiz-rs0022961.json
+│   │       ├── search-justiz-rs0103570-no-decisions.json
+│   │       ├── search-justiz-rs0133704.json
 │   │       ├── search-justiz-rw0001127.json
 │   │       ├── search-kmger.json
 │   │       ├── search-lgblauth-10-2014-kaernten.json
@@ -305,8 +318,10 @@ ris-austria-mcp-server/
 │   │       ├── search-lgblno.json
 │   │       ├── search-lrkons-abkuerzung.json
 │   │       ├── search-lrkons-bo-wien-section-1.json
+│   │       ├── search-lrkons-jagdgesetz-kaernten-section-61.json
 │   │       ├── search-lrkons-lno40026933.json
 │   │       ├── search-lrkons-lno40086080.json
+│   │       ├── search-lrkons-raumordnungsgesetz-tirol-section-2.json
 │   │       ├── search-lvwg-rechtssatz.json
 │   │       ├── search-lvwg-tirol.json
 │   │       ├── search-mrp.json
@@ -315,8 +330,13 @@ ris-austria-mcp-server/
 │   │       ├── search-regv-abkuerzung.json
 │   │       ├── search-regv.json
 │   │       ├── search-spg.json
+│   │       ├── search-upts-2020-0-239-485.json
+│   │       ├── search-upts-section-sign.json
 │   │       ├── search-upts-single.json
 │   │       ├── search-vbl.json
+│   │       ├── search-verg-headnote.json
+│   │       ├── search-vfgh-e3174-2026-both.json
+│   │       ├── search-vfgh-e3591-2025-percent.json
 │   │       ├── search-vfgh-g13-2025-both.json
 │   │       ├── search-vfgh-gz-joined.json
 │   │       ├── search-vfgh-vfslg-11-both.json
@@ -326,6 +346,8 @@ ris-austria-mcp-server/
 │   │       ├── search-vfgh-vfslg-60-both.json
 │   │       ├── search-vfgh-vfslg-8-both.json
 │   │       ├── search-vfgh.json
+│   │       ├── search-vwgh-2026-03-0027-both.json
+│   │       ├── search-vwgh-94-06-0004-both.json
 │   │       ├── search-vwgh-collection-span.json
 │   │       ├── search-vwgh-ra-2023-21-0160-both.json
 │   │       ├── search-vwgh-ra-2025-07-0289-both.json
@@ -353,12 +375,15 @@ ris-austria-mcp-server/
 │   │   └── clean-mcpb.test.ts
 │   ├── services/
 │   │   └── ris/
+│   │       ├── case-number.test.ts
 │   │       ├── document-link.test.ts
+│   │       ├── law-title.test.ts
 │   │       ├── normalizer.test.ts
 │   │       ├── reference-examples.test.ts
 │   │       ├── request-builder.test.ts
 │   │       └── ris-service.test.ts
 │   └── tools/
+│       ├── _dropped-filters.test.ts
 │       ├── _shared-input-folds.test.ts
 │       ├── _shared.test.ts
 │       ├── _wire.ts
@@ -397,6 +422,7 @@ ris-austria-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

@@ -2,9 +2,9 @@
 
 **Server:** ris-austria-mcp-server
 **Version:** 0.6.5
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -265,6 +265,8 @@ src/
       ris-service.ts                            # Search/content HTTP gateway
       document-link.ts                          # Reads ELI / Dokument.wxe links into application + number (no fetch)
       request-builder.ts                        # Per-application request mapping
+      case-number.ts                            # Which hits carry a cited Geschäftszahl, and in what role
+      law-title.ts                              # Reads a shortened law name (PrivatstiftungsG) into its full title; matches a hit to it
       normalizer.ts                             # Raw RIS envelope normalization
       types.ts                                  # Raw/domain types
       reference/                                # Static RIS vocabularies
@@ -272,6 +274,7 @@ src/
     tools/definitions/
       ris-*.tool.ts                             # Nine tool definitions
       _shared.ts                                # Shared date/error-contract helpers
+      _dropped-filters.ts                       # Check that RIS did not drop a text filter holding no Latin letter or digit
     resources/definitions/
       ris-document.resource.ts                  # Markdown document resource
 ```
