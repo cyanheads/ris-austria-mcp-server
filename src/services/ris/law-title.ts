@@ -1,0 +1,283 @@
+/**
+ * @fileoverview Reads a law name the courts shorten ("PrivatstiftungsG", "Krnt JagdG 2000") into
+ * the title RIS files the law under, and tells whether a law a title search returned is the one
+ * named. `Titel` matches anywhere in a title, so a search for "Aufenthaltsgesetz" returns the
+ * Niederlassungs- und Aufenthaltsgesetz: only the comparison here makes a hit the cited law.
+ * Grounded in 430 names from case-law `Normen` and some 1,800 federal and state titles
+ * (2026-12-15).
+ * @module services/ris/law-title
+ */
+
+import { RIS_STATES } from './reference/states.js';
+import type { RisStateCode } from './request-builder.js';
+
+/** A shortened law name, spelled out. */
+export interface ShortLawName {
+  /** The name spelled out, without state marker and year ("Jagdgesetz"). */
+  readonly full: string;
+  /** The name as cited, without state marker and year ("JagdG"). */
+  readonly short: string;
+  /** The state a marker on the name selects ("Krnt" → `kaernten`). */
+  readonly state?: RisStateCode;
+  /** The cited year, four digits. */
+  readonly year?: string;
+}
+
+/** The fields of a consolidated-law hit that name its law. */
+interface LawFields {
+  readonly abbreviation?: string | undefined;
+  readonly originalGazetteNumber?: string | undefined;
+  readonly shortTitle?: string | undefined;
+}
+
+/** A hit that is the cited law. */
+export interface ShortLawMatch {
+  /**
+   * The name it matched under, with the cited year the law carries ("Jagdgesetz 2000"; "NSchG
+   * 2000") and without one it does not ("Notariatsordnung" for "NotariatsO 1945").
+   */
+  readonly readAs: string;
+  /**
+   * How the cited year bears on it, best first: 0 the law carries it (or neither has one), 1 the
+   * law carries a year the cite omits, 2 the law carries none and was promulgated no later.
+   */
+  readonly yearRank: 0 | 1 | 2;
+}
+
+/**
+ * How a Bundesland is written in a law's name. `markers` are the abbreviations courts put before
+ * or after a name, which RIS also puts before titles and abbreviations ("Stmk. BauG").
+ * `adjective` is a regex source for the spelled-out form RIS titles carry, and `letter` one for
+ * the initial some states prefix to an abbreviation ("K-JG", "S.LSG").
+ */
+interface StateWords {
+  readonly adjective: string;
+  readonly letter?: string;
+  readonly markers: readonly string[];
+}
+
+const STATE_WORDS: Readonly<Record<RisStateCode, StateWords>> = {
+  burgenland: { adjective: 'burgenländische[rs]?', markers: ['bgld'] },
+  kaernten: { adjective: 'kärntner', letter: 'k-', markers: ['krnt', 'ktn'] },
+  niederoesterreich: { adjective: 'niederösterreichische[rs]?', markers: ['nö'] },
+  oberoesterreich: { adjective: 'oberösterreichische[rs]?', markers: ['oö'] },
+  salzburg: { adjective: 'salzburger', letter: String.raw`s\. ?`, markers: ['sbg', 'slbg'] },
+  steiermark: { adjective: 'stei(?:ermärk|r)ische[rs]?', markers: ['stmk'] },
+  tirol: { adjective: 'tiroler', markers: ['tir'] },
+  vorarlberg: { adjective: 'vorarlberger', markers: ['vlbg', 'vbg'] },
+  wien: { adjective: 'wiener', letter: 'w-', markers: ['wr'] },
+};
+
+const STATE_BY_MARKER = new Map<string, RisStateCode>(
+  RIS_STATES.flatMap(({ code }) => STATE_WORDS[code].markers.map((marker) => [marker, code])),
+);
+
+/**
+ * The state's name where a title or abbreviation of its law carries it: in front, after an
+ * ordinal if there is one ("Kärntner …", "2. Salzburger …", "NÖ …", "K-JG"), or at the end ("…,
+ * Tiroler", "… für Wien", "… Wien").
+ */
+const STATE_IN_TITLE = new Map<RisStateCode, { readonly end: RegExp; readonly start: RegExp }>(
+  RIS_STATES.map(({ code, name }) => {
+    const { adjective, letter, markers } = STATE_WORDS[code];
+    const words = `(?:${adjective}|(?:${markers.join('|')})\\.?) `;
+    return [
+      code,
+      {
+        end: new RegExp(`(?:, (?:${adjective})|(?: für)? ${name})$`, 'i'),
+        start: new RegExp(`^(\\d+\\. )?(?:${letter ? `${words}|${letter}` : words})`, 'i'),
+      },
+    ];
+  }),
+);
+
+/** What each shortened ending stands for. */
+const ENDINGS = {
+  G: 'gesetz',
+  O: 'ordnung',
+  OG: 'ordnungsgesetz',
+  V: 'verordnung',
+  VO: 'verordnung',
+} as const;
+
+/**
+ * A shortened word or hyphen part: a lowercase letter, then an ending nothing but punctuation or
+ * a space follows. An abbreviation in capitals ("MRG", "StVG") has no lowercase letter there.
+ */
+const SHORTENED_PART = /(?<=[a-zäöüß])(?:VO|OG|G|O|V)(?![\p{L}\d])/gu;
+
+/** A gazette or EU act number ("BGBl II 86/2022", "(EU) 1169/2011") — no part of a law's name. */
+const ACT_NUMBER = /\d ?\/ ?\d/;
+
+/**
+ * Longest name read. The longest in the sampled case law runs to 147 characters, and a state
+ * search sends the name twice in a query string RIS refuses past 2,048 characters.
+ */
+const MAX_NAME_LENGTH = 200;
+
+/** The year of an original gazette number ("2013" from "33/2013"); undefined for any other shape. */
+export function originalGazetteYear(number: string | undefined): number | undefined {
+  // RIS files some state numbers with a trailing space ("71/2004 ").
+  const trimmed = number?.trimEnd();
+  if (trimmed === undefined || trimmed.charAt(trimmed.length - 5) !== '/') return;
+  const year = trimmed.slice(-4);
+  return /^\d{4}$/.test(year) ? Number(year) : undefined;
+}
+
+/** An abbreviation split from a trailing year ("alvg" and "1977" from "alvg 1977"). */
+export function splitTrailingYear(
+  abbreviation: string,
+): { base: string; year: string } | undefined {
+  const year = abbreviation.slice(-4);
+  return abbreviation.length > 5 &&
+    abbreviation.charAt(abbreviation.length - 5) === ' ' &&
+    /^\d{4}$/.test(year)
+    ? { base: abbreviation.slice(0, -5), year }
+    : undefined;
+}
+
+/**
+ * Read a law name cited short: a word or hyphen part ending in a lowercase letter plus G, O, OG,
+ * V, or VO. A trailing comma, period, or parenthesized abbreviation ("AufenthaltsG (NAG)") is
+ * dropped, and a state marker on either end and the year are read off. Undefined for a name with
+ * nothing to spell out, one carrying a gazette or EU act number, and one past
+ * {@link MAX_NAME_LENGTH}.
+ */
+export function readShortLawName(name: string): ShortLawName | undefined {
+  if (name.length > MAX_NAME_LENGTH || ACT_NUMBER.test(name)) return;
+  const bare = name
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.,]$/, '')
+    .replace(/ \([^()]*\)$/, '');
+  const words = bare.split(' ');
+  const takeYear = () => (/^\d{4}$/.test(words.at(-1) ?? '') ? words.pop() : undefined);
+  const stateAt = (index: number) =>
+    STATE_BY_MARKER.get((words.at(index) ?? '').toLowerCase().replace(/\.$/, ''));
+
+  // The year stands after a trailing marker ("JagdG Tir 2004") or before it.
+  let year = takeYear();
+  let state = stateAt(0);
+  if (state !== undefined) words.shift();
+  else {
+    state = stateAt(-1);
+    if (state !== undefined) words.pop();
+  }
+  year ??= takeYear();
+
+  const short = words.join(' ');
+  const full = short.replace(SHORTENED_PART, (ending) => ENDINGS[ending as keyof typeof ENDINGS]);
+  if (full === short) return;
+  return {
+    full,
+    short,
+    ...(state !== undefined && { state }),
+    ...(year !== undefined && { year }),
+  };
+}
+
+/** A name with its year, if it carries one. */
+export function withYear(name: string, { year }: Pick<ShortLawName, 'year'>): string {
+  return year === undefined ? name : `${name} ${year}`;
+}
+
+/** A tidied name as compared: in any case, with any spacing around a dash. */
+function comparable(name: string): string {
+  return name.replace(/ ?- ?/g, '-').toLowerCase();
+}
+
+/** A text with one kind of space and of dash ("Immissionsschutzgesetz – Luft"). */
+function tidy(text: string): string {
+  return text.replace(/\s+/g, ' ').replace(/[–—]/g, '-').trim();
+}
+
+/** A name of a state's law without the state's own name. */
+function withoutState(name: string, state: RisStateCode | undefined): string {
+  const pattern = state === undefined ? undefined : STATE_IN_TITLE.get(state);
+  return pattern === undefined ? name : name.replace(pattern.end, '').replace(pattern.start, '$1');
+}
+
+/** A title split at the last separator RIS puts before an appended abbreviation. */
+const APPENDED = /^(.*\S)(?: - |, | \()([^()]+)\)?$/;
+/** The kind of act a title names, before an optional year. */
+const ACT_KIND = /(gesetz|verordnung|ordnung)(?: \d{4})?$/i;
+/** One word, then an optional year: the shape of an abbreviation. */
+const ONE_WORD = /^(\S+)(?: \d{4})?$/;
+/** How an abbreviation of each kind of act ends. */
+const KIND_LETTER = new Map([
+  ['gesetz', /G$/],
+  ['ordnung', /O$/],
+  ['verordnung', /VO?$/],
+]);
+
+/**
+ * True when `tail` abbreviates the title before it though the record files no such abbreviation
+ * ("Kärntner Ortsbildpflegegesetz 1990 - K-OBG"): one word with the title's first letter and the
+ * last one of its kind of act. A subject or a part after the dash is neither
+ * ("Immissionsschutzgesetz – Luft", "… BH-Übertragungsverordnung - Kraftfahrdelikte") and stays.
+ */
+function abbreviatesTitle(title: string, tail: string): boolean {
+  const word = ONE_WORD.exec(tail)?.[1];
+  const kind = ACT_KIND.exec(title)?.[1]?.toLowerCase();
+  if (word === undefined || kind === undefined) return false;
+  return word.charAt(0) === title.charAt(0) && KIND_LETTER.get(kind)?.test(word) === true;
+}
+
+/** A title without the abbreviation RIS appends to it ("… - K-JG", "…, K-AOG", "… (WMG)"). */
+function withoutAbbreviation(title: string, abbreviation: string | undefined): string {
+  const [, head, tail] = APPENDED.exec(title) ?? [];
+  if (head === undefined || tail === undefined) return title;
+  const filed = abbreviation !== undefined && comparable(tail) === comparable(tidy(abbreviation));
+  return filed || abbreviatesTitle(head, tail) ? head : title;
+}
+
+/** A name split from its year, as compared. */
+function nameAndYear(name: string): { base: string; year?: string } {
+  const { base, year } = splitTrailingYear(name) ?? { base: name };
+  // Vorarlberg and older Styrian records end an abbreviation in a period ("BauG.", "GBG. 1957").
+  return { base: comparable(base.replace(/\.$/, '')), ...(year !== undefined && { year }) };
+}
+
+/**
+ * Whether a hit of the spelled-out search is the cited law, and how its year agrees; undefined
+ * when it is another law or the record does not say.
+ *
+ * The law's short title must be the spelled-out name, whatever the state's own name in it and the
+ * abbreviation appended to it — or its abbreviation the name as cited, since some states file a
+ * law under that form ("NÖ NSchG 2000", the NÖ Naturschutzgesetz 2000). A cited year must be one
+ * the title or the abbreviation carries. Only a law that carries none is judged by its original
+ * gazette, which never postdates the cited year, and not for a year after `asOf`: the law then
+ * in force under that name is an earlier one.
+ *
+ * @param state - The Bundesland searched; omit for federal law.
+ * @param asOf - The in-force date searched, ISO `YYYY-MM-DD`.
+ */
+export function matchShortLawName(
+  cited: ShortLawName,
+  law: LawFields,
+  asOf: string,
+  state?: RisStateCode,
+): ShortLawMatch | undefined {
+  if (law.shortTitle === undefined) return;
+  // Read alike on both sides: a cite can carry the state's name or the abbreviation too.
+  const read = (name: string) =>
+    nameAndYear(withoutState(withoutAbbreviation(tidy(name), law.abbreviation), state));
+  const titled = read(law.shortTitle);
+  const abbreviated = read(law.abbreviation ?? '');
+  const name =
+    titled.base === read(cited.full).base
+      ? cited.full
+      : state !== undefined && abbreviated.base === read(cited.short).base
+        ? cited.short
+        : undefined;
+  if (name === undefined) return;
+
+  const years = [titled.year, abbreviated.year].filter((year) => year !== undefined);
+  const readAs = withYear(name, cited);
+  if (cited.year === undefined) return { readAs, yearRank: years.length === 0 ? 0 : 1 };
+  if (years.length > 0) return years.includes(cited.year) ? { readAs, yearRank: 0 } : undefined;
+  const original = originalGazetteYear(law.originalGazetteNumber);
+  return original !== undefined && original <= Number(cited.year) && cited.year <= asOf.slice(0, 4)
+    ? { readAs: name, yearRank: 2 }
+    : undefined;
+}

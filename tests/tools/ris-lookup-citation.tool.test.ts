@@ -101,6 +101,15 @@ async function captureError(result: unknown | Promise<unknown>): Promise<McpErro
   return err;
 }
 
+/** The read-back of an object's string fields as format() joins them, a URL as a link label. */
+function fieldsRead(value: object): string {
+  return Object.entries(value)
+    .flatMap(([key, item]) =>
+      typeof item !== 'string' ? [] : [WEB_URL.test(item) ? `⟨a⟩${key}⟨/a⟩` : `${key} ${item}`],
+    )
+    .join(' · ');
+}
+
 /**
  * The CommonMark read-back of a resolved record's block as format() lays it out, built from the
  * `structuredContent` values: one `**field**: value` line per populated field in record order —
@@ -115,10 +124,8 @@ function recordRead(record: object): string {
       if (value === undefined || value === null) return [];
       if (Array.isArray(value)) return value.length === 0 ? [] : line(value.map(String).join(', '));
       if (typeof value === 'object') {
-        const parts = Object.entries(value as Record<string, unknown>).flatMap(([sub, item]) =>
-          typeof item !== 'string' ? [] : [WEB_URL.test(item) ? `⟨a⟩${sub}⟨/a⟩` : `${sub} ${item}`],
-        );
-        return parts.length === 0 ? [] : line(parts.join(' · '));
+        const fields = fieldsRead(value);
+        return fields === '' ? [] : line(fields);
       }
       return line(
         typeof value === 'string' && WEB_URL.test(value) ? `⟨a⟩${value}⟨/a⟩` : String(value),
@@ -161,6 +168,139 @@ beforeEach(() => {
   searchCaseLaw.mockReset();
   searchGazette.mockReset();
   searchLegislation.mockReset();
+});
+
+describe('risLookupCitation — include_decisions on a resolved headnote (#142)', () => {
+  type Decision = Readonly<Record<string, string>>;
+
+  async function lookup(citation: string, payload: string, args: Record<string, unknown> = {}) {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture(payload)));
+    const result = await runToolContract(risLookupCitation, { citation, ...args });
+    expect(result.isError).not.toBe(true);
+    const { record } = result.structuredContent as {
+      record: Record<string, unknown> & { decisions?: Decision[] };
+    };
+    return { record, text: contentText(result) };
+  }
+
+  /** format()'s record block: the scalar fields, then one bullet per decision. */
+  function expectDecisionsRendered(text: string, record: { decisions?: Decision[] }): void {
+    const { decisions, ...rest } = record;
+    const read = readCommonMark(text);
+    const block = read
+      .slice(read.indexOf(RECORD_HEADING) + RECORD_HEADING.length)
+      .replace(/\n\n⟨strong⟩alternatives_count⟨\/strong⟩: \d+$/u, '');
+    expect(block).toBe(
+      [
+        `${recordRead(rest)}\n⟨strong⟩decisions⟨/strong⟩:`,
+        '⟨bullet_list_open⟩',
+        ...decisions!.flatMap((d) => ['⟨list_item_open⟩', fieldsRead(d), '⟨list_item_close⟩']),
+        '⟨bullet_list_close⟩',
+      ].join('\n\n'),
+    );
+    expect(linkDestinations(text)).toEqual([
+      ...recordUrls(rest),
+      ...decisions!.flatMap((d) => (d.document_url === undefined ? [] : [d.document_url])),
+    ]);
+  }
+
+  it('returns both decisions of RS0133704, the T1 annotation on 6 Ob 113/24x only', async () => {
+    const { record, text } = await lookup('RS0133704', 'search-justiz-rs0133704.json', {
+      include_decisions: true,
+    });
+    expect(
+      record.decisions!.map((d) => [
+        d.case_number,
+        d.decision_date,
+        d.annotation?.includes('(T1)'),
+      ]),
+    ).toEqual([
+      ['6 Ob 56/21k', '2021-06-23', false],
+      ['6 Ob 113/24x', '2025-07-03', true],
+    ]);
+    expectDecisionsRendered(text, record);
+    expect(text).not.toContain('[object Object]');
+  });
+
+  // One citation per route to a headnote that lists decisions: Rechtssatz number, ECLI,
+  // Geschäftszahl. VwGH headnotes list none, so its routes have no row.
+  it.each([['RS0133704'], ['ECLI:AT:OGH0002:2021:RS0133704'], ['6Ob56/21k']])(
+    'reaches the record resolved from "%s"',
+    async (citation) => {
+      const { record, text } = await lookup(citation, 'search-justiz-rs0133704.json', {
+        include_decisions: true,
+      });
+      expect(record.decision_type).toBe('Rechtssatz');
+      expect(record.decisions!.length).toBeGreaterThan(0);
+      expectDecisionsRendered(text, record);
+    },
+  );
+
+  it('reaches a VfSlg headnote RIS lists without its full text, and leaves the full text alone', async () => {
+    const page = parseSearchResponse(fixture('search-vfgh-vfslg-19632-both.json'));
+    const [fullText, headnote] = page.hits;
+    const args = { citation: 'VfSlg 19.632/2012', include_decisions: true };
+
+    searchCaseLaw.mockResolvedValue({ ...page, hits: [headnote!], total: 1 });
+    const result = await runToolContract(risLookupCitation, args);
+    const { kind, record } = result.structuredContent as {
+      kind: string;
+      record: Record<string, unknown> & { decisions: Decision[] };
+    };
+    expect(kind).toBe('collection_number');
+    expect(record.document_number).toBe('JFR_09879686_11U00466_2_01');
+    expect(record.decisions).toHaveLength(1);
+    expectDecisionsRendered(contentText(result), record);
+
+    searchCaseLaw.mockResolvedValue({ ...page, hits: [fullText!, headnote!] });
+    const both = await runToolContract(risLookupCitation, args);
+    expect(both.structuredContent).toMatchObject({
+      record: { document_number: 'JFT_09879686_11U00466_2_00' },
+    });
+    expect((both.structuredContent as { record: object }).record).not.toHaveProperty('decisions');
+  });
+
+  it('reads back Markdown-active text in every field of a decision', async () => {
+    const page = parseSearchResponse(fixture('search-justiz-rs0133704.json'));
+    const [hit] = page.hits;
+    const decisions = Object.values(HOSTILE_TEXT).map((text) => ({
+      annotation: text,
+      caseNumber: text,
+      documentUrl: 'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Justiz&Dokumentnummer=J_(X)_*Y*',
+    }));
+    searchCaseLaw.mockResolvedValue({
+      ...page,
+      hits: [{ ...hit!, metadata: { ...hit!.metadata, decisions } }],
+    });
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'RS0133704',
+      include_decisions: true,
+    });
+    const { record } = result.structuredContent as { record: { decisions: Decision[] } };
+    expect(record.decisions).toHaveLength(decisions.length);
+    expectDecisionsRendered(contentText(result), record);
+  });
+
+  it.each([[{}], [{ include_decisions: false }]])(
+    'leaves the record as it is without the flag (%j)',
+    async (args) => {
+      const { record, text } = await lookup('RS0133704', 'search-justiz-rs0133704.json', args);
+      expect(record).not.toHaveProperty('decisions');
+      expectRecordRendered(text, record);
+    },
+  );
+
+  it('answers a norm citation the same with the flag as without it', async () => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-brkons-celex.json')));
+    const plain = await runToolContract(risLookupCitation, { citation: '§ 6 DSG' });
+    const flagged = await runToolContract(risLookupCitation, {
+      citation: '§ 6 DSG',
+      include_decisions: true,
+    });
+    expect(plain.structuredContent).toMatchObject({ found: true, kind: 'norm' });
+    expect(flagged.structuredContent).toEqual(plain.structuredContent);
+    expect(flagged.content).toEqual(plain.content);
+  });
 });
 
 describe('risLookupCitation — unclassifiable citations', () => {
@@ -1627,12 +1767,12 @@ describe('risLookupCitation — case_number route', () => {
   it('matches a VfGH-shaped Geschäftszahl and resolves (record + resolution_note + alternatives_count + format() parity)', async () => {
     searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-vfgh.json')));
     const ctx = createMockContext({ errors: risLookupCitation.errors });
-    const input = risLookupCitation.input.parse({ citation: 'G 287/2022' });
+    const input = risLookupCitation.input.parse({ citation: 'V 23/2026' });
     const result = await risLookupCitation.handler(input, ctx);
 
     expect(searchCaseLaw).toHaveBeenCalledTimes(1);
     expect(searchCaseLaw.mock.calls[0]?.[0]).toEqual({
-      caseNumber: 'G 287/2022',
+      caseNumber: 'V 23/2026',
       court: 'vfgh',
       pageSize: 100,
     });
@@ -1644,7 +1784,7 @@ describe('risLookupCitation — case_number route', () => {
     expect(result.record).toEqual(expectedRecord);
     expect(result.alternatives_count).toBe(24056); // total 24057 - the one returned hit
     expect(result.resolution_note).toBe(
-      'Resolved via ris_search_case_law (Vfgh) — Geschäftszahl "G 287/2022". 24056 more matched — list them with ris_search_case_law court: vfgh, case_number: "G 287/2022".',
+      'Resolved via ris_search_case_law (Vfgh) — Geschäftszahl "V 23/2026". 24056 more matched — list them with ris_search_case_law court: vfgh, case_number: "V 23/2026".',
     );
 
     const text = (risLookupCitation.format!(result)[0] as { type: 'text'; text: string }).text;
@@ -1757,7 +1897,7 @@ describe('risLookupCitation — case_number route', () => {
     // probe order and which candidate the resolution settles on).
     searchCaseLaw
       .mockResolvedValueOnce(zeroHits())
-      .mockResolvedValueOnce(parseSearchResponse(fixture('search-vfgh.json')));
+      .mockResolvedValueOnce(pageCarrying('search-vfgh.json', '2025-0.934.677'));
     const ctx = createMockContext({ errors: risLookupCitation.errors });
     const input = risLookupCitation.input.parse({ citation: '2025-0.934.677' });
     const result = await risLookupCitation.handler(input, ctx);
@@ -1802,7 +1942,7 @@ describe('risLookupCitation — case_number route', () => {
    */
   it.each([
     ['Ro 2026/03/0016;', 'Ro 2026/03/0016', 'search-zero-hits.json'],
-    ['G 287/2022;', 'G 287/2022', 'search-vfgh.json'],
+    ['V 23/2026;', 'V 23/2026', 'search-vfgh.json'],
     ['ECLI:AT:VFGH:2026:G13.2025;', 'ECLI:AT:VFGH:2026:G13.2025', 'search-ecli-vfgh-g13-2025.json'],
   ])('"%s" runs the search "%s" runs and returns its result', async (citation, plain, name) => {
     searchCaseLaw.mockResolvedValue(page(name));
@@ -3078,6 +3218,15 @@ function page(name: string) {
   return parseSearchResponse(fixture(name));
 }
 
+/** A capture with every hit re-filed under `caseNumbers`. */
+function pageCarrying(name: string, ...caseNumbers: string[]): RisSearchResult {
+  const base = page(name);
+  const hits = base.hits.map(
+    (hit) => ({ ...hit, metadata: { ...hit.metadata, caseNumbers } }) as RisHit,
+  );
+  return { ...base, hits };
+}
+
 /** Resolve one citation against one mocked page and return the result. */
 async function resolveAgainst(
   search: typeof searchLegislation,
@@ -3675,10 +3824,303 @@ describe('risLookupCitation — a year RIS’s title omits is dropped after a ze
   });
 });
 
+describe('risLookupCitation — a shortened law title is searched once more spelled out (#141)', () => {
+  const AS_OF = '2026-12-15';
+
+  /** The params of every legislation search sent, in order. */
+  const sentParams = () => searchLegislation.mock.calls.map(([params]) => params as object);
+
+  /** Answer every search before the last of `misses + 1` with zero hits, the last with `answer`. */
+  function answerAfter(misses: number, answer: RisSearchResult): void {
+    for (let i = 0; i < misses; i += 1) searchLegislation.mockResolvedValueOnce(zeroHits());
+    searchLegislation.mockResolvedValueOnce(answer);
+  }
+
+  const section = (number: string) => ({
+    inForceAsOf: AS_OF,
+    pageSize: 100,
+    sectionFrom: number,
+    sectionTo: number,
+    sectionType: 'Paragraph',
+  });
+  const federal = (title: string, number: string) => ({
+    application: 'BrKons',
+    title,
+    ...section(number),
+  });
+  const stateLaw = (state: string, title: string, number: string) => ({
+    application: 'LrKons',
+    state,
+    title,
+    ...section(number),
+  });
+
+  it.each([
+    [
+      'GesundheitstelematikG 2012 §24b',
+      [
+        federal('GesundheitstelematikG 2012', '24b'),
+        federal('GesundheitstelematikG', '24b'),
+        federal('Gesundheitstelematikgesetz', '24b'),
+      ],
+      'search-brkons-gesundheitstelematikgesetz-section-24b.json',
+      'NOR40264270',
+    ],
+    [
+      // RIS answers § 2 with § 2a too.
+      'Wirtschaftliche Eigentümer RegisterG §2',
+      [
+        federal('Wirtschaftliche Eigentümer RegisterG', '2'),
+        federal('Wirtschaftliche Eigentümer Registergesetz', '2'),
+      ],
+      'search-brkons-registergesetz-section-2.json',
+      'NOR40254708',
+    ],
+    [
+      'PrivatstiftungsG §17',
+      [federal('PrivatstiftungsG', '17'), federal('Privatstiftungsgesetz', '17')],
+      'search-brkons-privatstiftungsgesetz-section-17.json',
+      'NOR12037023',
+    ],
+    [
+      // Beside three "Art. n § 1" rows and the Notariatsordnung 1945.
+      'NotariatsO §1',
+      [federal('NotariatsO', '1'), federal('Notariatsordnung', '1')],
+      'search-brkons-notariatsordnung-section-1.json',
+      'NOR40132265',
+    ],
+    [
+      'Krnt JagdG 2000 §61',
+      [
+        federal('Krnt JagdG 2000', '61'),
+        federal('Krnt JagdG', '61'),
+        stateLaw('kaernten', 'JagdG ODER Jagdgesetz', '61'),
+      ],
+      'search-lrkons-jagdgesetz-kaernten-section-61.json',
+      'LKT40012045',
+    ],
+    [
+      'Tir RaumOG §2',
+      [federal('Tir RaumOG', '2'), stateLaw('tirol', 'RaumOG ODER Raumordnungsgesetz', '2')],
+      'search-lrkons-raumordnungsgesetz-tirol-section-2.json',
+      'LTI40051480',
+    ],
+  ])('"%s" resolves after the searches it sends today', async (citation, searches, name, hit) => {
+    answerAfter(searches.length - 1, page(name));
+    const result = await lookup({ citation, in_force_as_of: AS_OF });
+    expect(sentParams()).toEqual(searches);
+    expect(documentNumberOf(result)).toBe(hit);
+  });
+
+  it('picks the exact label and the closest year whatever the order RIS lists them in', async () => {
+    const notariat = page('search-brkons-notariatsordnung-section-1.json');
+    answerAfter(1, { ...notariat, hits: [...notariat.hits].reverse() });
+    const result = await lookup({ citation: 'NotariatsO §1', in_force_as_of: AS_OF });
+    expect(documentNumberOf(result)).toBe('NOR40132265');
+  });
+
+  it('names the title searched and what the name was read as, on both surfaces', async () => {
+    answerAfter(2, page('search-brkons-gesundheitstelematikgesetz-section-24b.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'GesundheitstelematikG 2012 §24b',
+      in_force_as_of: AS_OF,
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      resolution_note:
+        'Resolved via ris_search_legislation (BrKons) — title "Gesundheitstelematikgesetz", § 24b, in force 2026-12-15. Title "GesundheitstelematikG 2012" matched nothing, so it was read as "Gesundheitstelematikgesetz 2012".',
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it('names the state a marker selects, and lists the alternatives in its law', async () => {
+    answerAfter(2, page('search-lrkons-jagdgesetz-kaernten-section-61.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'Krnt JagdG 2000 §61',
+      in_force_as_of: AS_OF,
+      include_decisions: true,
+    });
+    expect(result.structuredContent).toMatchObject({
+      alternatives_count: 5,
+      record: { application: 'LrKons', document_number: 'LKT40012045' },
+      resolution_note:
+        'Resolved via ris_search_legislation (LrKons) — title "JagdG ODER Jagdgesetz", § 61, in force 2026-12-15. Title "Krnt JagdG 2000" matched nothing, so it was read as "Jagdgesetz 2000" in the law of Kärnten. 5 more matched — list them with ris_search_legislation title: "JagdG ODER Jagdgesetz", section_from: "61", section_to: "61", section_type: Paragraph, in_force_as_of: "2026-12-15", scope: kaernten.',
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each([
+    ['tirol', ' The cite names Kärnten, so state tirol was not applied.'],
+    ['kaernten', ''],
+  ])('a marker outranks state: %s in the spelled-out search alone', async (state, overridden) => {
+    answerAfter(2, page('search-lrkons-jagdgesetz-kaernten-section-61.json'));
+    const result = await lookup({ citation: 'Krnt JagdG 2000 §61', in_force_as_of: AS_OF, state });
+    expect(sentParams()).toEqual([
+      stateLaw(state, 'Krnt JagdG 2000', '61'),
+      stateLaw(state, 'Krnt JagdG', '61'),
+      stateLaw('kaernten', 'JagdG ODER Jagdgesetz', '61'),
+    ]);
+    expect(documentNumberOf(result)).toBe('LKT40012045');
+    expect(result.resolution_note).toContain(
+      `read as "Jagdgesetz 2000" in the law of Kärnten.${overridden} 5 more matched`,
+    );
+  });
+
+  it('a name without a marker is searched in the state of the hint', async () => {
+    answerAfter(2, page('search-lrkons-jagdgesetz-kaernten-section-61.json'));
+    const result = await lookup({
+      citation: 'JagdG 2000 §61',
+      in_force_as_of: AS_OF,
+      state: 'kaernten',
+    });
+    expect(sentParams().at(-1)).toEqual(stateLaw('kaernten', 'JagdG ODER Jagdgesetz', '61'));
+    expect(documentNumberOf(result)).toBe('LKT40012045');
+    expect(result.resolution_note).toContain('so it was read as "Jagdgesetz 2000". 5 more matched');
+  });
+
+  it('keeps the version note and the other cites of the entry', async () => {
+    answerAfter(1, page('search-brkons-privatstiftungsgesetz-section-17.json'));
+    const result = await lookup({
+      citation: 'PrivatstiftungsG §17 idF BGBl I 2001/98, §24',
+      in_force_as_of: AS_OF,
+    });
+    expect(result.resolution_note).toBe(
+      'Resolved via ris_search_legislation (BrKons) — title "Privatstiftungsgesetz", § 17, in force 2026-12-15. Title "PrivatstiftungsG" matched nothing, so it was read as "Privatstiftungsgesetz". The version the cite names was not applied: this is the text in force 2026-12-15. To read that version, pass in_force_as_of a date it was in force. The entry also cites PrivatstiftungsG §24 — look it up as its own citation.',
+    );
+  });
+
+  /** The miss guidance after a spelled-out search: what it read, then both recipes. */
+  const miss = (cite: string, also: string, retry: string, wildcard: string, end: string) =>
+    `No document for ${cite} in force on 2026-12-15. It was also searched as ${also} If the provision existed at another time, retry ris_search_legislation with ${retry}, include_all_versions: true. If the abbreviation is uncertain, search ris_search_legislation ${wildcard}.${end}`;
+  const FEDERAL_END = ' State law resolves only with an explicit state hint.';
+
+  it.each([
+    [
+      'AufenthaltsG §6',
+      2,
+      'search-brkons-aufenthaltsgesetz-section-6.json',
+      miss(
+        'AufenthaltsG § 6',
+        '"Aufenthaltsgesetz".',
+        "title: 'AufenthaltsG ODER Aufenthaltsgesetz', section_from/to: '6', section_type: 'Paragraph'",
+        "title: 'AufenthaltsG ODER Aufenthaltsgesetz*'",
+        FEDERAL_END,
+      ),
+    ],
+    [
+      'TelekommunikationsG 2003 §107',
+      3,
+      'search-brkons-telekommunikationsgesetz-section-107.json',
+      miss(
+        'TelekommunikationsG 2003 § 107',
+        '"Telekommunikationsgesetz 2003".',
+        "title: 'TelekommunikationsG 2003 ODER Telekommunikationsgesetz 2003', section_from/to: '107', section_type: 'Paragraph'",
+        "title: 'TelekommunikationsG ODER Telekommunikationsgesetz*'",
+        FEDERAL_END,
+      ),
+    ],
+    [
+      'Tir RaumOG 2011 §2',
+      3,
+      'search-lrkons-raumordnungsgesetz-tirol-section-2.json',
+      miss(
+        'Tir RaumOG 2011 § 2',
+        '"Raumordnungsgesetz 2011" in the law of Tirol.',
+        "title: 'RaumOG 2011 ODER Raumordnungsgesetz 2011', section_from/to: '2', section_type: 'Paragraph', scope: 'tirol'",
+        "title: 'RaumOG ODER Raumordnungsgesetz*', scope: 'tirol'",
+        '',
+      ),
+    ],
+    [
+      'PrivatstiftungsG §99',
+      2,
+      'search-zero-hits.json',
+      miss(
+        'PrivatstiftungsG § 99',
+        '"Privatstiftungsgesetz".',
+        "title: 'PrivatstiftungsG ODER Privatstiftungsgesetz', section_from/to: '99', section_type: 'Paragraph'",
+        "title: 'PrivatstiftungsG ODER Privatstiftungsgesetz*'",
+        FEDERAL_END,
+      ),
+    ],
+  ])('"%s" takes no other law and misses after %i searches', async (citation, sent, name, text) => {
+    answerAfter(sent - 1, page(name));
+    const result = await runToolContract(risLookupCitation, { citation, in_force_as_of: AS_OF });
+    expect(searchLegislation).toHaveBeenCalledTimes(sent);
+    expect(result.structuredContent).toEqual({ found: false, guidance: text, kind: 'norm' });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it('takes no neighbouring section when the cited one is missing', async () => {
+    const register = page('search-brkons-registergesetz-section-2.json');
+    answerAfter(1, { ...register, hits: register.hits.slice(1) }); // § 2a alone
+    const result = await lookup({
+      citation: 'Wirtschaftliche Eigentümer RegisterG §2',
+      in_force_as_of: AS_OF,
+    });
+    expect(result.found).toBe(false);
+  });
+
+  it('says when the page it compared was not the whole match', async () => {
+    const residence = page('search-brkons-aufenthaltsgesetz-section-6.json');
+    answerAfter(1, { ...residence, total: 125 });
+    const result = await lookup({ citation: 'AufenthaltsG', in_force_as_of: AS_OF });
+    expect(result.guidance).toContain(
+      'It was also searched as "Aufenthaltsgesetz". Only the first 2 of its 125 matches were compared, so the law may be among the rest. If the provision',
+    );
+  });
+
+  it.each([
+    // Nothing to spell out, or a gazette number after the name.
+    ['NÖ ROG 2014 §1', 2],
+    ['2. COVID-19-BasismaßnahmenV BGBl II 86/2022 §3', 1],
+  ])('"%s" misses without another search', async (citation, sent) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const result = await lookup({ citation, in_force_as_of: AS_OF, kind: 'norm' });
+    expect(searchLegislation).toHaveBeenCalledTimes(sent);
+    expect(result.guidance).not.toContain('also searched');
+  });
+
+  it.each([
+    ['the first search', 0],
+    ['the spelled-out search', 1],
+  ])('keeps the plain guidance when the request builder rejects %s', async (_which, misses) => {
+    for (let i = 0; i < misses; i += 1) searchLegislation.mockResolvedValueOnce(zeroHits());
+    searchLegislation.mockRejectedValueOnce(validationError('RIS rejected the title.', {}));
+    const result = await lookup({ citation: 'PrivatstiftungsG §17', in_force_as_of: AS_OF });
+    expect(searchLegislation).toHaveBeenCalledTimes(misses + 1);
+    expect(result.guidance).toBe(
+      "No document for PrivatstiftungsG § 17 in force on 2026-12-15. If the provision existed at another time, retry ris_search_legislation with title: 'PrivatstiftungsG', section_from/to: '17', section_type: 'Paragraph', include_all_versions: true. If the abbreviation is uncertain, search ris_search_legislation title: 'PrivatstiftungsG*'. State law resolves only with an explicit state hint.",
+    );
+  });
+
+  it('surfaces an outage on the spelled-out search as upstream_error', async () => {
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockRejectedValueOnce(serviceUnavailable('RIS is down.', {}));
+    const ctx = createMockContext({ errors: risLookupCitation.errors });
+    const err = await captureError(
+      risLookupCitation.handler(
+        risLookupCitation.input.parse({ citation: 'PrivatstiftungsG §17' }),
+        ctx,
+      ),
+    );
+    expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: true });
+  });
+
+  it('advertises the spelled-out search, its guard, and the marker', () => {
+    expect(risLookupCitation.description).toContain(
+      'a law name the courts shorten that still matches nothing ("PrivatstiftungsG §17", "NotariatsO", "SchwerarbeitsV") is searched once more under its full title (Privatstiftungsgesetz), taking only the cited provision of the law that title or, in state law, that abbreviation names, its year agreeing with a cited one',
+    );
+    expect(risLookupCitation.description).toContain('"Krnt JagdG 2000"');
+    expect(risLookupCitation.input.shape.state.description).toContain('"Krnt JagdG 2000"');
+  });
+});
+
 /*
  * Every search one lookup chains runs under a single search budget measured from its first
  * request (#85): the case-number probe of two courts, the LGBl. → Lgbl fallback (#27), and the
- * norm route's yearless retry (#80).
+ * norm route's yearless (#80) and spelled-out (#141) retries.
  */
 describe('risLookupCitation — the searches one lookup chains share one budget (#85)', () => {
   type SearchMethod = 'searchCaseLaw' | 'searchGazette' | 'searchLegislation';
@@ -3750,6 +4192,12 @@ describe('risLookupCitation — the searches one lookup chains share one budget 
       'Landesrecht',
     ],
     ['the yearless norm retry', 'searchLegislation', { citation: 'VwGVG 2014 §28' }, 'Bundesrecht'],
+    [
+      'the spelled-out norm retry',
+      'searchLegislation',
+      { citation: 'PrivatstiftungsG §17' },
+      'Bundesrecht',
+    ],
   ] as const)(
     '%s settles inside one budget, as upstream_timeout on both surfaces',
     async (_route, method, input, controller) => {
@@ -3916,7 +4364,7 @@ describe('risLookupCitation — a case number picks the decision text, then its 
     expect(documentNumberOf(result)).toBe(joint!.documentNumber);
   });
 
-  it('a Rechtssatz that lists the cite after another case number does not outrank RIS order', async () => {
+  it('a Rechtssatz that lists the cite after another case number resolves when no other hit carries it', async () => {
     // The joint Rechtssatz leads with G179/2024; V113/2024 is its second case number.
     const base = page('search-vfgh-gz-joined.json');
     const [joint, other] = base.hits;
@@ -3926,7 +4374,7 @@ describe('risLookupCitation — a case number picks the decision text, then its 
       risLookupCitation.input.parse({ citation: 'V113/2024', court: 'vfgh' }),
       ctx,
     );
-    expect(documentNumberOf(result)).toBe(other!.documentNumber);
+    expect(documentNumberOf(result)).toBe(joint!.documentNumber);
   });
 
   it('asks RIS for a 100-hit page — a much-cited decision text sits past the first 20', async () => {
@@ -3953,6 +4401,262 @@ describe('risLookupCitation — a case number picks the decision text, then its 
     expect(documentNumberOf(result)).toBe('JFT_09879686_11U00466_2_00');
     expect(result.alternatives_count).toBe(1);
   });
+});
+
+describe('risLookupCitation — only a document that carries the citation resolves (#136)', () => {
+  const NUMBERLESS = (caseNumber: string) =>
+    `'${caseNumber}' carries no number, so no court was searched. Geschäftszahl format examples per court: ris_list_reference topic courts. Keyword fallback: ris_search_case_law with query.`;
+  const CASE_MISS = (caseNumber: string, courts: string) =>
+    `No decision for '${caseNumber}' in ${courts}. Pass court explicitly if known — Geschäftszahl format examples per court: ris_list_reference topic courts. Note Justiz carries selected decisions only. Keyword fallback: ris_search_case_law with query.`;
+  // AW 94/06/0004 (B 2 March 1994, RS 1–3), then 94/06/0004 (E 17 February 1994, RS 1).
+  const VWGH_94_06_0004 = 'search-vwgh-94-06-0004-both.json';
+  const VWGH_2026_03_0027 = 'search-vwgh-2026-03-0027-both.json';
+  const VFGH_E3174_2026 = 'search-vfgh-e3174-2026-both.json';
+
+  it.each([
+    [{ citation: '!!!', court: 'vfgh' }, '!!!'],
+    [{ citation: '!!!', court: 'vfgh', kind: 'case_number' }, '!!!'],
+    [{ citation: 'G*', court: 'vfgh', kind: 'case_number' }, 'G*'],
+    [{ citation: '', court: 'vfgh' }, ''],
+    [{ citation: '...', court: 'vfgh' }, '...'],
+    [{ citation: 'VfGH G', kind: 'case_number' }, 'G'],
+    // The digits belong to what follows a VwGH number, never to the number.
+    [{ citation: '!!! B 23. November 2026', court: 'vwgh' }, '!!!'],
+    [{ citation: '!!! RS 3', court: 'vwgh' }, '!!!'],
+    [{ citation: '!!!, Rz 31', court: 'vwgh' }, '!!!'],
+    [{ citation: 'Ra E 23.11.2026 RS 3', court: 'vwgh' }, 'Ra'],
+  ] as const)(
+    '%o names no number, so it is answered without a search on both surfaces',
+    async (input, read) => {
+      searchCaseLaw.mockResolvedValue(page(VWGH_2026_03_0027));
+      const result = await runToolContract(risLookupCitation, input);
+      expect(searchCaseLaw).not.toHaveBeenCalled();
+      expect(result.structuredContent).toEqual({
+        found: false,
+        kind: 'case_number',
+        guidance: NUMBERLESS(read),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each([
+    [{ citation: '§ 5 !!!' }],
+    [{ citation: '§ 5 数据保护法' }],
+    [{ citation: 'Art 5 Закон' }],
+    [{ citation: '§ 5 1984' }],
+    [{ citation: '§ 5 !!! 2014' }],
+    [{ citation: '§ 5 !!!', state: 'wien' }],
+    [{ citation: '§ 5 !!!', kind: 'norm' }],
+  ] as const)('%o names no law RIS reads, so no title is searched', async (input) => {
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+    const result = await runToolContract(risLookupCitation, input);
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(result.structuredContent).toEqual({
+      found: false,
+      kind: 'norm',
+      guidance: UNREADABLE_NORM(input.citation),
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each([
+    ['§ 5 数据 DSG', '数据 DSG'],
+    ['§ 5 2. COVID-19-JuBG', '2. COVID-19-JuBG'],
+    ['§ 5 ÄÖÜ', 'ÄÖÜ'],
+  ])('"%s" names a law with a Latin letter and is searched', async (citation, title) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await lookup({ citation });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title });
+  });
+
+  it.each([
+    [
+      'a chamber its decisions open with',
+      { citation: 'W213', court: 'bvwg' },
+      'search-bvwg-w213-2337298-1.json',
+      CASE_MISS('W213', 'Bvwg'),
+    ],
+    [
+      'a number no hit carries',
+      { citation: 'G 287/2022' },
+      'search-vfgh.json',
+      CASE_MISS('G 287/2022', 'Vfgh'),
+    ],
+    [
+      'a dated VwGH cite no hit carries, though one was decided that day',
+      { citation: 'Ra 2025/03/0021 E 23. November 2026' },
+      VWGH_2026_03_0027,
+      CASE_MISS('Ra 2025/03/0021', 'Vwgh'),
+    ],
+  ])('%s is a miss on both surfaces', async (_case, input, name, guidance) => {
+    searchCaseLaw.mockResolvedValue(page(name));
+    const result = await runToolContract(risLookupCitation, input);
+    expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+    expect(result.structuredContent).toEqual({ found: false, kind: 'case_number', guidance });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it('a court whose hits do not carry the number leaves the next candidate court to be tried', async () => {
+    searchCaseLaw
+      .mockResolvedValueOnce(page('search-dsk-gz-trailing-space.json'))
+      .mockResolvedValueOnce(pageCarrying('search-dsk-gz-trailing-space.json', '2025-0.934.677'));
+    const resolved = await lookup({ citation: '2025-0.934.677' });
+    expect(searchCaseLaw.mock.calls.map(([params]) => params.court)).toEqual(['dsk', 'dok']);
+    expect(resolved.resolution_note).toBe(
+      'Resolved via ris_search_case_law (Dok) — Geschäftszahl "2025-0.934.677".',
+    );
+
+    searchCaseLaw.mockResolvedValue(page('search-dsk-gz-trailing-space.json'));
+    expect(await lookup({ citation: '2025-0.934.677' })).toEqual({
+      found: false,
+      kind: 'case_number',
+      guidance: CASE_MISS('2025-0.934.677', 'Dsk, Dok'),
+    });
+  });
+
+  it.each([
+    [{ citation: '2026/03/0027' }, VWGH_2026_03_0027, 'JWT_2026030027_20261123L00'],
+    [
+      { citation: '2026/03/0027 E 23. November 2026' },
+      VWGH_2026_03_0027,
+      'JWT_2026030027_20261123L00',
+    ],
+    // GBK records carry no document type, and UPTS ones are no Judikatur records.
+    [
+      { citation: 'I/135/14', court: 'gbk' },
+      'search-gbk-i-135-14.json',
+      'GBK_I_20140207_B_GBK_I_135_14',
+    ],
+    [
+      { citation: '2020-0.239.485/FPÖ/UPTS' },
+      'search-upts-2020-0-239-485.json',
+      'UPTS_20200415_2020_0_229_212_FPÖ_UPTS_und_2020_0_239_485_FPÖ_UPTS',
+    ],
+    [
+      { citation: '2026-0.074.605/UPTS/Grüne' },
+      'search-upts-single.json',
+      'UPTS_20260427_2026_0_074_605_UPTS_Grüne',
+    ],
+  ])('%o resolves on %s, whose record carries it', async (input, name, expected) => {
+    searchCaseLaw.mockResolvedValue(page(name));
+    const result = await runToolContract(risLookupCitation, input);
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: expected },
+    });
+    expect(readCommonMark(contentText(result))).toContain(
+      `⟨strong⟩document_number⟨/strong⟩: ${expected}\n`,
+    );
+  });
+
+  it.each([
+    // RIS lists the AW decision first, and both carry the number.
+    ['94/06/0004', 'JWT_1994060004_19940217X00', 5],
+    ['AW 94/06/0004', 'JWT_1994060004_19940302A00', 5],
+    ['94/06/0004 RS 1', 'JWR_1994060004_19940217X01', undefined],
+    ['94/06/0004 E 17. Februar 1994', 'JWT_1994060004_19940217X00', 1],
+    // The date and kind name the AW decision, its register word left out.
+    ['94/06/0004 B 2. März 1994', 'JWT_1994060004_19940302A00', 3],
+    ['94/06/0004 B 2. März 1994 RS 2', 'JWR_1994060004_19940302A02', undefined],
+  ])(
+    '"%s" resolves to %s, the number as cited ahead of one behind a register word',
+    async (citation, expected, alternatives) => {
+      const result = await resolveAgainst(searchCaseLaw, VWGH_94_06_0004, { citation });
+      expect(documentNumberOf(result)).toBe(expected);
+      expect(result.alternatives_count).toBe(alternatives);
+    },
+  );
+
+  it('an ordinal only the decision behind a register word has is a miss naming the cited one’s', async () => {
+    const result = await resolveAgainst(searchCaseLaw, VWGH_94_06_0004, {
+      citation: '94/06/0004 RS 2',
+    });
+    expect(result).toEqual({
+      found: false,
+      kind: 'case_number',
+      guidance:
+        'No Rechtssatz RS 2 in VwGH decision \'94/06/0004\' — its Rechtssätze by rechtssatz_ordinal are RS 1. Verify the ordinal against the cite; list them with ris_search_case_law court: vwgh, case_number: "94/06/0004", decision_type: headnote.',
+    });
+  });
+
+  it('a date no decision of the cited number has names that number’s decisions alone', async () => {
+    const own = page(VWGH_2026_03_0027);
+    const other = page(VWGH_94_06_0004);
+    searchCaseLaw.mockResolvedValue({ ...own, hits: [...other.hits, ...own.hits] });
+    const result = await lookup({ citation: 'Ra 2026/03/0027 B 24. November 2026' });
+    expect(result.guidance).toBe(
+      'No decision for \'Ra 2026/03/0027\' on 2026-11-24 — Geschäftszahl "Ra 2026/03/0027" matched Erkenntnis on 2026-11-23. Verify the date against the cite, or cite \'Ra 2026/03/0027\' alone. All matches: ris_search_case_law court: vwgh, case_number: "Ra 2026/03/0027".',
+    );
+  });
+
+  it.each([
+    ['E3174/2026 ua', 'E3174/2026'],
+    ['E3174/2026 u.a.', 'E3174/2026'],
+    ['VfGH E 3174/2026 u. a.', 'E 3174/2026'],
+    ['E3174/2026 uva', 'E3174/2026'],
+    ['E3174/2026.', 'E3174/2026'],
+  ])(
+    '"%s" searches "%s" and resolves, the note naming the number searched',
+    async (citation, caseNumber) => {
+      const result = await resolveAgainst(searchCaseLaw, VFGH_E3174_2026, { citation });
+      expect(searchCaseLaw.mock.calls[0]?.[0]).toEqual({
+        caseNumber,
+        court: 'vfgh',
+        pageSize: 100,
+      });
+      expect(documentNumberOf(result)).toBe('JFT_20261201_26E03174_00');
+      expect(result.resolution_note).toBe(
+        `Resolved via ris_search_case_law (Vfgh) — Geschäftszahl "${caseNumber}".`,
+      );
+    },
+  );
+
+  it.each([
+    ['Ra 2026/03/0027 ua', 'Ra 2026/03/0027'],
+    ['Ra 2026/03/0027 u.a. E 23. November 2026', 'Ra 2026/03/0027'],
+  ])('"%s" searches "%s" on vwgh', async (citation, caseNumber) => {
+    const result = await resolveAgainst(searchCaseLaw, VWGH_2026_03_0027, { citation });
+    expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ caseNumber, court: 'vwgh' });
+    expect(documentNumberOf(result)).toBe('JWT_2026030027_20261123L00');
+  });
+
+  it('alternatives_count counts RIS’s matches, as its listing does, hits without the number included', async () => {
+    const base = page('search-vfgh-gz-joined.json');
+    const result = await resolveAgainst(searchCaseLaw, 'search-vfgh-gz-joined.json', {
+      citation: 'E3811/2025',
+      court: 'vfgh',
+    });
+    expect(documentNumberOf(result)).toBe('JFR_20260701_25E03811_01');
+    expect(result.alternatives_count).toBe(base.total - 1);
+  });
+
+  it.each<[string, (size: number) => string, Record<string, unknown>]>([
+    [
+      'a whitespace run inside a number a hit carries',
+      (n) => `V${' '.repeat(n)}113/2024`,
+      { court: 'vfgh' },
+    ],
+    [
+      'a number repeated, a hit carrying it',
+      (n) => `V113/2024${', V113/2024'.repeat(Math.floor(n / 11))}`,
+      { court: 'vfgh' },
+    ],
+    [
+      'a whitespace run before "ua"',
+      (n) => `V113/2024${' '.repeat(n)}u.a.`,
+      { court: 'vfgh', kind: 'case_number' },
+    ],
+    ['a run without a digit', (n) => '!'.repeat(n), { court: 'vfgh' }],
+    ['a law name without a letter', (n) => `§ 5 ${'!'.repeat(n)}`, {}],
+  ])(
+    'stays linear on %s',
+    async (_shape, build, hints) => {
+      searchCaseLaw.mockResolvedValue(page('search-vfgh-gz-joined.json'));
+      await expectLinearResolution(build, hints);
+    },
+    0,
+  );
 });
 
 describe('risLookupCitation — a partless BGBl number in more than one part is ambiguous (#48)', () => {
@@ -7637,6 +8341,16 @@ describe('risLookupCitation — the norm and collection parsers stay linear in t
       'auto',
       (n: number) => `VwSlg${' '.repeat(n)}\nx\ny`,
     ],
+    [
+      'one long shortened law name ending in a line break (#141)',
+      'norm',
+      (n: number) => `${'aG-'.repeat(Math.floor(n / 3))}aG\n§1`,
+    ],
+    [
+      'line breaks throughout a shortened law name (#141)',
+      'norm',
+      (n: number) => `Krnt${'  \r\n'.repeat(Math.floor(n / 4))}JagdG 2000 §1`,
+    ],
   ] as const)('%s', async (_shape, kind, build) => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchLegislation.mockResolvedValue(zeroHits());
@@ -7739,7 +8453,9 @@ describe('risLookupCitation — a "list them" recipe reproduces the search that 
   });
 
   it('case number: the candidate court that resolved, not the first one probed', async () => {
-    searchCaseLaw.mockResolvedValueOnce(zeroHits()).mockResolvedValue(page('search-vfgh.json'));
+    searchCaseLaw
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValue(pageCarrying('search-vfgh.json', '2025-0.934.677'));
     const result = await risLookupCitation.handler(
       risLookupCitation.input.parse({ citation: '2025-0.934.677' }),
       createMockContext({ errors: risLookupCitation.errors }),
@@ -8862,7 +9578,7 @@ describe('risLookupCitation — a long title’s " - <short form> §N" is read a
    * word and a §/Artikel number, a dash after a text that already ends in a provision (two whole
    * cites joined by a dash), a section-first cite, and a long title with no short form.
    */
-  it.each<[string, string, string, 'Artikel' | 'Paragraph']>([
+  it.each<[string, string, string, 'Artikel' | 'Paragraph', number?]>([
     [
       'Vollstreckungsvertrag Österreich - Jugoslawien betr Schiedssprüche und Schiedsvergleiche Art2 lite',
       'Vollstreckungsvertrag Österreich - Jugoslawien betr Schiedssprüche und Schiedsvergleiche',
@@ -8899,13 +9615,14 @@ describe('risLookupCitation — a long title’s " - <short form> §N" is read a
     ['B-VG Art7 - ABGB §1', 'B-VG Art7 - ABGB', '1', 'Paragraph'],
     ['§ 5 ASVG - ABGB §1', 'ASVG - ABGB §1', '5', 'Paragraph'],
     ['Art 5 B-VG - ABGB §1', 'Art 5 B-VG - ABGB', '1', 'Paragraph'],
-    ['§ 35 StaatsanwaltschaftsG - StAG', 'StaatsanwaltschaftsG - StAG', '35', 'Paragraph'],
+    // Its long title is one the courts shorten, so the miss is searched once more (#141).
+    ['§ 35 StaatsanwaltschaftsG - StAG', 'StaatsanwaltschaftsG - StAG', '35', 'Paragraph', 2],
     ['Long Title - X 12 §5', 'Long Title - X 12', '5', 'Paragraph'],
     ['Long Title - 2010/28 §5', 'Long Title - 2010/28', '5', 'Paragraph'],
-  ])('"%s" keeps today’s reading', async (citation, title, section, sectionType) => {
+  ])('"%s" keeps today’s reading', async (citation, title, section, sectionType, searches = 1) => {
     searchLegislation.mockResolvedValue(zeroHits());
     const result = await lookup({ citation });
-    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation).toHaveBeenCalledTimes(searches);
     expect(searchLegislation.mock.calls[0]?.[0]).toEqual({
       application: 'BrKons',
       inForceAsOf: todayInAustria(),
@@ -9385,7 +10102,7 @@ describe('risLookupCitation — a cite reads as its plain form past sub-provisio
       found: false,
       kind: 'norm',
       guidance:
-        "No document for 2. DurchführungsV zum Tir JagdG 2004 § 1 in force on 2026-10-24. If the provision existed at another time, retry ris_search_legislation with title: '2. DurchführungsV zum Tir JagdG 2004', section_from/to: '1', section_type: 'Paragraph', scope: 'tirol', include_all_versions: true. If the abbreviation is uncertain, search ris_search_legislation title: '2. DurchführungsV zum Tir JagdG 2004*', scope: 'tirol'.",
+        "No document for 2. DurchführungsV zum Tir JagdG 2004 § 1 in force on 2026-10-24. It was also searched as \"2. Durchführungsverordnung zum Tir Jagdgesetz 2004\". If the provision existed at another time, retry ris_search_legislation with title: '2. DurchführungsV zum Tir JagdG 2004 ODER 2. Durchführungsverordnung zum Tir Jagdgesetz 2004', section_from/to: '1', section_type: 'Paragraph', scope: 'tirol', include_all_versions: true. If the abbreviation is uncertain, search ris_search_legislation title: '2. DurchführungsV zum Tir JagdG ODER 2. Durchführungsverordnung zum Tir Jagdgesetz*', scope: 'tirol'.",
     });
   });
 
@@ -10230,6 +10947,7 @@ describe('risLookupCitation — content[] reads back RIS and caller text verbati
     const base = page('search-vfgh.json');
     const hit = hostileHit(base.hits[0]!, 2, {
       abbreviation: HOSTILE_TEXT.pipeAndBackslash,
+      caseNumbers: ['G 287/2022', HOSTILE_TEXT.inline],
       title: HOSTILE_TEXT.multiLineTitle,
     });
     searchCaseLaw.mockResolvedValue({ ...base, hits: [hit] });
