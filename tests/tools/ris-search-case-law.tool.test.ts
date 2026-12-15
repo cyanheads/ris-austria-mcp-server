@@ -1411,8 +1411,6 @@ describe('risSearchCaseLaw — the VwGH Rechtssatz ordinal on VwGH headnotes (#1
   });
 });
 
-// The fold itself is swept across every state parameter in _shared.test.ts; this pins that a
-// result's own state value works as the next call's state filter on the wire path.
 describe('risSearchCaseLaw — include_decisions on headnotes (#142)', () => {
   const URL_OF = (documentNumber: string, application = 'Justiz') =>
     `https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=${application}&Dokumentnummer=${documentNumber}`;
@@ -1557,6 +1555,8 @@ describe('risSearchCaseLaw — include_decisions on headnotes (#142)', () => {
   });
 });
 
+// The fold itself is swept across every state parameter in _shared.test.ts; this pins that a
+// result's own state value works as the next call's state filter on the wire path.
 describe('risSearchCaseLaw — state names in state (#58)', () => {
   it('accepts the German state name a result carries as the next call’s state', async () => {
     searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-lvwg-tirol.json')));
