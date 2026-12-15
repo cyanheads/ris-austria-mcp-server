@@ -146,6 +146,30 @@ export function joinNotices(...notices: readonly (string | undefined)[]): string
   return present.length > 0 ? present.join(' ') : undefined;
 }
 
+/** Description of `sort_direction` on every search tool. */
+export const SORT_DIRECTION_DESCRIPTION =
+  'Sort direction; applies only with sort_by. Without it the direction is ignored, with a notice naming the sort_by values this search takes.';
+
+const EITHER_OF = new Intl.ListFormat('en', { type: 'disjunction' });
+
+/**
+ * The notice for a `sort_direction` sent without `sort_by`, or undefined when the direction
+ * applied. The request builder sends RIS no direction on its own, because RIS would apply it to
+ * a default column that differs by application. `accepted` holds the `sort_by` values the search
+ * takes; `selection` names the caller's court or collection, for the ones that take none.
+ */
+export function unusedSortDirectionNotice(
+  input: { readonly sort_by?: string | undefined; readonly sort_direction?: string | undefined },
+  accepted: readonly string[],
+  selection = 'this search',
+): string | undefined {
+  if (input.sort_direction === undefined || input.sort_by !== undefined) return;
+  const ignored = `Ignored sort_direction (${input.sort_direction}) because it applies only with sort_by`;
+  return accepted.length > 0
+    ? `${ignored} — RIS's default order applies. To sort this search, set sort_by to ${EITHER_OF.format(accepted)}.`
+    : `${ignored}, which takes no value for ${selection} — RIS's default order applies.`;
+}
+
 /** One date window a tool takes: its `_from` field and value, then its `_to` field and value. */
 export type DateWindow = readonly [
   fromField: string,
@@ -464,6 +488,11 @@ const REASON_BY_CODE = new Map<JsonRpcErrorCode, SearchFailureReason>([
  */
 export type BuilderParamFields = Readonly<Record<string, string>>;
 
+/** The input field a request-builder param carries: its camelCase name in snake_case. */
+export function inputFieldOf(param: string): string {
+  return param.replace(/[A-Z]/gu, (c) => `_${c.toLowerCase()}`);
+}
+
 /**
  * The `invalid_query` recovery for a parameter rejected locally, before any RIS request: it
  * names the input field to correct and, when given, the values that field takes. A local
@@ -535,7 +564,7 @@ export function failSearchError(
   if (reason !== 'invalid_query' || typeof param !== 'string') {
     return ctx.fail(reason, error.message, unretryableUpstreamData(error));
   }
-  const field = fields?.[param] ?? param.replace(/[A-Z]/gu, (c) => `_${c.toLowerCase()}`);
+  const field = fields?.[param] ?? inputFieldOf(param);
   const accepted = error.data?.valid ?? error.data?.alternatives;
   return ctx.fail(
     reason,

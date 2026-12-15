@@ -31,6 +31,7 @@ import type {
   RawDocumentReference,
   RawDokumentliste,
   RawGemeindenMeta,
+  RawHeadnoteDecision,
   RawJudikaturAppKey,
   RawJudikaturAppNode,
   RawJudikaturMeta,
@@ -47,6 +48,7 @@ import type {
   RisConsolidatedFields,
   RisContentReference,
   RisGemeindenMetadata,
+  RisHeadnoteDecision,
   RisHit,
   RisHitMetadata,
   RisJudikaturMetadata,
@@ -562,6 +564,26 @@ function splitCaseNumbers(items: readonly string[], liftCompanions: boolean): st
     .filter((value) => value !== '');
 }
 
+/** The decisions a headnote lists, or `undefined` when it lists none. */
+function headnoteDecisions(
+  list: RawJudikaturAppNode['Entscheidungstexte'],
+): RisHeadnoteDecision[] | undefined {
+  const items: RawHeadnoteDecision[] = coerceOneOrMany(list === '' ? undefined : list?.item);
+  const decisions = items
+    .map((item) =>
+      prune<RisHeadnoteDecision>({
+        annotation: cleanText(item.Anmerkung),
+        caseNumber: rawText(item.Geschaeftszahl),
+        courtName: rawText(item.Gericht),
+        decisionDate: rawText(item.Entscheidungsdatum),
+        decisionKind: rawText(item.Entscheidungsart),
+        documentUrl: rawText(item.DokumentUrl),
+      }),
+    )
+    .filter((decision) => Object.keys(decision).length > 0);
+  return decisions.length > 0 ? decisions : undefined;
+}
+
 function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
   const appKey = JUDIKATUR_APP_KEYS.find(
     (key) => raw[key] !== undefined && typeof raw[key] === 'object',
@@ -583,6 +605,7 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
     decisionDate: rawText(raw.Entscheidungsdatum),
     decisionDocumentType: rawText(raw.Dokumenttyp),
     decisionKind: rawText(node.Entscheidungsart),
+    decisions: headnoteDecisions(node.Entscheidungstexte),
     decisionUrl: rawText(raw.GesamteEntscheidungUrl),
     discriminationConduct: trimmedText(gbk?.Diskriminierungstatbestand),
     discriminationGround: trimmedText(gbk?.Diskriminierungsgrund),

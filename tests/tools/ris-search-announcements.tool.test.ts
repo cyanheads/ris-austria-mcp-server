@@ -28,16 +28,22 @@ import {
 } from '@/services/ris/request-builder.js';
 
 import {
+  answerByTotal,
   contentText,
   contractError,
   expectArgumentRejection,
   expectReadBack,
+  expectSharedBudget,
+  expectUnansweredCheck,
   HOSTILE_TEXT,
   hostileHit,
   linkDestinations,
+  PAGE_ONE,
   readCommonMark,
   stringLeaves,
+  successNotice,
   type ToolResult,
+  type TotalOf,
   WEB_URL,
   type WireError,
 } from './_wire.js';
@@ -691,6 +697,131 @@ describe('risSearchAnnouncements — error mapping', () => {
   });
 });
 
+describe('risSearchAnnouncements — a sort_direction without sort_by (#140)', () => {
+  type Args = Parameters<typeof runToolContract<typeof risSearchAnnouncements>>[1];
+
+  const CASES: [args: Args, expected: string][] = [
+    [
+      { collection: 'social_insurance' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to number or published.",
+    ],
+    [
+      { collection: 'veterinary' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to number or published.",
+    ],
+    [
+      { collection: 'council_minutes' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to published.",
+    ],
+    [
+      { collection: 'trade_exam_rules' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to published.",
+    ],
+    [
+      { collection: 'health_structure_plans' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to number.",
+    ],
+    [
+      { collection: 'court_rules' },
+      "because it applies only with sort_by, which takes no value for collection court_rules — RIS's default order applies.",
+    ],
+    [
+      { collection: 'ministerial_decrees' },
+      "because it applies only with sort_by, which takes no value for collection ministerial_decrees — RIS's default order applies.",
+    ],
+  ];
+
+  const call = async (args: Args, payload = 'search-spg.json') => {
+    searchAnnouncements.mockReset();
+    searchAnnouncements.mockResolvedValue(parseSearchResponse(fixture(payload)));
+    const result = await runToolContract(risSearchAnnouncements, args);
+    return { notice: successNotice(result), params: searchAnnouncements.mock.calls[0]?.[0] };
+  };
+
+  it.each(CASES)('discloses the ignored direction: %j', async (args, expected) => {
+    const lone = await call({ ...args, sort_direction: 'ascending' });
+    expect(lone.notice).toContain(`Ignored sort_direction (ascending) ${expected}`);
+    // The first page is the one RIS serves without a direction: the builder sends none on its own.
+    expect(buildAnnouncementsRequest(lone.params)).toEqual(
+      buildAnnouncementsRequest((await call(args)).params),
+    );
+  });
+
+  it('joins the disclosure with the zero-hit guidance', async () => {
+    const [args] = CASES[0]!;
+    const { notice } = await call(
+      { ...args, sort_direction: 'ascending' },
+      'search-zero-hits.json',
+    );
+    expect(notice).toMatch(/Ignored sort_direction .* applies.*\b0 /u);
+  });
+
+  it.each<[Omit<Args, 'collection'>]>([
+    [{}],
+    [{ sort_by: 'number' }],
+    [{ sort_by: 'number', sort_direction: 'ascending' }],
+  ])('adds nothing for %j', async (sort) => {
+    expect((await call({ collection: 'health_structure_plans', ...sort })).notice).not.toContain(
+      'sort_direction',
+    );
+  });
+});
+
+describe('risSearchAnnouncements — plan_type without plan_state (#139)', () => {
+  const FEDERAL_ONLY =
+    "Searched only the federal ÖSG, because plan_type without plan_state selects it. Omit plan_type to search every plan, or set plan_state for one Bundesland's RSG.";
+
+  const call = async (args: Record<string, unknown>, payload = 'search-spg.json') => {
+    searchAnnouncements.mockReset();
+    searchAnnouncements.mockResolvedValue(parseSearchResponse(fixture(payload)));
+    const result = await runToolContract(risSearchAnnouncements, {
+      collection: 'health_structure_plans',
+      ...args,
+    });
+    return { notice: successNotice(result), params: searchAnnouncements.mock.calls[0]?.[0] };
+  };
+
+  it.each([['all'], ['expert_opinion'], ['regulation']])(
+    'names the federal-only scope of plan_type: %s, on a zero-hit page too',
+    async (planType) => {
+      expect((await call({ plan_type: planType })).notice).toBe(FEDERAL_ONLY);
+      const empty = await call({ plan_type: planType }, 'search-zero-hits.json');
+      expect(empty.notice).toBe(`${FEDERAL_ONLY} 0 documents in health_structure_plans.`);
+    },
+  );
+
+  it.each([[{}], [{ plan_state: 'burgenland' }], [{ plan_state: 'burgenland', plan_type: 'all' }]])(
+    'adds nothing for %j',
+    async (args) => {
+      expect((await call(args)).notice).toBe('');
+    },
+  );
+
+  it('adds nothing to a reversed window, which is answered without a RIS request', async () => {
+    const { notice, params } = await call({
+      plan_type: 'all',
+      published_from: '2026-02-01',
+      published_to: '2026-01-01',
+    });
+    expect(params).toBeUndefined();
+    expect(notice).not.toContain('ÖSG');
+  });
+
+  it.each([
+    [{}, {}],
+    [{ plan_type: 'all' }, { 'OsgSuchEinschraenkung.SpgStrukturplanType': 'Alle' }],
+    [{ plan_type: 'expert_opinion' }, { 'OsgSuchEinschraenkung.SpgStrukturplanType': 'Gutachten' }],
+  ])('sends RIS the same plan parameters for %j', async (args, expected) => {
+    const { params } = await call(args);
+    const sent = Object.fromEntries(
+      Object.entries(buildAnnouncementsRequest(params).params).filter(([key]) =>
+        key.includes('SuchEinschraenkung'),
+      ),
+    );
+    expect(sent).toEqual(expected);
+  });
+});
+
 describe('risSearchAnnouncements — text filters: blank rejected, non-blank passed through (#39)', () => {
   /** Every optional free-text input: [field, a collection that accepts it, a value, builder key]. */
   const TEXT_FILTERS = [
@@ -761,6 +892,82 @@ describe('risSearchAnnouncements — text filters: blank rejected, non-blank pas
     const params = searchAnnouncements.mock.calls[0]![0] as Record<string, unknown>;
     for (const [, , , key] of TEXT_FILTERS) expect(params).not.toHaveProperty(key);
     expect(params).toMatchObject({ collection: 'social_insurance' });
+  });
+});
+
+describe('risSearchAnnouncements — a filter RIS drops fails, one it honors answers (#137)', () => {
+  const PAGE = parseSearchResponse(fixture('search-mrp.json'));
+
+  /** Answer each search with one page at the total its RIS parameters earn. */
+  const answer = (totalOf: TotalOf) =>
+    answerByTotal<AnnouncementsSearchParams>(
+      searchAnnouncements,
+      buildAnnouncementsRequest,
+      PAGE,
+      totalOf,
+    );
+
+  it.each([
+    ['number', 'social_insurance', '!!!', 'Avsv', 'Avsvnummer'],
+    ['case_number', 'veterinary', '!!!', 'Avn', 'Geschaeftszahl'],
+    ['norm', 'veterinary', '!!!', 'Avn', 'Norm'],
+    ['title', 'trade_exam_rules', '!!!', 'PruefGewO', 'Titel'],
+    ['department', 'ministerial_decrees', '!!!', 'Erlaesse', 'Abteilung'],
+    ['issuer', 'ministerial_decrees', '!!! !!!', 'Erlaesse', 'Bundesministerium'],
+    ['session_number', 'council_minutes', '!!!', 'Mrp', 'Sitzungsnummer'],
+    ['legislature', 'council_minutes', '!!!', 'Mrp', 'Gesetzgebungsperiode'],
+  ] as const)(
+    'checks %s alone on %s and names it',
+    async (field, collection, value, application, param) => {
+      const requests = answer(() => 376);
+      const err = await contractError(risSearchAnnouncements, { collection, [field]: value });
+      expect(requests.slice(1)).toEqual([
+        { Applikation: application, ...PAGE_ONE },
+        { Applikation: application, ...PAGE_ONE, [param]: value },
+      ]);
+      expect(err.data).toMatchObject({ reason: 'invalid_query' });
+      expect(err.message).toBe(
+        `${field} "${value}" excludes nothing: RIS returns 376 documents of ${collection} with it and 376 without it. Omit ${field} to search unfiltered.`,
+      );
+    },
+  );
+
+  it('rejects a dropped query on council_minutes under one search budget', async () => {
+    const requests = answer(() => 376);
+    const err = await contractError(risSearchAnnouncements, {
+      collection: 'council_minutes',
+      query: '!!!',
+    });
+    expect(requests).toEqual([
+      { Applikation: 'Mrp', Suchworte: '!!!' },
+      { Applikation: 'Mrp', ...PAGE_ONE, Suchworte: '(!!!) NICHT (!!!)' },
+    ]);
+    expect(err.message).toMatch(/^RIS dropped query "!!!": /u);
+    expectSharedBudget(searchAnnouncements);
+  });
+
+  it('answers query "§" with all 55 court_rules, which every one of them holds', async () => {
+    const requests = answer((sent) => (sent['Suchworte'] === '§' ? 55 : 0));
+    const result = await runToolContract(risSearchAnnouncements, {
+      collection: 'court_rules',
+      query: '§',
+    });
+    expect(requests).toHaveLength(2);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ totalCount: 55 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('answers with the notice last when the check fails', async () => {
+    searchAnnouncements
+      .mockResolvedValueOnce(PAGE)
+      .mockRejectedValue(timeout('fetch GET https://data.bka.gv.at timed out.', {}));
+    const result = await runToolContract(risSearchAnnouncements, {
+      collection: 'council_minutes',
+      page_size: 5,
+      query: '!!!',
+    });
+    expectUnansweredCheck(result, 'query', PAGE.hits.length);
   });
 });
 

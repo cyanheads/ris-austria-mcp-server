@@ -22,14 +22,16 @@ import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils
 
 import { MUNICIPAL_GAZETTE_NAMES } from '@/services/ris/reference/municipal-gazette-names.js';
 import { foldStateName, RIS_STATES } from '@/services/ris/reference/states.js';
-import type {
-  GazetteApplication,
-  GazetteSearchParams,
-  RisStateCode,
+import {
+  type GazetteApplication,
+  type GazetteSearchParams,
+  gazetteSortValues,
+  type RisStateCode,
 } from '@/services/ris/request-builder.js';
-import { getRisService } from '@/services/ris/ris-service.js';
+import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
 import type { RisHit, RisSearchResult } from '@/services/ris/types.js';
 
+import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   failMinistrySearchError,
   filterText,
@@ -40,8 +42,10 @@ import {
   renditionLinks,
   reversedWindowNotice,
   rewriteUnsupportedParam,
+  SORT_DIRECTION_DESCRIPTION,
   servePageSize,
   type UnsupportedParam,
+  unusedSortDirectionNotice,
 } from './_shared.js';
 
 const STATE_CODES = RIS_STATES.map((s) => s.code) as [RisStateCode, ...RisStateCode[]];
@@ -619,7 +623,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT or AND/OR/NOT, parentheses, quoted phrases; wildcard * is trailing-only. BgblAlt (1848–1940) has no full text: query searches titles (Titel, German operators UND/ODER/NICHT only) when title is omitted and is not applied when title is also set — narrow BgblAlt with title, number, and published_from/published_to. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases; wildcard * is trailing-only. BgblAlt (1848–1940) has no full text: query searches titles (Titel, the same operators) when title is omitted and is not applied when title is also set — narrow BgblAlt with title, number, and published_from/published_to. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
       ),
     title: filterText
       .optional()
@@ -688,7 +692,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
     sort_direction: z
       .enum(['ascending', 'descending'])
       .optional()
-      .describe('Sort direction; applies with sort_by.'),
+      .describe(SORT_DIRECTION_DESCRIPTION),
     page: z.number().int().min(1).optional().describe('1-based result page. Default 1.'),
     page_size: pageSizeParam,
   }),
@@ -720,7 +724,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size, then a BgblAlt query-handling note when query is passed on the metadata-only 1848–1940 tier (routed to titles, or not applied when title is also set), then municipal Oberösterreich filtering and how to interpret totalCount, then zero-hit guidance — the likely cause and the concrete next call. A reversed window (published_from later than published_to) is answered without a RIS request: 0 entries, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then a BgblAlt query-handling note when query is passed on the metadata-only 1848–1940 tier (routed to titles, or not applied when title is also set), then municipal Oberösterreich filtering and how to interpret totalCount, then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (published_from later than published_to) is answered without a RIS request: 0 entries, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   errors: [
@@ -749,7 +753,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
     {
       reason: 'invalid_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A page past the last page of results; or a parameter the resolved gazette does not carry — sort_by, number, type, part, issuer, or a state absent from the historical Lgbl series — rejected locally before any upstream call, naming the field and the gazette that rejected it (by scope/series/state_era, or for a federal era tier by its window and the input that routed there); or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
+      when: 'A page past the last page of results; or a parameter the resolved gazette does not carry — sort_by, number, type, part, issuer, or a state absent from the historical Lgbl series — rejected locally before any upstream call, naming the field and the gazette that rejected it (by scope/series/state_era, or for a federal era tier by its window and the input that routed there); or RIS dropping a text filter whose value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it — the message names the field; or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message, or drop it if this gazette does not carry it. Part and type semantics: ris_list_reference topic gazette_parts or law_types.',
       thrownBy: 'service',
@@ -936,8 +940,9 @@ export const risSearchGazette = tool('ris_search_gazette', {
     // failure onto the declared contract so reason + recovery reach the wire (neither
     // carries them on its own). The builder's `state` comes from scope; a state the gazette
     // lacks only reaches it under state_era: legacy, so state_era is the field to correct.
+    const budget: SharedSearchBudget = {};
     const result = await getRisService()
-      .searchGazette(params, ctx)
+      .searchGazette(params, ctx, budget)
       .catch((err: unknown) => {
         throw failMinistrySearchError(
           rewriteUnsupportedParam(err, (rejected) =>
@@ -947,6 +952,17 @@ export const risSearchGazette = tool('ris_search_gazette', {
           { state: 'state_era' },
         );
       });
+    const uncheckedFilterNotice = await rejectDroppedFilters<GazetteSearchParams>(
+      {
+        base: { application },
+        collection: application,
+        params,
+        queryParam: application === 'BgblAlt' && title === undefined ? 'title' : 'query',
+        search: (request) => getRisService().searchGazette(request, ctx, budget),
+        total: result.total,
+      },
+      ctx,
+    );
     const filtered = filterMunicipalState ? filterUpperAustria(result) : undefined;
     const hits = filtered?.hits ?? result.hits;
     const total = filtered?.total ?? result.total;
@@ -1026,7 +1042,14 @@ export const risSearchGazette = tool('ris_search_gazette', {
       }
       zeroHit = fragments.join(' ');
     }
-    const notice = joinNotices(served.notice, bgblAltQueryNotice, filtered?.notice, zeroHit);
+    const notice = joinNotices(
+      served.notice,
+      unusedSortDirectionNotice(input, gazetteSortValues(application)),
+      bgblAltQueryNotice,
+      filtered?.notice,
+      zeroHit,
+      uncheckedFilterNotice,
+    );
     if (notice !== undefined) ctx.enrich.notice(notice);
 
     return { results: hits.map((hit) => toRecord(hit, application)) };

@@ -25,16 +25,26 @@ import {
   risSearchLegislation,
 } from '@/mcp-server/tools/definitions/ris-search-legislation.tool.js';
 import { parseSearchResponse } from '@/services/ris/normalizer.js';
+import {
+  buildLegislationRequest,
+  type LegislationSearchParams,
+} from '@/services/ris/request-builder.js';
 import type { RisBundesrechtMetadata, RisSearchResult } from '@/services/ris/types.js';
 
 import {
+  answerByTotal,
   contentText,
   contractError,
   expectArgumentRejection,
   expectReadBack,
+  expectSharedBudget,
+  expectUnansweredCheck,
   HOSTILE_TEXT,
   hostileHit,
+  PAGE_ONE,
   readCommonMark,
+  successNotice,
+  type TotalOf,
   WEB_URL,
 } from './_wire.js';
 
@@ -314,6 +324,102 @@ describe('risSearchLegislation — all-versions override (#131)', () => {
   });
 });
 
+describe('risSearchLegislation — a sort_direction without sort_by (#140)', () => {
+  const CASES: [args: Record<string, unknown>, expected: string][] = [
+    [
+      { title: 'DSG' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to section or in_force_date.",
+    ],
+    [
+      { title: 'BauG', scope: 'steiermark' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to section or in_force_date.",
+    ],
+  ];
+
+  const call = async (args: Record<string, unknown>, payload = 'search-brkons-multi.json') => {
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture(payload)));
+    const result = await runToolContract(risSearchLegislation, args);
+    return { notice: successNotice(result), params: searchLegislation.mock.calls[0]?.[0] };
+  };
+
+  it.each(CASES)('discloses the ignored direction: %j', async (args, expected) => {
+    const lone = await call({ ...args, sort_direction: 'ascending' });
+    expect(lone.notice).toContain(`Ignored sort_direction (ascending) ${expected}`);
+    // The first page is the one RIS serves without a direction: the builder sends none on its own.
+    expect(buildLegislationRequest(lone.params)).toEqual(
+      buildLegislationRequest((await call(args)).params),
+    );
+  });
+
+  it('joins the disclosure with the zero-hit guidance', async () => {
+    const [args] = CASES[0]!;
+    const { notice } = await call(
+      { ...args, sort_direction: 'ascending' },
+      'search-zero-hits.json',
+    );
+    expect(notice).toMatch(/Ignored sort_direction .* applies.*\b0 /u);
+  });
+
+  it.each([[{}], [{ sort_by: 'section' }], [{ sort_by: 'section', sort_direction: 'ascending' }]])(
+    'adds nothing for %j',
+    async (sort) => {
+      expect((await call({ title: 'DSG', ...sort })).notice).not.toContain('sort_direction');
+    },
+  );
+
+  it.each([
+    [{ municipality: 'Graz', scope: 'steiermark' }],
+    [{ language: 'english', title: 'Data' }],
+  ])('still rejects the direction where sorting is not offered: %j', async (args) => {
+    const error = await contractError(risSearchLegislation, {
+      ...args,
+      sort_direction: 'ascending',
+    });
+    expect(error.data).toMatchObject({ reason: 'scope_filter_mismatch' });
+  });
+});
+
+describe('risSearchLegislation — a section_type without a section range (#140)', () => {
+  const call = async (args: Record<string, unknown>) => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-brkons-multi.json')));
+    return successNotice(await runToolContract(risSearchLegislation, { title: 'DSG', ...args }));
+  };
+
+  it.each([['Anlage'], ['Artikel'], ['Paragraph']])(
+    'discloses the ignored type: %s',
+    async (type) => {
+      expect(await call({ section_type: type })).toBe(
+        `Ignored section_type (${type}) because it applies only to a section range — set section_from or section_to.`,
+      );
+    },
+  );
+
+  // Alle asks for every section kind, which is what a search without a range returns.
+  it.each([
+    [{}],
+    [{ section_type: 'Alle' }],
+    [{ section_type: 'Anlage', section_from: '1' }],
+    [{ section_type: 'Anlage', section_to: '3' }],
+  ])('adds nothing for %j', async (args) => {
+    expect(await call(args)).not.toContain('section_type');
+  });
+
+  it('follows the page-size and version sentences and precedes the direction', async () => {
+    expect(
+      await call({
+        section_type: 'Anlage',
+        sort_direction: 'ascending',
+        page_size: 50,
+        include_all_versions: true,
+        in_force_as_of: '2020-01-01',
+      }),
+    ).toMatch(
+      /^page_size 50 .* Ignored in_force_as_of .* Ignored section_type .* Ignored sort_direction /u,
+    );
+  });
+});
+
 describe('risSearchLegislation — error mapping', () => {
   // The handler's `.catch()` re-maps in-band RIS errors surfaced by the service onto this
   // tool's declared contract: a Client error (ValidationError) becomes invalid_query
@@ -419,6 +525,28 @@ describe('risSearchLegislation — zero-hit notices', () => {
     expect(notice).toContain(`Only versions in force on ${todayInAustria()}`);
     expect(notice).toContain('wildcards are trailing-only');
   });
+
+  it('names the full title as a retry for a title that matched nothing (#141)', async () => {
+    const result = await runToolContract(risSearchLegislation, { title: 'PrivatstiftungsG' });
+    const { notice } = result.structuredContent as { notice: string };
+    expect(notice).toContain("'Privatstiftungsgesetz' for 'PrivatstiftungsG'");
+  });
+
+  it.each([
+    ['german', 'boolean operators are UND/ODER/NICHT (AND/OR/NOT are not operators here)'],
+    ['english', 'boolean operators are AND/OR/NOT (UND/ODER/NICHT are not operators here)'],
+  ] as const)(
+    'names the operators RIS evaluates under language: %s (#137)',
+    async (language, operators) => {
+      const result = await runToolContract(risSearchLegislation, {
+        language,
+        query: 'Datenschutz',
+      });
+      const { notice } = result.structuredContent as { notice: string };
+      expect(notice).toContain(operators);
+      expect(readCommonMark(contentText(result))).toContain(operators);
+    },
+  );
 
   it("preserves 'Datenschutz*' unescaped in content[] on zero-hit query guidance", async () => {
     const result = await runToolContract(risSearchLegislation, { query: 'Datenschutz*' });
@@ -678,6 +806,131 @@ describe('risSearchLegislation — text filters: blank rejected, non-blank passe
     const params = searchLegislation.mock.calls[0]![0] as Record<string, unknown>;
     for (const [, , , key] of TEXT_FILTERS) expect(params).not.toHaveProperty(key);
     expect(params).toMatchObject({ application: 'BrKons' });
+  });
+});
+
+describe('risSearchLegislation — a filter RIS drops fails, one it honors answers (#137)', () => {
+  const PAGE = parseSearchResponse(fixture('search-brkons-multi.json'));
+
+  /** Answer each search with `page` at the total `totalOf` gives the RIS parameters it builds. */
+  const answer = (totalOf: TotalOf, page: RisSearchResult = PAGE) =>
+    answerByTotal<LegislationSearchParams>(
+      searchLegislation,
+      buildLegislationRequest,
+      page,
+      totalOf,
+    );
+
+  it('rejects a dropped title by two totals over every version of the collection', async () => {
+    const requests = answer((sent) => ('FassungVom' in sent ? 158_879 : 442_719));
+    const err = await contractError(risSearchLegislation, {
+      in_force_as_of: '2026-10-30',
+      title: '!!!',
+    });
+    expect(requests).toEqual([
+      { Applikation: 'BrKons', FassungVom: '2026-10-30', Titel: '!!!' },
+      { Applikation: 'BrKons', ...PAGE_ONE },
+      { Applikation: 'BrKons', ...PAGE_ONE, Titel: '!!!' },
+    ]);
+    expect(err).toMatchObject({
+      code: JsonRpcErrorCode.ValidationError,
+      data: {
+        reason: 'invalid_query',
+        recovery: { hint: 'Change or drop title, as the message describes.' },
+      },
+    });
+    expect(err.message).toBe(
+      'title "!!!" excludes nothing: RIS returns 442719 documents of BrKons with it and 442719 without it. Omit title to search unfiltered.',
+    );
+    expectSharedBudget(searchLegislation);
+  });
+
+  it('answers title "§", which RIS honors', async () => {
+    const requests = answer((sent) => (sent['Titel'] === '§' ? 2_134 : 442_719));
+    const result = await runToolContract(risSearchLegislation, {
+      include_all_versions: true,
+      title: '§',
+    });
+    expect(requests).toHaveLength(3);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ totalCount: 2_134 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it.each([
+    ['gazette_organ', { gazette_organ: '*' }, 'BrKons'],
+    ['index', { index: '!!!', scope: 'wien' }, 'LrKons'],
+    ['law_id', { law_id: '!!!' }, 'BrKons'],
+    ['title', { municipality: 'Wien', scope: 'wien', title: '!!!' }, 'Gr'],
+  ] as const)('checks %s alone and names it', async (field, input, application) => {
+    const requests = answer(() => 500);
+    const err = await contractError(risSearchLegislation, input);
+    expect(requests).toHaveLength(3);
+    expect(requests[1]).toEqual({ Applikation: application, ...PAGE_ONE });
+    expect(err.message).toMatch(new RegExp(`^${field} ".+" excludes nothing: `, 'u'));
+    expect(err.message).toContain(`of ${application} with it`);
+    expect(err.data).toMatchObject({ reason: 'invalid_query' });
+  });
+
+  // The field also selects municipal law: without it the call searches the state's own law.
+  it('answers municipality "*", which asks for every municipality of the state', async () => {
+    const requests = answer(() => 159);
+    const result = await runToolContract(risSearchLegislation, {
+      in_force_as_of: '2026-10-30',
+      municipality: '*',
+      scope: 'wien',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ totalCount: 159 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect(requests).toEqual([
+      { Applikation: 'Gr', Bundesland: 'Wien', FassungVom: '2026-10-30', Gemeinde: '*' },
+    ]);
+  });
+
+  it('keeps municipality "*" in the probe of a symbol-only query', async () => {
+    const requests = answer(() => 159);
+    const err = await contractError(risSearchLegislation, {
+      include_all_versions: true,
+      municipality: '*',
+      query: '!!!',
+      scope: 'wien',
+    });
+    expect(err.message).toMatch(/^RIS dropped query "!!!": .+ Omit query to search unfiltered\.$/u);
+    expect(requests.map(({ Gemeinde }) => Gemeinde)).toEqual(['*', '*']);
+  });
+
+  it('checks on RIS’s own total where the state is filtered locally', async () => {
+    // Every hit is Steiermark's, so the page for Oberösterreich is empty and its total 0.
+    const requests = answer(() => 19_337, grEnvelope([LIVE_GR_GRAZ_REF], 19_337, 1, 20));
+    const err = await contractError(risSearchLegislation, {
+      municipality: 'L*',
+      scope: 'oberoesterreich',
+      title: '!!!',
+    });
+    expect(requests).toHaveLength(3);
+    expect(err.message).toMatch(/^title "!!!" excludes nothing: /u);
+  });
+
+  it('probes an English-translation query with NOT, and a German one with NICHT', async () => {
+    const requests = answer(() => 137);
+    const err = await contractError(risSearchLegislation, { language: 'english', query: '!!!' });
+    expect(err.message).toMatch(/^RIS dropped query "!!!": /u);
+    await contractError(risSearchLegislation, { include_all_versions: true, query: '!!!' });
+    expect(requests).toEqual([
+      { Applikation: 'Erv', SearchTerms: '!!!' },
+      { Applikation: 'Erv', SearchTerms: '(!!!) NOT (!!!)', ...PAGE_ONE },
+      { Applikation: 'BrKons', Suchworte: '!!!' },
+      { Applikation: 'BrKons', Suchworte: '(!!!) NICHT (!!!)', ...PAGE_ONE },
+    ]);
+  });
+
+  it('answers with the notice last when the check fails', async () => {
+    searchLegislation
+      .mockResolvedValueOnce(PAGE)
+      .mockRejectedValue(serviceUnavailable('RIS returned an HTML error page.', {}));
+    const result = await runToolContract(risSearchLegislation, { page_size: 5, title: '!!!' });
+    expectUnansweredCheck(result, 'title', PAGE.hits.length);
   });
 });
 
@@ -1530,6 +1783,12 @@ describe('risSearchLegislation — prefixed section_from/section_to folding (#12
     '§ 6 Abs 1',
     'Art. iv',
   ])('leaves bare or non-matching value %j untouched with no fold notice', async (raw) => {
+    // The bound narrows the collection, so the check on a symbol-only one finds it honored.
+    const page = parseSearchResponse(fixture('search-brkons-multi.json'));
+    searchLegislation.mockImplementation(async ({ sectionFrom }: LegislationSearchParams) => ({
+      ...page,
+      total: sectionFrom === undefined ? page.total + 1 : page.total,
+    }));
     const result = await runToolContract(risSearchLegislation, {
       section_from: raw,
       title: 'DSG',

@@ -29,9 +29,10 @@ import type {
   RisCourtCode,
   RisStateCode,
 } from '@/services/ris/request-builder.js';
-import { getRisService } from '@/services/ris/ris-service.js';
-import type { RisHit, RisJudikaturMetadata } from '@/services/ris/types.js';
+import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
+import type { RisHeadnoteDecision, RisHit, RisJudikaturMetadata } from '@/services/ris/types.js';
 
+import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   delimitedArticleAdvice,
   escapedNoticeTrailer,
@@ -47,8 +48,10 @@ import {
   reversedWindowNotice,
   rewriteNormArticles,
   rewriteUnsupportedParam,
+  SORT_DIRECTION_DESCRIPTION,
   servePageSize,
   type UnsupportedParam,
+  unusedSortDirectionNotice,
 } from './_shared.js';
 
 const COURT_CODES = RIS_COURTS.map((c) => c.code) as [RisCourtCode, ...RisCourtCode[]];
@@ -80,6 +83,9 @@ function callerFacingRejection(
   if (rejected.param !== 'sortBy' || court !== 'normenliste') return;
   return "sort_by is not available for court 'normenliste' — the VwGH norm index lists laws rather than decisions, so it carries no decision date or case number to sort on. Drop sort_by, or search court: 'vwgh' for the decisions themselves.";
 }
+
+/** The `sort_by` values, named again by the notice for a `sort_direction` sent without one. */
+const SORT_VALUES = ['decision_date', 'case_number'] as const;
 
 const ContentUrlsSchema = z
   .object({
@@ -125,6 +131,39 @@ const NormIndexSchema = z
   .describe(
     'The law this record indexes. Present only for court normenliste (the VwGH norm index); absent for the sixteen deciding courts, whose records describe a decision instead.',
   );
+
+/** One decision a headnote covers, returned under `include_decisions`. */
+const HeadnoteDecisionSchema = z
+  .object({
+    case_number: z
+      .string()
+      .optional()
+      .describe(
+        'Geschäftszahl as the list writes it, e.g. "6 Ob 56/21k" — spaced where case_numbers may join it; the case_number filter takes either form.',
+      ),
+    court_name: z
+      .string()
+      .optional()
+      .describe('Deciding court (Gericht) as RIS writes it, e.g. "OGH", "OLG Wien".'),
+    decision_date: z.string().optional().describe('Decision date (Entscheidungsdatum).'),
+    decision_kind: z
+      .string()
+      .optional()
+      .describe('Decision kind (Entscheidungsart), where RIS tags one.'),
+    annotation: z
+      .string()
+      .optional()
+      .describe(
+        'What this decision added to the headnote (Anmerkung): Beisätze with their T numbers, e.g. "Beisatz: … (T1)", and journal references, one per line.',
+      ),
+    document_url: z
+      .string()
+      .optional()
+      .describe(
+        'RIS web view of the decision text — pass it to ris_get_document as document_url. Absent where RIS lists the decision without a link to its text.',
+      ),
+  })
+  .describe('One decision the headnote covers.');
 
 export const CaseLawRecordSchema = z
   .object({
@@ -252,6 +291,12 @@ export const CaseLawRecordSchema = z
       .optional()
       .describe('Challenge / legal-force note (Anfechtung), where present.'),
     content_urls: ContentUrlsSchema,
+    decisions: z
+      .array(HeadnoteDecisionSchema)
+      .optional()
+      .describe(
+        'Every decision the headnote covers (Entscheidungstexte), in RIS order, with the annotation each one added. Present only with include_decisions, on headnotes that list them (justiz, vfgh, and verg).',
+      ),
   })
   .describe(
     'One document from the selected court — a decision (headnote or full text), or, under court normenliste, one law of the VwGH norm index (see norm_index).',
@@ -284,8 +329,29 @@ function pickNormIndex(md: RisJudikaturMetadata): CaseLawRecord['norm_index'] {
   return Object.keys(normIndex).length > 0 ? normIndex : undefined;
 }
 
-/** Map a normalized RIS hit (Judikatur, or Sonstige for upts) to the tool's record shape. */
-export function toRecord(hit: RisHit, fallbackApplication: string): CaseLawRecord {
+/** A headnote's decisions in the tool's field names. */
+function pickDecisions(
+  decisions: readonly RisHeadnoteDecision[],
+): NonNullable<CaseLawRecord['decisions']> {
+  return decisions.map((d) => ({
+    ...(d.caseNumber !== undefined && { case_number: d.caseNumber }),
+    ...(d.courtName !== undefined && { court_name: d.courtName }),
+    ...(d.decisionDate !== undefined && { decision_date: d.decisionDate }),
+    ...(d.decisionKind !== undefined && { decision_kind: d.decisionKind }),
+    ...(d.annotation !== undefined && { annotation: d.annotation }),
+    ...(d.documentUrl !== undefined && { document_url: d.documentUrl }),
+  }));
+}
+
+/**
+ * Map a normalized RIS hit (Judikatur, or Sonstige for upts) to the tool's record shape. A
+ * headnote's decisions are left out unless `includeDecisions`: one can list over 200.
+ */
+export function toRecord(
+  hit: RisHit,
+  fallbackApplication: string,
+  { includeDecisions = false }: { includeDecisions?: boolean } = {},
+): CaseLawRecord {
   const base: CaseLawRecord = {
     case_numbers: [],
     content_urls: pickContentUrls(hit),
@@ -331,6 +397,8 @@ export function toRecord(hit: RisHit, fallbackApplication: string): CaseLawRecor
       ...(md.subjectAreas !== undefined && { subject_areas: [...md.subjectAreas] }),
       ...(md.summary !== undefined && { summary: md.summary }),
       ...(md.guidingPrinciple !== undefined && { guiding_principle: md.guidingPrinciple }),
+      ...(includeDecisions &&
+        md.decisions !== undefined && { decisions: pickDecisions(md.decisions) }),
     };
   }
   if (md.controller === 'Sonstige') {
@@ -362,7 +430,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search over decisions (Suchworte). Boolean UND/ODER/NICHT or AND/OR/NOT, quoted phrases, trailing-only * wildcard. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search over decisions (Suchworte). Boolean UND/ODER/NICHT (AND/OR/NOT are not operators here), quoted phrases, trailing-only * wildcard. Omit to leave unfiltered; a blank value is rejected.',
       ),
     norm: filterText
       .optional()
@@ -459,7 +527,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
         'Coarse recency filter — decisions changed in RIS within the interval. For exact windows use ris_track_changes.',
       ),
     sort_by: z
-      .enum(['decision_date', 'case_number'])
+      .enum(SORT_VALUES)
       .optional()
       .describe(
         'Sort column. Default: upstream order. Not available for court: normenliste, which indexes laws rather than decisions.',
@@ -467,7 +535,13 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     sort_direction: z
       .enum(['ascending', 'descending'])
       .optional()
-      .describe('Sort direction; applies with sort_by.'),
+      .describe(SORT_DIRECTION_DESCRIPTION),
+    include_decisions: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Add decisions to each headnote: every decision it covers, with date, text link, and the annotation (Beisatz) that decision added. justiz, vfgh, and verg headnotes list them; other records are unchanged. A long-standing justiz headnote can list over 200, so narrow the search or lower page_size.',
+      ),
     page: z.number().int().min(1).optional().describe('1-based result page. Default 1.'),
     page_size: pageSizeParam,
   }),
@@ -490,7 +564,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then, when norm names an article, the expression it was searched as; then zero-hit guidance — the likely cause and the concrete next call. A reversed window (decided_from later than decided_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then, when norm names an article, the expression it was searched as; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (decided_from later than decided_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   // The notice quotes the caller's norm, which can carry Markdown-active characters (the *
@@ -507,7 +581,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     {
       reason: 'invalid_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A page past the last page of results, or a parameter value that failed validation — decision_kind/subject_area checked locally against the reference tables, issuing_body checked locally against the dsk/pvak value lists, sort_by rejected locally because court normenliste indexes laws rather than decisions, or RIS rejected the value in-band (message passed through verbatim, in German, and it does not name the page).',
+      when: 'A page past the last page of results, or a parameter value that failed validation — decision_kind/subject_area checked locally against the reference tables, issuing_body checked locally against the dsk/pvak value lists, sort_by rejected locally because court normenliste indexes laws rather than decisions, a text filter RIS dropped because its value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it (the message names the field), or RIS rejected the value in-band (message passed through verbatim, in German, and it does not name the page).',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message, or drop it if the court does not support it. Valid court codes, decision types/kinds, and syntax: ris_list_reference (topic: courts, decision_types, decision_kinds, or search_syntax).',
     },
@@ -691,14 +765,26 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     // Restate a builder rejection in this tool's vocabulary, then map it and every service
     // failure onto the declared contract so reason + recovery reach the wire (neither
     // carries them on its own).
+    const budget: SharedSearchBudget = {};
     const result = await getRisService()
-      .searchCaseLaw(params, ctx)
+      .searchCaseLaw(params, ctx, budget)
       .catch((err: unknown) => {
         throw failSearchError(
           rewriteUnsupportedParam(err, (rejected) => callerFacingRejection(rejected, court)),
           ctx,
         );
       });
+    const uncheckedFilterNotice = await rejectDroppedFilters<CaseLawSearchParams>(
+      {
+        base: { court, decisionType: input.decision_type },
+        collection:
+          input.decision_type === 'all' ? court : `${court} (decision_type ${input.decision_type})`,
+        params,
+        search: (request) => getRisService().searchCaseLaw(request, ctx, budget),
+        total: result.total,
+      },
+      ctx,
+    );
     ctx.log.info('Case-law search completed', {
       court,
       hits: result.hits.length,
@@ -758,10 +844,25 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       }
       zeroHit = fragments.join(' ');
     }
-    const notice = joinNotices(served.notice, normRewrite?.notice, zeroHit);
+    const notice = joinNotices(
+      served.notice,
+      unusedSortDirectionNotice(
+        input,
+        court === 'normenliste' ? [] : SORT_VALUES,
+        `court ${court}`,
+      ),
+      normRewrite?.notice,
+      zeroHit,
+      uncheckedFilterNotice,
+    );
     if (notice !== undefined) ctx.enrich.notice(notice);
 
-    return { results: result.hits.map((hit) => toRecord(hit, courtEntry?.application ?? court)) };
+    const application = courtEntry?.application ?? court;
+    return {
+      results: result.hits.map((hit) =>
+        toRecord(hit, application, { includeDecisions: input.include_decisions }),
+      ),
+    };
   },
 
   // format() populates content[] — the markdown twin of structuredContent. Every output
@@ -845,6 +946,22 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       if (r.headnotes_url !== undefined) links.push(markdownLink('Headnotes', r.headnotes_url));
       links.push(...renditionLinks(r.content_urls));
       if (links.length > 0) lines.push(`**Links:** ${links.join(' · ')}`);
+      // Last in the block: a field line after a list would read as part of its final item.
+      if (r.decisions !== undefined) {
+        lines.push('**Decisions:**');
+        for (const d of r.decisions) {
+          const facts: string[] = [];
+          if (d.case_number !== undefined) facts.push(labeled('Case', d.case_number));
+          if (d.court_name !== undefined) facts.push(labeled('Court', d.court_name));
+          if (d.decision_date !== undefined) facts.push(labeled('Decided', d.decision_date));
+          if (d.decision_kind !== undefined) facts.push(labeled('Kind', d.decision_kind));
+          if (d.document_url !== undefined) {
+            facts.push(markdownLink('Decision text', d.document_url));
+          }
+          if (d.annotation !== undefined) facts.push(labeled('Annotation', d.annotation));
+          lines.push(`- ${facts.join(' | ')}`);
+        }
+      }
       return lines.join('\n');
     });
     return [{ type: 'text', text: blocks.join('\n\n') }];

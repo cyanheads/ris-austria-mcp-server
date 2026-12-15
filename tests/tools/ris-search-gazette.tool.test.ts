@@ -24,17 +24,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { risSearchGazette } from '@/mcp-server/tools/definitions/ris-search-gazette.tool.js';
 import { parseSearchResponse } from '@/services/ris/normalizer.js';
 import { buildGazetteRequest, type GazetteSearchParams } from '@/services/ris/request-builder.js';
+import type { RisSearchResult } from '@/services/ris/types.js';
 
 import {
+  answerByTotal,
   contentText,
   contractError,
   expectArgumentRejection,
   expectReadBack,
+  expectSharedBudget,
+  expectUnansweredCheck,
   HOSTILE_TEXT,
   hostileHit,
   linkDestinations,
+  PAGE_ONE,
   readCommonMark,
   stringLeaves,
+  successNotice,
+  type TotalOf,
   WEB_URL,
   type WireError,
 } from './_wire.js';
@@ -937,6 +944,64 @@ describe('risSearchGazette — error mapping', () => {
   });
 });
 
+describe('risSearchGazette — a sort_direction without sort_by (#140)', () => {
+  const CASES: [args: Record<string, unknown>, expected: string][] = [
+    [
+      { scope: 'federal' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to published.",
+    ],
+    [
+      { scope: 'federal', published_to: '1940-12-31' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to number or published.",
+    ],
+    [
+      { scope: 'tirol', state_era: 'legacy' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to number or published.",
+    ],
+    [
+      { scope: 'niederoesterreich', state_era: 'legacy' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to published.",
+    ],
+    [
+      { scope: 'district' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to published.",
+    ],
+  ];
+
+  const call = async (args: Record<string, unknown>, payload = 'search-bvb.json') => {
+    searchGazette.mockReset();
+    searchGazette.mockResolvedValue(parseSearchResponse(fixture(payload)));
+    const result = await runToolContract(risSearchGazette, args);
+    return { notice: successNotice(result), params: searchGazette.mock.calls[0]?.[0] };
+  };
+
+  it.each(CASES)('discloses the ignored direction: %j', async (args, expected) => {
+    const lone = await call({ ...args, sort_direction: 'ascending' });
+    expect(lone.notice).toContain(`Ignored sort_direction (ascending) ${expected}`);
+    // The first page is the one RIS serves without a direction: the builder sends none on its own.
+    expect(buildGazetteRequest(lone.params)).toEqual(
+      buildGazetteRequest((await call(args)).params),
+    );
+  });
+
+  it('joins the disclosure with the zero-hit guidance', async () => {
+    const [args] = CASES[0]!;
+    const { notice } = await call(
+      { ...args, sort_direction: 'ascending' },
+      'search-zero-hits.json',
+    );
+    expect(notice).toMatch(/Ignored sort_direction .* applies.*\b0 /u);
+  });
+
+  it.each([
+    [{}],
+    [{ sort_by: 'published' }],
+    [{ sort_by: 'published', sort_direction: 'ascending' }],
+  ])('adds nothing for %j', async (sort) => {
+    expect((await call({ scope: 'federal', ...sort })).notice).not.toContain('sort_direction');
+  });
+});
+
 describe('risSearchGazette — text filters: blank rejected, non-blank passed through (#39)', () => {
   /** Every optional free-text input: [field, the scope it applies to, a value, builder key]. */
   const TEXT_FILTERS = [
@@ -994,6 +1059,102 @@ describe('risSearchGazette — text filters: blank rejected, non-blank passed th
     const params = searchGazette.mock.calls[0]![0] as Record<string, unknown>;
     for (const [, , , key] of TEXT_FILTERS) expect(params).not.toHaveProperty(key);
     expect(params).toMatchObject({ application: 'BgblAuth' });
+  });
+});
+
+describe('risSearchGazette — a filter RIS drops fails, one it honors answers (#137)', () => {
+  const PAGE = parseSearchResponse(fixture('search-bgblauth-2004-01.json'));
+  /** A window inside 1848–1940, the metadata-only tier that searches query as the title. */
+  const IMPERIAL = { published_from: '1914-08-01', published_to: '1918-11-30' };
+  const IMPERIAL_SENT = { 'Kundgemacht.Bis': '1918-11-30', 'Kundgemacht.Von': '1914-08-01' };
+
+  /** Answer each search with `page` at the total `totalOf` gives the RIS parameters it builds. */
+  const answer = (totalOf: TotalOf, page: RisSearchResult = PAGE) =>
+    answerByTotal<GazetteSearchParams>(searchGazette, buildGazetteRequest, page, totalOf);
+
+  it.each([
+    ['number', { number: '*' }, 'BgblAuth', { Bgblnummer: '*' }],
+    ['issuer', { issuer: '!!! !!!' }, 'BgblAuth', { EinbringendeStelle: '!!! !!!' }],
+    ['title', { scope: 'tirol', title: '!!!' }, 'LgblAuth', { Titel: '!!!' }],
+    [
+      'issuer',
+      { issuer: '-', scope: 'tirol', series: 'ordinance_gazette' },
+      'Vbl',
+      { Einbringer: '-' },
+    ],
+    [
+      'district_authority',
+      { district_authority: '!!!', scope: 'district' },
+      'Bvb',
+      { Bezirksverwaltungsbehoerde: '!!!' },
+    ],
+    [
+      'systematic_number',
+      { scope: 'niederoesterreich', state_era: 'legacy', systematic_number: '!!!' },
+      'LgblNO',
+      { Gliederungszahl: '!!!' },
+    ],
+  ] as const)('checks %s %j alone and names it', async (field, input, application, sent) => {
+    const requests = answer(() => 500);
+    const err = await contractError(risSearchGazette, input);
+    expect(requests.slice(1)).toEqual([
+      { Applikation: application, ...PAGE_ONE },
+      { Applikation: application, ...PAGE_ONE, ...sent },
+    ]);
+    expect(err.data).toMatchObject({ reason: 'invalid_query' });
+    expect(err.message).toMatch(new RegExp(`^${field} ".+" excludes nothing: `, 'u'));
+    expectSharedBudget(searchGazette);
+  });
+
+  it('checks on RIS’s own total where Oberösterreich is filtered locally', async () => {
+    const gra = parseSearchResponse(fixture('search-gra.json'));
+    answer(() => 13_442, { ...gra, hits: gra.hits.slice(0, 1) });
+    const err = await contractError(risSearchGazette, {
+      municipality: '!!!',
+      scope: 'municipal',
+      state: 'oberoesterreich',
+    });
+    expect(err.message).toBe(
+      'municipality "!!!" excludes nothing: RIS returns 13442 documents of GrA with it and 13442 without it. Omit municipality to search unfiltered.',
+    );
+  });
+
+  it('names query when the 1848–1940 gazette searched it as the title and dropped it', async () => {
+    const requests = answer(() => 1_914);
+    const err = await contractError(risSearchGazette, { ...IMPERIAL, query: '!!!' });
+    expect(requests).toEqual([
+      { Applikation: 'BgblAlt', ...IMPERIAL_SENT, Titel: '!!!' },
+      { Applikation: 'BgblAlt', ...IMPERIAL_SENT, ...PAGE_ONE, Titel: '(!!!) NICHT (!!!)' },
+    ]);
+    expect(err.message).toMatch(/^RIS dropped query "!!!": /u);
+    expect(err.message).not.toContain('title');
+  });
+
+  it('answers query "§" on the 1848–1940 gazette, keeping the routing notice', async () => {
+    const requests = answer((sent) => (sent['Titel'] === '§' ? 12 : 0));
+    const result = await runToolContract(risSearchGazette, { ...IMPERIAL, query: '§' });
+    expect(requests).toHaveLength(2);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ totalCount: 12 });
+    const { notice } = result.structuredContent as { notice: string };
+    expect(notice).toContain('query searched titles');
+    expect(notice).not.toContain('may have dropped');
+  });
+
+  it('names title there when the caller sent the title, and leaves the unsent query alone', async () => {
+    const requests = answer(() => 28_547);
+    const err = await contractError(risSearchGazette, { ...IMPERIAL, query: '%', title: '!!!' });
+    expect(requests).toHaveLength(3);
+    expect(err.message).toMatch(/^title "!!!" excludes nothing: /u);
+    expect(err.message).not.toContain('query');
+  });
+
+  it('answers with the notice last when the check fails', async () => {
+    searchGazette
+      .mockResolvedValueOnce(PAGE)
+      .mockRejectedValue(timeout('fetch GET https://data.bka.gv.at timed out.', {}));
+    const result = await runToolContract(risSearchGazette, { page_size: 5, query: '!!!' });
+    expectUnansweredCheck(result, 'query', PAGE.hits.length);
   });
 });
 

@@ -26,12 +26,18 @@ import { buildDraftsRequest, type DraftsSearchParams } from '@/services/ris/requ
 import type { RisHit } from '@/services/ris/types.js';
 
 import {
+  answerByTotal,
   contentText,
   contractError,
   expectArgumentRejection,
   expectReadBack,
+  expectSharedBudget,
+  expectUnansweredCheck,
   HOSTILE_TEXT,
+  PAGE_ONE,
   readFormatBlock,
+  successNotice,
+  type TotalOf,
 } from './_wire.js';
 
 const { searchDrafts } = vi.hoisted(() => ({ searchDrafts: vi.fn() }));
@@ -145,6 +151,65 @@ describe('risSearchDrafts — zero-hit notices', () => {
     await risSearchDrafts.handler(input, ctx);
     const notice = getEnrichment(ctx).notice as string;
     expect(notice).toContain('No drafts in review on 2026-07-05 matching the filters');
+  });
+});
+
+describe('risSearchDrafts — a sort_direction without sort_by (#140)', () => {
+  type Args = Parameters<typeof runToolContract<typeof risSearchDrafts>>[1];
+
+  const CASES: [args: Args, expected: string][] = [
+    [
+      { stage: 'review_drafts' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to date, ministry, or title.",
+    ],
+    [
+      { stage: 'government_bills' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to date, ministry, or title.",
+    ],
+  ];
+
+  const call = async (args: Args, payload = 'search-begut.json') => {
+    searchDrafts.mockReset();
+    searchDrafts.mockResolvedValue(parseSearchResponse(fixture(payload)));
+    const result = await runToolContract(risSearchDrafts, args);
+    return { notice: successNotice(result), params: searchDrafts.mock.calls[0]?.[0] };
+  };
+
+  it.each(CASES)('discloses the ignored direction: %j', async (args, expected) => {
+    const lone = await call({ ...args, sort_direction: 'ascending' });
+    expect(lone.notice).toContain(`Ignored sort_direction (ascending) ${expected}`);
+    // The first page is the one RIS serves without a direction: the builder sends none on its own.
+    expect(buildDraftsRequest(lone.params)).toEqual(buildDraftsRequest((await call(args)).params));
+  });
+
+  it('joins the disclosure with the zero-hit guidance', async () => {
+    const [args] = CASES[0]!;
+    const { notice } = await call(
+      { ...args, sort_direction: 'ascending' },
+      'search-zero-hits.json',
+    );
+    expect(notice).toMatch(/Ignored sort_direction .* applies.*\b0 /u);
+  });
+
+  it.each<[Omit<Args, 'stage'>]>([
+    [{}],
+    [{ sort_by: 'date' }],
+    [{ sort_by: 'date', sort_direction: 'ascending' }],
+  ])('adds nothing for %j', async (sort) => {
+    expect((await call({ stage: 'review_drafts', ...sort })).notice).not.toContain(
+      'sort_direction',
+    );
+  });
+
+  it('adds nothing to a reversed window, which is answered without a RIS request', async () => {
+    const { notice, params } = await call({
+      stage: 'government_bills',
+      decided_from: '2026-02-01',
+      decided_to: '2026-01-01',
+      sort_direction: 'ascending',
+    });
+    expect(params).toBeUndefined();
+    expect(notice).not.toContain('sort_direction');
   });
 });
 
@@ -264,6 +329,64 @@ describe('risSearchDrafts — text filters: blank rejected, non-blank passed thr
     const params = searchDrafts.mock.calls[0]![0] as Record<string, unknown>;
     for (const [, , key] of TEXT_FILTERS) expect(params).not.toHaveProperty(key);
     expect(params).toMatchObject({ stage: 'review_drafts' });
+  });
+});
+
+describe('risSearchDrafts — a filter RIS drops fails, one it honors answers (#137)', () => {
+  const PAGE = parseSearchResponse(fixture('search-begut.json'));
+
+  /** Answer each search with a review-drafts page at the total its RIS parameters earn. */
+  const answer = (totalOf: TotalOf) =>
+    answerByTotal<DraftsSearchParams>(searchDrafts, buildDraftsRequest, PAGE, totalOf);
+
+  it.each([
+    ['title', '!!!', 'Titel'],
+    // A value with a space passes the ministries table as a full designation and reaches RIS.
+    ['ministry', '!!! !!!', 'EinbringendeStelle'],
+  ] as const)('checks %s %j alone and names it', async (field, value, param) => {
+    const requests = answer((sent) => ('ImRisSeit' in sent ? 12 : 4_636));
+    const err = await contractError(risSearchDrafts, {
+      changed_since: 'one_month',
+      [field]: value,
+      stage: 'review_drafts',
+    });
+    expect(requests.slice(1)).toEqual([
+      { Applikation: 'Begut', ...PAGE_ONE },
+      { Applikation: 'Begut', ...PAGE_ONE, [param]: value },
+    ]);
+    expect(err.data).toMatchObject({ reason: 'invalid_query' });
+    expect(err.message).toBe(
+      `${field} "${value}" excludes nothing: RIS returns 4636 documents of review_drafts with it and 4636 without it. Omit ${field} to search unfiltered.`,
+    );
+    expectSharedBudget(searchDrafts);
+  });
+
+  it('keeps unresolved_ministry for a symbol-only ministry without a space', async () => {
+    const requests = answer(() => 4_636);
+    const err = await contractError(risSearchDrafts, { ministry: '!!!', stage: 'review_drafts' });
+    expect(err.data).toMatchObject({ reason: 'unresolved_ministry' });
+    expect(requests).toHaveLength(0);
+  });
+
+  it('answers query "§", which RIS honors', async () => {
+    const requests = answer((sent) => (sent['Suchworte'] === '§' ? 4_611 : 0));
+    const result = await runToolContract(risSearchDrafts, { query: '§', stage: 'review_drafts' });
+    expect(requests).toHaveLength(2);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ totalCount: 4_611 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('answers with the notice last when the check fails', async () => {
+    searchDrafts
+      .mockResolvedValueOnce(PAGE)
+      .mockRejectedValue(timeout('fetch GET https://data.bka.gv.at timed out.', {}));
+    const result = await runToolContract(risSearchDrafts, {
+      page_size: 5,
+      stage: 'review_drafts',
+      title: '!!!',
+    });
+    expectUnansweredCheck(result, 'title', PAGE.hits.length);
   });
 });
 

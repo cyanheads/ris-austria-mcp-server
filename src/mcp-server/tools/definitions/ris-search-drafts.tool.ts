@@ -21,9 +21,10 @@ import type {
   DraftsSearchParams,
   RisStageCode,
 } from '@/services/ris/request-builder.js';
-import { getRisService } from '@/services/ris/ris-service.js';
+import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
 import type { RisHit, RisKeyedUrls } from '@/services/ris/types.js';
 
+import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   failMinistrySearchError,
   filterText,
@@ -32,7 +33,9 @@ import {
   pageSizeParam,
   renditionLinks,
   reversedWindowNotice,
+  SORT_DIRECTION_DESCRIPTION,
   servePageSize,
+  unusedSortDirectionNotice,
 } from './_shared.js';
 
 const STAGE_CODES = RIS_STAGES.map((s) => s.code) as [RisStageCode, ...RisStageCode[]];
@@ -40,6 +43,9 @@ const CHANGED_SINCE_CODES = RIS_CHANGED_SINCE_INTERVALS.map((i) => i.code) as [
   ChangedSinceCode,
   ...ChangedSinceCode[],
 ];
+
+/** The `sort_by` values, named again by the notice for a `sort_direction` sent without one. */
+const SORT_VALUES = ['date', 'ministry', 'title'] as const;
 
 const ContentUrlsSchema = z
   .object({
@@ -218,7 +224,7 @@ export const risSearchDrafts = tool('ris_search_drafts', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT or AND/OR/NOT, parentheses, quoted phrases; wildcard * is trailing-only. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases; wildcard * is trailing-only. Omit to leave unfiltered; a blank value is rejected.',
       ),
     title: filterText
       .optional()
@@ -248,7 +254,7 @@ export const risSearchDrafts = tool('ris_search_drafts', {
         'Coarse recency filter — documents changed in RIS within the interval. For exact windows use ris_track_changes.',
       ),
     sort_by: z
-      .enum(['date', 'ministry', 'title'])
+      .enum(SORT_VALUES)
       .optional()
       .describe(
         'Sort column: date (review deadline or adoption date per stage), ministry, or title. Default: upstream order.',
@@ -256,7 +262,7 @@ export const risSearchDrafts = tool('ris_search_drafts', {
     sort_direction: z
       .enum(['ascending', 'descending'])
       .optional()
-      .describe('Sort direction; applies with sort_by.'),
+      .describe(SORT_DIRECTION_DESCRIPTION),
     page: z.number().int().min(1).optional().describe('1-based result page. Default 1.'),
     page_size: pageSizeParam,
   }),
@@ -279,7 +285,7 @@ export const risSearchDrafts = tool('ris_search_drafts', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size, then zero-hit guidance — the likely cause and the concrete next call. A reversed window (decided_from later than decided_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (decided_from later than decided_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   errors: [
@@ -301,7 +307,7 @@ export const risSearchDrafts = tool('ris_search_drafts', {
     {
       reason: 'invalid_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A page past the last page of results; or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
+      when: 'A page past the last page of results; or RIS dropping a text filter whose value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it — the message names the field; or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message. Ministry codes: ris_list_reference topic ministries.',
       thrownBy: 'service',
@@ -378,11 +384,22 @@ export const risSearchDrafts = tool('ris_search_drafts', {
 
     // Map request-builder and service failures onto this tool's declared contract so reason
     // + recovery reach the wire (neither carries them on its own).
+    const budget: SharedSearchBudget = {};
     const result = await getRisService()
-      .searchDrafts(params, ctx)
+      .searchDrafts(params, ctx, budget)
       .catch((err: unknown) => {
         throw failMinistrySearchError(err, ctx);
       });
+    const uncheckedFilterNotice = await rejectDroppedFilters<DraftsSearchParams>(
+      {
+        base: { stage },
+        collection: stage,
+        params,
+        search: (request) => getRisService().searchDrafts(request, ctx, budget),
+        total: result.total,
+      },
+      ctx,
+    );
     ctx.log.info('Drafts search completed', {
       hits: result.hits.length,
       stage,
@@ -410,7 +427,12 @@ export const risSearchDrafts = tool('ris_search_drafts', {
       }
       zeroHit = fragments.join(' ');
     }
-    const notice = joinNotices(served.notice, zeroHit);
+    const notice = joinNotices(
+      served.notice,
+      unusedSortDirectionNotice(input, SORT_VALUES),
+      zeroHit,
+      uncheckedFilterNotice,
+    );
     if (notice !== undefined) ctx.enrich.notice(notice);
 
     return { results: result.hits.map((hit) => toRecord(hit, stage)) };

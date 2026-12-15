@@ -599,6 +599,31 @@ describe('RisService — one search budget shared by the searches a call chains 
     });
   });
 
+  it.each([
+    [
+      'searchDrafts',
+      (budget: SharedSearchBudget) =>
+        service.searchDrafts({ stage: 'review_drafts' }, createMockContext(), budget),
+    ],
+    [
+      'searchAnnouncements',
+      (budget: SharedSearchBudget) =>
+        service.searchAnnouncements({ collection: 'court_rules' }, createMockContext(), budget),
+    ],
+  ] as const)('%s runs on the shared budget too (#137)', async (_method, run) => {
+    const { fetchMock } = stubFetch([0]);
+    const live: SharedSearchBudget = {};
+    await expect(run(live)).resolves.toMatchObject({ total: 0 });
+    expect(live.startedAt).toBeTypeOf('number');
+
+    const spent = await run({ startedAt: Date.now() - 48_000 }).catch((e: unknown) => e);
+    expect(spent).toMatchObject({
+      code: JsonRpcErrorCode.Timeout,
+      data: { reason: 'retry_deadline_exceeded' },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps caller cancellation ahead of a spent budget', async () => {
     stubFetch([0]);
     const controller = new AbortController();

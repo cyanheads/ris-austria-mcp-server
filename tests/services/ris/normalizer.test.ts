@@ -755,6 +755,114 @@ describe('Justiz Rechtssatz numbers and legal areas (#104)', () => {
   });
 });
 
+describe('the decisions a headnote lists (Entscheidungstexte, #142)', () => {
+  const only = (payload: unknown) =>
+    parseSearchResponse(payload).hits[0]!.metadata as RisJudikaturMetadata;
+
+  it('keeps every entry in source order, an annotation with the decision that carries it', () => {
+    expect(only(fixture('search-justiz-rs0133704.json')).decisions).toEqual([
+      {
+        annotation: 'Veröff: SZ 2021/59',
+        caseNumber: '6 Ob 56/21k',
+        courtName: 'OGH',
+        decisionDate: '2021-06-23',
+        documentUrl:
+          'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Justiz&Dokumentnummer=JJT_20210623_OGH0002_0060OB00056_21K0000_000',
+      },
+      {
+        annotation:
+          'Beisatz: Hier: Der Kläger erachtete sich durch Marketingklassifikationen "in seiner Rechtssphäre beeinträchtigt. Ideeller Schaden auf Grundlage der Rsp des EuGH verneint. (T1)',
+        caseNumber: '6 Ob 113/24x',
+        courtName: 'OGH',
+        decisionDate: '2025-07-03',
+        decisionKind: 'Ordentliche Erledigung (Sachentscheidung)',
+        documentUrl:
+          'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Justiz&Dokumentnummer=JJT_20250703_OGH0002_0060OB00113_24X0000_000',
+      },
+    ]);
+  });
+
+  it('reads a list RIS sends as a single object, on a Verg headnote as on any other', () => {
+    expect(only(fixture('search-verg-headnote.json')).decisions).toEqual([
+      {
+        caseNumber: 'N/0099-BVA/05/2013-EV11',
+        courtName: 'Bundesvergabeamt',
+        decisionDate: '2013-10-18',
+        decisionKind: 'Bescheid',
+        documentUrl:
+          'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Verg&Dokumentnummer=VERGT_20131018_N_0099_BVA_05_2013_EV11_00',
+      },
+    ]);
+  });
+
+  it('keeps a long list whole and leaves a URL RIS omits absent', () => {
+    const meta = metadataById<RisJudikaturMetadata>(fixture('search-justiz-gz-joined.json'));
+    const { decisions } = meta.get('JJR_20070307_OGH0002_0130OS00015_07S0000_001')!;
+    const joined = meta.get('JJR_19521210_OGH0002_0010OB00948_5200000_001')!.decisions!;
+    expect(decisions!.length).toBeGreaterThan(0);
+    expect(joined).toHaveLength(44);
+    const withoutUrl = joined.filter((decision) => !('documentUrl' in decision));
+    expect(withoutUrl.length).toBeGreaterThan(0);
+    expect(withoutUrl.every(({ caseNumber }) => caseNumber !== undefined)).toBe(true);
+  });
+
+  it('turns <br/> in an annotation into line breaks, keeping the whole text', () => {
+    const { decisions } = only(
+      withMetadata(
+        'search-justiz-rs0133704.json',
+        'JJR_20210623_OGH0002_0060OB00056_21K0000_002',
+        ['Judikatur', 'Justiz'],
+        {
+          Entscheidungstexte: {
+            item: {
+              Anmerkung: 'Auch; Beisatz: Eins. (T1)<br/>Beisatz: Zwei &amp; drei. (T2)',
+              Geschaeftszahl: '1 Ob 1/01a',
+            },
+          },
+        },
+      ),
+    );
+    expect(decisions).toEqual([
+      {
+        annotation: 'Auch; Beisatz: Eins. (T1)\nBeisatz: Zwei & drei. (T2)',
+        caseNumber: '1 Ob 1/01a',
+      },
+    ]);
+  });
+
+  it.each([
+    ['the empty string RIS sends on some older headnotes', undefined],
+    ['nil', NIL],
+    ['a wrapper without items', {}],
+    ['an entry without a single field', { item: [{}] }],
+  ])('carries no decisions for %s', (_shape, value) => {
+    const name = 'search-justiz-rs0103570-no-decisions.json';
+    const captured = fixture(name) as {
+      OgdSearchResult: {
+        OgdDocumentResults: {
+          OgdDocumentReference: { Data: { Metadaten: { Technisch: { ID: string } } } };
+        };
+      };
+    };
+    const id =
+      captured.OgdSearchResult.OgdDocumentResults.OgdDocumentReference.Data.Metadaten.Technisch.ID;
+    const payload =
+      value === undefined
+        ? captured
+        : withMetadata(name, id, ['Judikatur', 'Justiz'], { Entscheidungstexte: value });
+    expect(JSON.stringify(payload)).toContain('"Entscheidungstexte":');
+    expect(only(payload)).not.toHaveProperty('decisions');
+  });
+
+  it('carries no decisions on a decision text, which has no list', () => {
+    const text = metadataById<RisJudikaturMetadata>(
+      fixture('search-justiz-6ob236-23h-both.json'),
+    ).get('JJT_20240221_OGH0002_0060OB00236_23H0000_000')!;
+    expect(text.decisionDocumentType).toBe('Text');
+    expect(text).not.toHaveProperty('decisions');
+  });
+});
+
 describe('Justiz Fundstelle and Fachgebiete (#115, #116)', () => {
   const TEXT = 'JJT_20240221_OGH0002_0060OB00236_23H0000_000';
   const HEADNOTES = [

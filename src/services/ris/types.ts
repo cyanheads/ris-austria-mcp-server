@@ -248,6 +248,21 @@ export type RawJudikaturAppKey =
   | 'Vfgh'
   | 'Vwgh';
 
+/**
+ * One decision a headnote covers, as `Entscheidungstexte` lists it. Justiz, VfGH, and Verg
+ * headnotes carry the list; RIS leaves out the kind, the annotation, and the URL on many entries.
+ */
+export interface RawHeadnoteDecision {
+  /** Beisätze and journal references this decision added, `<br/>` between them — Justiz only. */
+  readonly Anmerkung?: string;
+  readonly DokumentUrl?: string;
+  readonly Entscheidungsart?: string;
+  readonly Entscheidungsdatum?: string;
+  readonly Gericht?: string;
+  /** Spaced on Justiz ("6 Ob 56/21k"), where the headnote's own `Geschaeftszahl` is joined. */
+  readonly Geschaeftszahl?: string;
+}
+
 /** Per-court node fields the normalizer consumes (union across courts, all sparse). */
 export interface RawJudikaturAppNode {
   readonly Abkuerzung?: string;
@@ -260,6 +275,8 @@ export interface RawJudikaturAppNode {
   readonly Diskriminierungstatbestand?: string;
   readonly EntscheidendeBehoerde?: string;
   readonly Entscheidungsart?: string;
+  /** The decisions a headnote covers; an empty string on some older Justiz headnotes. */
+  readonly Entscheidungstexte?: RawWrappedList<RawHeadnoteDecision> | '';
   /** Justiz subject areas (Fachgebiete) — on tagged decision texts only, never on headnotes. */
   readonly Fachgebiete?: RawWrappedList<string>;
   /**
@@ -541,6 +558,22 @@ export interface RisLandesrechtMetadata extends RisConsolidatedFields {
   readonly title?: string;
 }
 
+/** One decision a headnote covers, with the annotation that decision added to it. */
+export interface RisHeadnoteDecision {
+  /** Beisätze and journal references (Anmerkung), HTML remnants stripped, line breaks kept. */
+  readonly annotation?: string;
+  /** Geschäftszahl as the list writes it. */
+  readonly caseNumber?: string;
+  /** Deciding court (Gericht), as published ("OGH", "OLG Wien", "AUSL EGMR"). */
+  readonly courtName?: string;
+  /** Decision date (Entscheidungsdatum). */
+  readonly decisionDate?: string;
+  /** Decision kind (Entscheidungsart), where tagged. */
+  readonly decisionKind?: string;
+  /** Web view of the decision text (DokumentUrl); absent when RIS holds no text. */
+  readonly documentUrl?: string;
+}
+
 /** Normalized `Metadaten.Judikatur` (all 16 Judikatur applications). */
 export interface RisJudikaturMetadata {
   /**
@@ -560,6 +593,8 @@ export interface RisJudikaturMetadata {
   readonly decisionDocumentType?: string;
   /** Per-court decision kind (Entscheidungsart), where present. */
   readonly decisionKind?: string;
+  /** The decisions a headnote covers (Entscheidungstexte), in upstream order; absent when none. */
+  readonly decisions?: readonly RisHeadnoteDecision[];
   /** Full-decision web view (GesamteEntscheidungUrl). */
   readonly decisionUrl?: string;
   /** GBK's description of the conduct at issue (Diskriminierungstatbestand). */

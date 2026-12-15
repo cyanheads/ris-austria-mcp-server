@@ -98,10 +98,11 @@ import type { RisChangeSet, RisDocumentContent, RisSearchResult } from './types.
  * within the budget, inside the client's 60s.
  *
  * A tool call that chains searches — `ris_lookup_citation` probing a second court, falling back
- * to a state's legacy gazette series, or retrying a cite without its year — passes all of them
- * one {@link SharedSearchBudget}, so the budget bounds the call rather than each search: a
- * later search runs on what the earlier ones left, never on a fresh 48s, and once nothing is
- * left it fails as the same expiry without sending a request.
+ * to a state's legacy gazette series, or retrying a cite without its year; a search tool asking
+ * whether RIS dropped a filter — passes all of them one {@link SharedSearchBudget}, so the
+ * budget bounds the call rather than each search: a later search runs on what the earlier ones
+ * left, never on a fresh 48s, and once nothing is left it fails as the same expiry without
+ * sending a request.
  */
 const SEARCH_TIMEOUT_MS = 40_000;
 const SEARCH_BUDGET_MS = 48_000;
@@ -365,17 +366,25 @@ export class RisService {
     return await this.search(buildGazetteRequest(params), ctx, budget);
   }
 
-  /** Search the federal lawmaking pipeline (review drafts, government bills). */
-  async searchDrafts(params: DraftsSearchParams, ctx: Context): Promise<RisSearchResult> {
-    return await this.search(buildDraftsRequest(params), ctx);
+  /**
+   * Search the federal lawmaking pipeline (review drafts, government bills); `budget` as for
+   * legislation.
+   */
+  async searchDrafts(
+    params: DraftsSearchParams,
+    ctx: Context,
+    budget?: SharedSearchBudget,
+  ): Promise<RisSearchResult> {
+    return await this.search(buildDraftsRequest(params), ctx, budget);
   }
 
-  /** Search the sectoral official gazettes and executive documents. */
+  /** Search the sectoral official gazettes and executive documents; `budget` as for legislation. */
   async searchAnnouncements(
     params: AnnouncementsSearchParams,
     ctx: Context,
+    budget?: SharedSearchBudget,
   ): Promise<RisSearchResult> {
-    return await this.search(buildAnnouncementsRequest(params), ctx);
+    return await this.search(buildAnnouncementsRequest(params), ctx, budget);
   }
 
   /** Exact-dated change feed per application; deletions included on request. */

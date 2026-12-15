@@ -106,7 +106,7 @@ const PAGINATED = [
     page: searchPage(parseSearchResponse(fixture('search-brkons-multi.json'))),
     url: 'https://data.bka.gv.at/ris/api/v2.6/Bundesrecht?Applikation=BrKons&Suchworte=Datenschutz&FassungVom=2026-10-01',
     zeroHit:
-      "0 documents matched. Only versions in force on 2026-10-01 were searched — a repealed or not-yet-enacted provision returns nothing. Set include_all_versions: true to search all historical versions. query wildcards are trailing-only ('Datenschutz*', never '*schutz'); boolean operators UND/ODER/NICHT or AND/OR/NOT. Syntax reference: ris_list_reference topic search_syntax.",
+      "0 documents matched. Only versions in force on 2026-10-01 were searched — a repealed or not-yet-enacted provision returns nothing. Set include_all_versions: true to search all historical versions. query wildcards are trailing-only ('Datenschutz*', never '*schutz'); boolean operators are UND/ODER/NICHT (AND/OR/NOT are not operators here). Syntax reference: ris_list_reference topic search_syntax.",
   },
   {
     base: { court: 'vfgh' },

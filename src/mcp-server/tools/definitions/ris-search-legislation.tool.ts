@@ -27,9 +27,10 @@ import {
   type LegislationSearchParams,
   type RisStateCode,
 } from '@/services/ris/request-builder.js';
-import { getRisService } from '@/services/ris/ris-service.js';
+import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
 import type { RisHit } from '@/services/ris/types.js';
 
+import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   failSearchError,
   filterText,
@@ -42,7 +43,9 @@ import {
   recordInputFold,
   renditionLinks,
   reversedWindowNotice,
+  SORT_DIRECTION_DESCRIPTION,
   servePageSize,
+  unusedSortDirectionNotice,
 } from './_shared.js';
 
 const STATE_CODES = RIS_STATES.map((s) => s.code) as [RisStateCode, ...RisStateCode[]];
@@ -88,6 +91,9 @@ function todayInAustria(): string {
     year: 'numeric',
   }).format(new Date());
 }
+
+/** The `sort_by` values, named again by the notice for a `sort_direction` sent without one. */
+const SORT_VALUES = ['section', 'in_force_date'] as const;
 
 const ContentUrlsSchema = z
   .object({
@@ -339,13 +345,13 @@ function openSideNotice(
 export const risSearchLegislation = tool('ris_search_legislation', {
   title: 'Search Austrian Legislation',
   description:
-    'Search Austrian consolidated law and English translations: federal law (scope: federal, the default), one Bundesland (scope: burgenland … wien), municipal law (municipality plus a state scope — selected norms in 7 Bundesländer; none from Burgenland or Tirol), or English translations of selected federal laws (language: english, federal only, ~138 documents). One document is one § / Artikel / Anlage; fetch a whole law by filtering law_id, or filter consolidated provisions by original/latest-change gazette via gazette_number and gazette_organ. German searches apply the version in force today in Austria by default and echo the applied date. Set in_force_as_of for another date or include_all_versions: true to override it and search every version. English translations reject in_force_as_of and ignore include_all_versions. Use an entered_force_* or left_force_* window for new-law and repeal tracking without either filter. query is full text (boolean UND/ODER/NICHT or AND/OR/NOT, trailing-only * wildcard); title matches title, short title, and abbreviation ("DSG"). For a specific citation like "§ 6 DSG", ris_lookup_citation resolves it deterministically instead. Consolidated text is informational, not legally binding — the authentic gazette artifact lives in ris_search_gazette.',
+    'Search Austrian consolidated law and English translations: federal law (scope: federal, the default), one Bundesland (scope: burgenland … wien), municipal law (municipality plus a state scope — selected norms in 7 Bundesländer; none from Burgenland or Tirol), or English translations of selected federal laws (language: english, federal only, ~138 documents). One document is one § / Artikel / Anlage; fetch a whole law by filtering law_id, or filter consolidated provisions by original/latest-change gazette via gazette_number and gazette_organ. German searches apply the version in force today in Austria by default and echo the applied date. Set in_force_as_of for another date or include_all_versions: true to override it and search every version. English translations reject in_force_as_of and ignore include_all_versions. Use an entered_force_* or left_force_* window for new-law and repeal tracking without either filter. query is full text (boolean UND/ODER/NICHT, or AND/OR/NOT on English translations; trailing-only * wildcard); title matches title, short title, and abbreviation ("DSG"). For a specific citation like "§ 6 DSG", ris_lookup_citation resolves it deterministically instead. Consolidated text is informational, not legally binding — the authentic gazette artifact lives in ris_search_gazette.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT or AND/OR/NOT, parentheses, quoted phrases; wildcard * is trailing-only ("Datenschutz*", never "*schutz"). Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT, or AND/OR/NOT with language: english (neither set works in the other language), parentheses, quoted phrases; wildcard * is trailing-only ("Datenschutz*", never "*schutz"). Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
       ),
     title: filterText
       .optional()
@@ -412,7 +418,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .enum(['Alle', 'Artikel', 'Paragraph', 'Anlage'])
       .optional()
       .describe(
-        'Which section kind the range addresses. Defaults to Paragraph when a section range is set (or the type inferred from stripped section_from/section_to prefixes when unset and consistent). Values: ris_list_reference topic section_types.',
+        'Which section kind the range addresses. Defaults to Paragraph when a section range is set (or the type inferred from stripped section_from/section_to prefixes when unset and consistent). Without section_from or section_to it is ignored, with a notice. Values: ris_list_reference topic section_types.',
       ),
     law_id: filterText
       .optional()
@@ -446,7 +452,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
         'Coarse recency filter — documents changed in RIS within the interval. For exact windows and deletions use ris_track_changes.',
       ),
     sort_by: z
-      .enum(['section', 'in_force_date'])
+      .enum(SORT_VALUES)
       .optional()
       .describe(
         'Sort column: section (§/Artikel/Anlage label) or in_force_date. Default: upstream order. Federal/state consolidated law only.',
@@ -454,7 +460,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     sort_direction: z
       .enum(['ascending', 'descending'])
       .optional()
-      .describe('Sort direction; applies with sort_by.'),
+      .describe(SORT_DIRECTION_DESCRIPTION),
     page: z.number().int().min(1).optional().describe('1-based result page. Default 1.'),
     page_size: pageSizeParam,
   }),
@@ -481,7 +487,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then any in_force_as_of date ignored because include_all_versions is true; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then any in_force_as_of date ignored because include_all_versions is true; then, when section_type came without section_from or section_to, that it was ignored; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   errors: [
@@ -495,7 +501,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     {
       reason: 'invalid_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A page past the last page of results, or RIS rejecting a parameter value in-band — the Client error message is passed through verbatim, in German. It names the invalid element and its valid values, except for a page past the end, which names no parameter at all. Unsupported filter combinations are caught earlier as scope_filter_mismatch.',
+      when: 'A page past the last page of results; or RIS dropping a text filter whose value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it — the message names the field; or RIS rejecting a parameter value in-band — the Client error message is passed through verbatim, in German. It names the invalid element and its valid values, except for a page past the end, which names no parameter at all. Unsupported filter combinations are caught earlier as scope_filter_mismatch.',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message. Ground valid codes with ris_list_reference (topic: states, section_types, changed_since_intervals, or search_syntax).',
       thrownBy: 'service',
@@ -712,11 +718,25 @@ export const risSearchLegislation = tool('ris_search_legislation', {
 
     // Map request-builder and service failures onto this tool's declared contract so reason
     // + recovery reach the wire (neither carries them on its own).
+    const budget: SharedSearchBudget = {};
     const result = await getRisService()
-      .searchLegislation(params, ctx)
+      .searchLegislation(params, ctx, budget)
       .catch((err: unknown) => {
         throw failSearchError(err, ctx);
       });
+    const uncheckedFilterNotice = await rejectDroppedFilters<LegislationSearchParams>(
+      {
+        base: { application },
+        collection: application,
+        not: application === 'Erv' ? 'NOT' : 'NICHT',
+        params,
+        search: (request) => getRisService().searchLegislation(request, ctx, budget),
+        // "*" asks for every municipality; without the field the call searches state law.
+        selector: 'municipality',
+        total: result.total,
+      },
+      ctx,
+    );
 
     let keptHits = result.hits;
     let effectiveTotal = result.total;
@@ -784,12 +804,12 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       }
       if (query !== undefined) {
         fragments.push(
-          "query wildcards are trailing-only ('Datenschutz*', never '*schutz'); boolean operators UND/ODER/NICHT or AND/OR/NOT. Syntax reference: ris_list_reference topic search_syntax.",
+          `query wildcards are trailing-only ('Datenschutz*', never '*schutz'); boolean operators are ${language === 'english' ? 'AND/OR/NOT (UND/ODER/NICHT' : 'UND/ODER/NICHT (AND/OR/NOT'} are not operators here). Syntax reference: ris_list_reference topic search_syntax.`,
         );
       }
       if (title !== undefined) {
         fragments.push(
-          "title matches title, short title, and abbreviation — try the official abbreviation ('DSG') with a trailing *.",
+          "title matches title, short title, and abbreviation — try the official abbreviation ('DSG') with a trailing *, or the full title of a name the courts shorten ('Privatstiftungsgesetz' for 'PrivatstiftungsG').",
         );
       }
       if (municipality !== undefined) {
@@ -810,9 +830,19 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       zeroHit = fragments.join(' ');
     }
     const results = keptHits.map((hit) => toRecord(hit, application));
+    // Alle asks for every section kind, which is what a search without a range returns.
+    const unusedSectionType =
+      input.section_type !== undefined &&
+      input.section_type !== 'Alle' &&
+      sectionFrom === undefined &&
+      sectionTo === undefined
+        ? `Ignored section_type (${input.section_type}) because it applies only to a section range — set section_from or section_to.`
+        : undefined;
     const notice = joinNotices(
       served.notice,
       versionOverrideNotice,
+      unusedSectionType,
+      unusedSortDirectionNotice(input, SORT_VALUES),
       sectionFoldNotice,
       enteredForceTo !== undefined && enteredForceFrom === undefined
         ? openSideNotice(results, OPEN_SIDES.entry)
@@ -822,6 +852,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
         : undefined,
       crossStateNotice,
       zeroHit,
+      uncheckedFilterNotice,
     );
     if (notice !== undefined) ctx.enrich.notice(notice);
 

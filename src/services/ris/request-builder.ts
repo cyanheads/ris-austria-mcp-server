@@ -623,15 +623,7 @@ export function buildCaseLawRequest(params: CaseLawSearchParams): RisRequest {
 
 /** Applications reachable through the gazette surface. */
 export type GazetteApplication =
-  | 'BgblAlt'
-  | 'BgblAuth'
-  | 'BgblPdf'
-  | 'Bvb'
-  | 'GrA'
-  | 'Lgbl'
-  | 'LgblAuth'
-  | 'LgblNO'
-  | 'Vbl';
+  'BgblAlt' | 'BgblAuth' | 'BgblPdf' | 'Bvb' | 'GrA' | 'Lgbl' | 'LgblAuth' | 'LgblNO' | 'Vbl';
 
 /** Search params for the gazette surface (the tool resolves era tiers before calling). */
 export interface GazetteSearchParams extends RisPagingParams {
@@ -726,6 +718,11 @@ const GAZETTE_SORT_COLUMNS: Partial<
   Vbl: { published: 'Kundmachungsdatum' },
 };
 
+/** The `sortBy` values a gazette application has a column for. */
+export function gazetteSortValues(app: GazetteApplication): readonly string[] {
+  return Object.keys(GAZETTE_SORT_COLUMNS[app] ?? {});
+}
+
 /** Build a gazette search request. */
 export function buildGazetteRequest(params: GazetteSearchParams): RisRequest {
   const app = params.application;
@@ -814,10 +811,9 @@ export function buildGazetteRequest(params: GazetteSearchParams): RisRequest {
     bag.set('Gemeinde', params.municipality);
   }
   if (params.sortBy !== undefined) {
-    const columns = GAZETTE_SORT_COLUMNS[app] ?? {};
-    const column = columns[params.sortBy];
+    const column = GAZETTE_SORT_COLUMNS[app]?.[params.sortBy];
     if (!column) {
-      unsupported('sortBy', app, { alternatives: Object.keys(columns), value: params.sortBy });
+      unsupported('sortBy', app, { alternatives: gazetteSortValues(app), value: params.sortBy });
     }
     bag.sort(column, params.sortDirection);
   }
@@ -896,7 +892,7 @@ export interface AnnouncementsSearchParams extends RisPagingParams {
   readonly legislature?: string;
   readonly norm?: string;
   readonly number?: string;
-  /** Spg plan kind (upstream `SpgStrukturplanType`); defaults to `all` when a scope is set. */
+  /** Spg plan kind (upstream `SpgStrukturplanType`); without `planState` it selects the federal ÖSG. */
   readonly planKind?: 'all' | 'expert_opinion' | 'regulation';
   /** Spg: federal ÖSG vs regional RSG search restriction. */
   readonly planScope?: 'federal' | 'regional';
@@ -983,6 +979,12 @@ const ANNOUNCEMENT_SORT_COLUMNS: Partial<
   PruefGewO: { published: 'Kundmachungsdatum' },
   Spg: { number: 'Spgnummer' },
 };
+
+/** The `sortBy` values a collection has a column for — none on court rules and decrees. */
+export function announcementSortValues(collection: RisCollectionCode): readonly string[] {
+  const app = COLLECTION_BY_CODE.get(collection)?.application as AnnouncementApp;
+  return Object.keys(ANNOUNCEMENT_SORT_COLUMNS[app] ?? {});
+}
 
 const PLAN_KIND_TOKENS: Record<NonNullable<AnnouncementsSearchParams['planKind']>, string> = {
   all: 'Alle',
@@ -1088,10 +1090,12 @@ export function buildAnnouncementsRequest(params: AnnouncementsSearchParams): Ri
   }
   bag.changedSince(params.changedSince);
   if (params.sortBy !== undefined) {
-    const columns = ANNOUNCEMENT_SORT_COLUMNS[app] ?? {};
-    const column = columns[params.sortBy];
+    const column = ANNOUNCEMENT_SORT_COLUMNS[app]?.[params.sortBy];
     if (!column) {
-      unsupported('sortBy', app, { alternatives: Object.keys(columns), value: params.sortBy });
+      unsupported('sortBy', app, {
+        alternatives: announcementSortValues(params.collection),
+        value: params.sortBy,
+      });
     }
     bag.sort(column, params.sortDirection);
   }

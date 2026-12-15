@@ -23,19 +23,22 @@ export const RIS_SEARCH_SYNTAX = [
   {
     element: 'UND / AND',
     appliesTo: 'Full-text fields (query / Suchworte)',
-    description: 'Both terms must match. German and English operator spellings are equivalent.',
+    description:
+      'Both terms must match. UND in every German collection, AND only in the English translations (ris_search_legislation language: english); neither spelling is an operator in the other.',
     example: 'Datenschutz UND Auskunft',
   },
   {
     element: 'ODER / OR',
     appliesTo: 'Full-text fields (query / Suchworte)',
-    description: 'Either term matches.',
+    description:
+      'Either term matches. ODER in every German collection, OR only in the English translations (ris_search_legislation language: english); neither spelling is an operator in the other.',
     example: 'Datenschutz ODER Datensicherheit',
   },
   {
     element: 'NICHT / NOT',
     appliesTo: 'Full-text fields (query / Suchworte)',
-    description: 'Excludes documents matching the term.',
+    description:
+      'Excludes documents matching the term. NICHT in every German collection, NOT only in the English translations (ris_search_legislation language: english); neither spelling is an operator in the other.',
     example: 'Datenschutz NICHT Video',
   },
   {

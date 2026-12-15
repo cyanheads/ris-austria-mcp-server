@@ -17,15 +17,17 @@ import {
   RIS_COLLECTIONS,
   RIS_STATES,
 } from '@/services/ris/reference/index.js';
-import type {
-  AnnouncementsSearchParams,
-  ChangedSinceCode,
-  RisCollectionCode,
-  RisStateCode,
+import {
+  type AnnouncementsSearchParams,
+  announcementSortValues,
+  type ChangedSinceCode,
+  type RisCollectionCode,
+  type RisStateCode,
 } from '@/services/ris/request-builder.js';
-import { getRisService } from '@/services/ris/ris-service.js';
+import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
 import type { RisHit } from '@/services/ris/types.js';
 
+import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   delimitedArticleAdvice,
   escapedNoticeTrailer,
@@ -39,8 +41,10 @@ import {
   reversedWindowNotice,
   rewriteNormArticles,
   rewriteUnsupportedParam,
+  SORT_DIRECTION_DESCRIPTION,
   servePageSize,
   type UnsupportedParam,
+  unusedSortDirectionNotice,
 } from './_shared.js';
 
 const COLLECTION_CODES = RIS_COLLECTIONS.map((c) => c.code) as [
@@ -302,7 +306,7 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT or AND/OR/NOT, parentheses, quoted phrases; wildcard * is trailing-only. Valid for all collections. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases; wildcard * is trailing-only. Valid for all collections. Omit to leave unfiltered; a blank value is rejected.',
       ),
     title: filterText
       .optional()
@@ -366,13 +370,13 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
       .enum(['all', 'expert_opinion', 'regulation'])
       .optional()
       .describe(
-        'health_structure_plans only. Plan kind — all (default), expert_opinion (Gutachten), or regulation (Verordnungen). Searches the federal ÖSG unless plan_state is set.',
+        'health_structure_plans only. Plan kind — all, expert_opinion (Gutachten), or regulation (Verordnungen). On its own it searches only the federal ÖSG; with plan_state, that state’s RSG. Omit both to search every plan, federal and regional.',
       ),
     plan_state: foldStateNames(z.enum(STATE_CODES).optional(), {
       definition: 'ris_search_announcements',
       field: 'plan_state',
     }).describe(
-      'health_structure_plans only. Restrict to one Bundesland’s regional health-structure plan (RSG) — setting it switches the search from the federal ÖSG to that state’s RSG.',
+      'health_structure_plans only. Restrict to one Bundesland’s regional health-structure plan (RSG). Omit plan_state and plan_type to search every plan, federal and regional.',
     ),
     session_number: filterText
       .optional()
@@ -399,7 +403,7 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     sort_direction: z
       .enum(['ascending', 'descending'])
       .optional()
-      .describe('Sort direction; applies with sort_by.'),
+      .describe(SORT_DIRECTION_DESCRIPTION),
     page: z.number().int().min(1).optional().describe('1-based result page. Default 1.'),
     page_size: pageSizeParam,
   }),
@@ -420,7 +424,7 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then, when norm names an article, the expression it was searched as; then, under an in-force filter, how many rows on this page have no in_force_from (RIS returns undated documents for any date); then zero-hit guidance — the likely cause and the concrete next call. A reversed window (published_from later than published_to, or entered_force_from later than entered_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then, when plan_type came without plan_state, that only the federal ÖSG was searched; then, when norm names an article, the expression it was searched as; then, under an in-force filter, how many rows on this page have no in_force_from (RIS returns undated documents for any date); then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (published_from later than published_to, or entered_force_from later than entered_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   // The notice quotes the caller's norm, which can carry Markdown-active characters (the *
@@ -445,7 +449,7 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     {
       reason: 'invalid_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A page past the last page of results; or a parameter value rejected locally — a type outside the collection’s values, a plan_state outside regional health-structure plans, or a sort_by value this collection has no column for, in which case the message names the values it does sort by; or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
+      when: 'A page past the last page of results; or a parameter value rejected locally — a type outside the collection’s values, a plan_state outside regional health-structure plans, or a sort_by value this collection has no column for, in which case the message names the values it does sort by; or RIS dropping a text filter whose value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it — the message names the field; or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message, or drop it if this collection does not carry it. Collections and their issuers: ris_list_reference topic collections or issuing_bodies.',
       thrownBy: 'service',
@@ -575,14 +579,25 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     // Restate a builder rejection in this tool's vocabulary, then map it and every service
     // failure onto the declared contract so reason + recovery reach the wire (neither
     // carries them on its own).
+    const budget: SharedSearchBudget = {};
     const result = await getRisService()
-      .searchAnnouncements(params, ctx)
+      .searchAnnouncements(params, ctx, budget)
       .catch((err: unknown) => {
         throw failMinistrySearchError(
           rewriteUnsupportedParam(err, (rejected) => callerFacingRejection(rejected, collection)),
           ctx,
         );
       });
+    const uncheckedFilterNotice = await rejectDroppedFilters<AnnouncementsSearchParams>(
+      {
+        base: { collection },
+        collection,
+        params,
+        search: (request) => getRisService().searchAnnouncements(request, ctx, budget),
+        total: result.total,
+      },
+      ctx,
+    );
     ctx.log.info('Announcements search completed', {
       collection,
       hits: result.hits.length,
@@ -626,7 +641,23 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
       [inForceAsOf, enteredForceFrom, enteredForceTo].some((date) => date !== undefined)
         ? `${undatedRows} of ${results.length} on this page ${undatedRows === 1 ? 'has' : 'have'} no in_force_from — RIS returns all documents with no recorded entry-into-force date under in_force_as_of, entered_force_from, or entered_force_to, whatever the date, so totalCount counts them too.`
         : undefined;
-    const notice = joinNotices(served.notice, normRewrite?.notice, undated, zeroHit);
+    const federalPlansOnly =
+      input.plan_type !== undefined && input.plan_state === undefined
+        ? "Searched only the federal ÖSG, because plan_type without plan_state selects it. Omit plan_type to search every plan, or set plan_state for one Bundesland's RSG."
+        : undefined;
+    const notice = joinNotices(
+      served.notice,
+      unusedSortDirectionNotice(
+        input,
+        announcementSortValues(collection),
+        `collection ${collection}`,
+      ),
+      federalPlansOnly,
+      normRewrite?.notice,
+      undated,
+      zeroHit,
+      uncheckedFilterNotice,
+    );
     if (notice !== undefined) ctx.enrich.notice(notice);
 
     return { results };

@@ -42,6 +42,7 @@ import {
   reversedWindowNotice,
   rewriteNormArticles,
   servePageSize,
+  unusedSortDirectionNotice,
 } from '@/mcp-server/tools/definitions/_shared.js';
 import { risGetDocument } from '@/mcp-server/tools/definitions/ris-get-document.tool.js';
 import { risListReference } from '@/mcp-server/tools/definitions/ris-list-reference.tool.js';
@@ -302,9 +303,10 @@ function argumentAt(path: readonly string[], value: unknown): unknown {
 }
 
 /**
- * The six tools that filter and page a result set, each with the minimal sibling input its
- * schema requires. Their free-text filters are what #39 guards: RIS reads a blank one as "no
- * filter" or ignores it, widening the query the caller meant to narrow.
+ * The tools that filter what they return, each with the minimal sibling input its schema
+ * requires: six that filter and page a result set, and ris_list_reference, which selects table
+ * entries. Their free-text filters are what #39 guards: RIS reads a blank one as "no filter" or
+ * ignores it, widening the query the caller meant to narrow.
  */
 const FILTER_TOOLS = [
   { definition: risSearchLegislation, base: {} },
@@ -313,6 +315,7 @@ const FILTER_TOOLS = [
   { definition: risSearchDrafts, base: { stage: 'review_drafts' } },
   { definition: risSearchAnnouncements, base: { collection: 'social_insurance' } },
   { definition: risTrackChanges, base: { application: 'BrKons' } },
+  { definition: risListReference, base: { topic: 'courts' } },
 ] as const;
 
 /** The free-text filters the walk must find — pinned, so a new or lost filter is a visible diff. */
@@ -362,6 +365,7 @@ const FREE_TEXT_FILTERS: Readonly<Record<string, readonly string[]>> = {
     'legislature',
   ],
   ris_track_changes: [],
+  ris_list_reference: ['value'],
 };
 
 const DERIVED_FILTERS = FILTER_TOOLS.flatMap(({ base, definition }) =>
@@ -389,7 +393,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
     ]);
   });
 
-  it('finds exactly the pinned free-text filters on the six filter tools — 38 in all', () => {
+  it('finds exactly the pinned free-text filters on the seven filter tools — 39 in all', () => {
     const derived = Object.fromEntries(
       FILTER_TOOLS.map(({ definition }) => [
         definition.name,
@@ -399,7 +403,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
       ]),
     );
     expect(derived).toEqual(FREE_TEXT_FILTERS);
-    expect(DERIVED_FILTERS).toHaveLength(38);
+    expect(DERIVED_FILTERS).toHaveLength(39);
   });
 
   describe.each(DERIVED_FILTERS)('$label', ({ base, definition, path }) => {
@@ -462,9 +466,14 @@ describe('page_size — 1–100 on every paginated tool (#40, #70)', () => {
     const everyTool = ALL_TOOLS.filter(
       (definition) => advertisedInput(definition).properties?.page_size !== undefined,
     ).map((definition) => definition.name);
-    expect(everyTool.toSorted()).toEqual(
-      FILTER_TOOLS.map(({ definition }) => definition.name).toSorted(),
-    );
+    expect(everyTool.toSorted()).toEqual([
+      'ris_search_announcements',
+      'ris_search_case_law',
+      'ris_search_drafts',
+      'ris_search_gazette',
+      'ris_search_legislation',
+      'ris_track_changes',
+    ]);
     expect(PAGINATED).toHaveLength(6);
   });
 
@@ -545,6 +554,36 @@ describe('joinNotices — one notice string, in order (#70)', () => {
   ] as const)('%j → %j', (notices, joined) => {
     expect(joinNotices(...notices)).toBe(joined);
   });
+});
+
+describe('unusedSortDirectionNotice — a sort_direction that had no effect (#140)', () => {
+  const IGNORED =
+    "Ignored sort_direction (descending) because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to ";
+
+  it.each([
+    [['number'], 'number.'],
+    [['decision_date', 'case_number'], 'decision_date or case_number.'],
+    [['date', 'ministry', 'title'], 'date, ministry, or title.'],
+  ])('names the sort_by values the search takes: %j', (accepted, named) => {
+    expect(unusedSortDirectionNotice({ sort_direction: 'descending' }, accepted)).toBe(
+      `${IGNORED}${named}`,
+    );
+  });
+
+  it('names the selection that takes no sort_by value', () => {
+    expect(
+      unusedSortDirectionNotice({ sort_direction: 'ascending' }, [], 'court normenliste'),
+    ).toBe(
+      "Ignored sort_direction (ascending) because it applies only with sort_by, which takes no value for court normenliste — RIS's default order applies.",
+    );
+  });
+
+  it.each([[{}], [{ sort_by: 'date' }], [{ sort_by: 'date', sort_direction: 'ascending' }]])(
+    'says nothing for %j',
+    (input) => {
+      expect(unusedSortDirectionNotice(input, ['date'])).toBeUndefined();
+    },
+  );
 });
 
 describe('reversedWindowNotice — a window whose _from is later than its _to (#92)', () => {

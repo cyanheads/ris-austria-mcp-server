@@ -26,18 +26,24 @@ import {
 } from '@/mcp-server/tools/definitions/ris-search-case-law.tool.js';
 import { parseSearchResponse } from '@/services/ris/normalizer.js';
 import { buildCaseLawRequest, type CaseLawSearchParams } from '@/services/ris/request-builder.js';
-import type { RisHit, RisJudikaturMetadata } from '@/services/ris/types.js';
+import type { RisHit, RisJudikaturMetadata, RisSearchResult } from '@/services/ris/types.js';
 
 import {
+  answerByTotal,
   contentText,
   contractError,
   expectArgumentRejection,
   expectReadBack,
+  expectSharedBudget,
+  expectUnansweredCheck,
   HOSTILE_TEXT,
   hostileHit,
+  PAGE_ONE,
   readCommonMark,
   readFormatBlock,
+  successNotice,
   type ToolResult,
+  type TotalOf,
   type WireError,
 } from './_wire.js';
 
@@ -645,6 +651,58 @@ describe('risSearchCaseLaw — enrichment: truncation disclosure', () => {
   });
 });
 
+describe('risSearchCaseLaw — a sort_direction without sort_by (#140)', () => {
+  type Args = Parameters<typeof runToolContract<typeof risSearchCaseLaw>>[1];
+
+  const CASES: [args: Args, expected: string][] = [
+    [
+      { court: 'vfgh' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to decision_date or case_number.",
+    ],
+    [
+      { court: 'upts' },
+      "because it applies only with sort_by — RIS's default order applies. To sort this search, set sort_by to decision_date or case_number.",
+    ],
+    [
+      { court: 'normenliste' },
+      "because it applies only with sort_by, which takes no value for court normenliste — RIS's default order applies.",
+    ],
+  ];
+
+  const call = async (args: Args, payload = 'search-vfgh.json') => {
+    searchCaseLaw.mockReset();
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture(payload)));
+    const result = await runToolContract(risSearchCaseLaw, args);
+    return { notice: successNotice(result), params: searchCaseLaw.mock.calls[0]?.[0] };
+  };
+
+  it.each(CASES)('discloses the ignored direction: %j', async (args, expected) => {
+    const lone = await call({ ...args, sort_direction: 'ascending' });
+    expect(lone.notice).toContain(`Ignored sort_direction (ascending) ${expected}`);
+    // The first page is the one RIS serves without a direction: the builder sends none on its own.
+    expect(buildCaseLawRequest(lone.params)).toEqual(
+      buildCaseLawRequest((await call(args)).params),
+    );
+  });
+
+  it('joins the disclosure with the zero-hit guidance', async () => {
+    const [args] = CASES[0]!;
+    const { notice } = await call(
+      { ...args, sort_direction: 'ascending' },
+      'search-zero-hits.json',
+    );
+    expect(notice).toMatch(/Ignored sort_direction .* applies.*\b0 /u);
+  });
+
+  it.each<[Omit<Args, 'court'>]>([
+    [{}],
+    [{ sort_by: 'decision_date' }],
+    [{ sort_by: 'decision_date', sort_direction: 'ascending' }],
+  ])('adds nothing for %j', async (sort) => {
+    expect((await call({ court: 'vfgh', ...sort })).notice).not.toContain('sort_direction');
+  });
+});
+
 describe('risSearchCaseLaw — text filters: blank rejected, non-blank passed through (#39)', () => {
   /**
    * Every optional free-text input: [field, the court it applies to, a value, builder key].
@@ -701,6 +759,136 @@ describe('risSearchCaseLaw — text filters: blank rejected, non-blank passed th
     const params = searchCaseLaw.mock.calls[0]![0] as Record<string, unknown>;
     for (const [, , , key] of TEXT_FILTERS) expect(params).not.toHaveProperty(key);
     expect(params).toMatchObject({ court: 'vfgh' });
+  });
+});
+
+describe('risSearchCaseLaw — a filter RIS drops fails, one it honors answers (#137)', () => {
+  /** E3591/2025 with query "%": RIS returns both documents of the decision, as it does without it. */
+  const PERCENT = parseSearchResponse(fixture('search-vfgh-e3591-2025-percent.json'));
+  /** Every one of the 37 Upts decisions, which all hold §. */
+  const SECTION_SIGN = parseSearchResponse(fixture('search-upts-section-sign.json'));
+  const BOTH_TYPES = {
+    'Dokumenttyp.SucheInEntscheidungstexten': 'true',
+    'Dokumenttyp.SucheInRechtssaetzen': 'true',
+  };
+
+  /** Answer each search with `page` at the total `totalOf` gives the RIS parameters it builds. */
+  const answer = (page: RisSearchResult, totalOf: TotalOf) =>
+    answerByTotal<CaseLawSearchParams>(searchCaseLaw, buildCaseLawRequest, page, totalOf);
+
+  it('returns both documents of E3591/2025 for query "%", which RIS honors', async () => {
+    const requests = answer(PERCENT, (sent) => (sent['Suchworte'] === '%' ? PERCENT.total : 0));
+    const result = await runToolContract(risSearchCaseLaw, {
+      case_number: 'E3591/2025',
+      court: 'vfgh',
+      query: '%',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ totalCount: 2 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect((result.structuredContent as { results: unknown[] }).results).toHaveLength(2);
+    expect(requests).toEqual([
+      { Applikation: 'Vfgh', ...BOTH_TYPES, Geschaeftszahl: 'E3591/2025', Suchworte: '%' },
+      {
+        Applikation: 'Vfgh',
+        ...BOTH_TYPES,
+        ...PAGE_ONE,
+        Geschaeftszahl: 'E3591/2025',
+        Suchworte: '(%) NICHT (%)',
+      },
+    ]);
+    // Both requests of the call run on one search budget.
+    expectSharedBudget(searchCaseLaw);
+  });
+
+  it('returns all 37 upts decisions for query "§", which every one of them holds', async () => {
+    answer(SECTION_SIGN, (sent) => (sent['Suchworte'] === '§' ? SECTION_SIGN.total : 0));
+    const result = await runToolContract(risSearchCaseLaw, { court: 'upts', query: '§' });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ totalCount: 37 });
+    expect(contentText(result)).toContain('UPTS_20261103_2026_0_495_016_UPTS_KPÖ');
+  });
+
+  it('rejects a dropped query on both surfaces, naming it and how to recover', async () => {
+    answer(PERCENT, () => 137);
+    const result = await runToolContract(risSearchCaseLaw, { court: 'vfgh', query: '数据保护' });
+    expect(result.isError).toBe(true);
+    const message =
+      'RIS dropped query "数据保护": the search matched 137 documents, and still 137 when told to leave out everything query matches. Omit query to search unfiltered.';
+    const { error } = result.structuredContent as { error: WireError };
+    expect(error).toMatchObject({
+      code: JsonRpcErrorCode.ValidationError,
+      data: {
+        reason: 'invalid_query',
+        recovery: { hint: 'Change or drop query, as the message describes.' },
+      },
+      message,
+    });
+    expect(readCommonMark(contentText(result))).toContain(message);
+  });
+
+  it('keeps the call’s document type in both totals, and says so', async () => {
+    const requests = answer(PERCENT, (sent) => ('EntscheidungsdatumVon' in sent ? 41 : 33_108));
+    const error = await contractError(risSearchCaseLaw, {
+      case_number: '!!!',
+      court: 'vfgh',
+      decided_from: '2026-09-01',
+      decision_type: 'headnote',
+      page: 2,
+    });
+    expect(requests.slice(1)).toEqual([
+      { Applikation: 'Vfgh', 'Dokumenttyp.SucheInRechtssaetzen': 'true', ...PAGE_ONE },
+      {
+        Applikation: 'Vfgh',
+        'Dokumenttyp.SucheInRechtssaetzen': 'true',
+        ...PAGE_ONE,
+        Geschaeftszahl: '!!!',
+      },
+    ]);
+    expect(error.message).toBe(
+      'case_number "!!!" excludes nothing: RIS returns 33108 documents of vfgh (decision_type headnote) with it and 33108 without it. Omit case_number to search unfiltered.',
+    );
+  });
+
+  it.each([
+    ['norm', 'vwgh'],
+    ['case_number', 'upts'],
+    ['collection_number', 'vfgh'],
+    ['court_name', 'justiz'],
+    ['party', 'upts'],
+    ['issuing_body', 'verg'],
+    ['subject_law', 'bks'],
+  ] as const)('checks %s alone on %s and names it', async (field, court) => {
+    const requests = answer(PERCENT, () => 500);
+    const error = await contractError(risSearchCaseLaw, { court, [field]: '!!!' });
+    expect(requests).toHaveLength(3);
+    expect(error.data).toMatchObject({ reason: 'invalid_query' });
+    expect(error.message).toBe(
+      `${field} "!!!" excludes nothing: RIS returns 500 documents of ${court} with it and 500 without it. Omit ${field} to search unfiltered.`,
+    );
+  });
+
+  it('answers with a notice naming the filter when its check fails', async () => {
+    searchCaseLaw
+      .mockResolvedValueOnce(PERCENT)
+      .mockRejectedValue(timeout('fetch GET https://data.bka.gv.at timed out.', {}));
+    const result = await runToolContract(risSearchCaseLaw, {
+      case_number: '!!!',
+      court: 'vfgh',
+      page_size: 5,
+    });
+    expectUnansweredCheck(result, 'case_number', 2);
+  });
+
+  it('sends one request for a filter with a letter or digit, and for a symbol with no hits', async () => {
+    const requests = answer(PERCENT, (sent) => (sent['Norm'] === 'DSG §1' ? 2 : 0));
+    await runToolContract(risSearchCaseLaw, { court: 'vfgh', norm: 'DSG §1' });
+    expect(requests).toHaveLength(1);
+    const result = await runToolContract(risSearchCaseLaw, { court: 'vfgh', norm: '%' });
+    expect(requests).toHaveLength(2);
+    expect((result.structuredContent as { notice: string }).notice).toMatch(
+      /^0 decisions in vfgh/u,
+    );
   });
 });
 
@@ -1225,6 +1413,150 @@ describe('risSearchCaseLaw — the VwGH Rechtssatz ordinal on VwGH headnotes (#1
 
 // The fold itself is swept across every state parameter in _shared.test.ts; this pins that a
 // result's own state value works as the next call's state filter on the wire path.
+describe('risSearchCaseLaw — include_decisions on headnotes (#142)', () => {
+  const URL_OF = (documentNumber: string, application = 'Justiz') =>
+    `https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=${application}&Dokumentnummer=${documentNumber}`;
+
+  async function search(name: string, args: Record<string, unknown> = {}) {
+    searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture(name)));
+    const result = await runToolContract(risSearchCaseLaw, { court: 'justiz', ...args });
+    expect(result.isError).not.toBe(true);
+    return { result, ...risSearchCaseLaw.output.parse(result.structuredContent) };
+  }
+
+  it('returns each decision of RS0133704 with its own annotation, on both surfaces', async () => {
+    const { result, results } = await search('search-justiz-rs0133704.json', {
+      include_decisions: true,
+    });
+    expect(results[0]!.decisions).toEqual([
+      {
+        annotation: 'Veröff: SZ 2021/59',
+        case_number: '6 Ob 56/21k',
+        court_name: 'OGH',
+        decision_date: '2021-06-23',
+        document_url: URL_OF('JJT_20210623_OGH0002_0060OB00056_21K0000_000'),
+      },
+      {
+        annotation: expect.stringMatching(/^Beisatz: Hier: .*\(T1\)$/u),
+        case_number: '6 Ob 113/24x',
+        court_name: 'OGH',
+        decision_date: '2025-07-03',
+        decision_kind: 'Ordentliche Erledigung (Sachentscheidung)',
+        document_url: URL_OF('JJT_20250703_OGH0002_0060OB00113_24X0000_000'),
+      },
+    ]);
+    expectReadBack(result, results, { bulletLists: 1 });
+    const items = readFormatBlock(result).text.split('⟨list_item_open⟩').slice(1);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toContain('6 Ob 56/21k');
+    expect(items[0]).not.toContain('(T1)');
+    expect(items[1]).toContain('6 Ob 113/24x');
+    expect(items[1]).toContain('(T1)');
+  });
+
+  it('returns all 44 decisions of a long headnote', async () => {
+    const { result, results } = await search('search-justiz-gz-joined.json', {
+      include_decisions: true,
+    });
+    const record = results.find(
+      ({ document_number }) => document_number === 'JJR_19521210_OGH0002_0010OB00948_5200000_001',
+    )!;
+    expect(record.decisions).toHaveLength(44);
+    expectReadBack(result, results, {
+      bulletLists: results.filter(({ decisions }) => decisions !== undefined).length,
+    });
+  });
+
+  it('returns a Verg headnote’s decision, sent as a single object, as a list of one', async () => {
+    const { results } = await search('search-verg-headnote.json', {
+      court: 'verg',
+      include_decisions: true,
+    });
+    expect(results[0]!.decisions).toEqual([
+      {
+        case_number: 'N/0099-BVA/05/2013-EV11',
+        court_name: 'Bundesvergabeamt',
+        decision_date: '2013-10-18',
+        decision_kind: 'Bescheid',
+        document_url: URL_OF('VERGT_20131018_N_0099_BVA_05_2013_EV11_00', 'Verg'),
+      },
+    ]);
+  });
+
+  it('adds no decisions to a decision text or to a headnote that lists none', async () => {
+    const mixed = await search('search-justiz-6ob236-23h-both.json', { include_decisions: true });
+    for (const { decision_type, decisions } of mixed.results) {
+      expect(decisions !== undefined).toBe(decision_type === 'Rechtssatz');
+    }
+    expect(new Set(mixed.results.map(({ decision_type }) => decision_type))).toEqual(
+      new Set(['Rechtssatz', 'Text']),
+    );
+    const empty = await search('search-justiz-rs0103570-no-decisions.json', {
+      include_decisions: true,
+    });
+    expect(empty.results).toHaveLength(1);
+    expect(empty.results[0]).not.toHaveProperty('decisions');
+  });
+
+  it.each([[{}], [{ include_decisions: false }]])(
+    'leaves the record as it is without the flag (%j)',
+    async (args) => {
+      const plain = await search('search-justiz-rs0133704.json', args);
+      expect(plain.results[0]).not.toHaveProperty('decisions');
+      expect(contentText(plain.result)).not.toContain('Decisions:');
+      const full = await search('search-justiz-rs0133704.json', { include_decisions: true });
+      const { decisions, ...rest } = full.results[0]!;
+      expect(decisions).toHaveLength(2);
+      expect(plain.results[0]).toEqual(rest);
+      expect(contentText(full.result).startsWith(contentText(plain.result).split('\n\n')[0]!)).toBe(
+        true,
+      );
+    },
+  );
+
+  it('reads back Markdown-active text in every field of a decision', async () => {
+    const [hit] = parseSearchResponse(fixture('search-justiz-rs0133704.json')).hits;
+    const decisions = Object.values(HOSTILE_TEXT).map((text) => ({
+      annotation: text,
+      caseNumber: text,
+      courtName: text,
+      decisionDate: text,
+      decisionKind: text,
+      documentUrl: 'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Justiz&Dokumentnummer=J_(X)_*Y*',
+    }));
+    searchCaseLaw.mockResolvedValue({
+      hits: [{ ...hit!, metadata: { ...hit!.metadata, decisions } }],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+    });
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'justiz',
+      include_decisions: true,
+    });
+    const { results } = risSearchCaseLaw.output.parse(result.structuredContent);
+    expect(results[0]!.decisions).toHaveLength(decisions.length);
+    expectReadBack(result, results, { bulletLists: 1 });
+  });
+
+  it('renders a decision that carries only its case number', async () => {
+    const [hit] = parseSearchResponse(fixture('search-justiz-rs0133704.json')).hits;
+    searchCaseLaw.mockResolvedValue({
+      hits: [
+        { ...hit!, metadata: { ...hit!.metadata, decisions: [{ caseNumber: '5 Ob 1/99a' }] } },
+      ],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+    });
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'justiz',
+      include_decisions: true,
+    });
+    expect(contentText(result)).toContain('**Decisions:**\n- **Case:** 5 Ob 1/99a');
+  });
+});
+
 describe('risSearchCaseLaw — state names in state (#58)', () => {
   it('accepts the German state name a result carries as the next call’s state', async () => {
     searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-lvwg-tirol.json')));

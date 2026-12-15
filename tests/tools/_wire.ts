@@ -7,9 +7,10 @@
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import MarkdownIt, { type Token } from 'markdown-it';
-import { expect } from 'vitest';
+import { expect, type Mock } from 'vitest';
 
-import type { RisHit } from '@/services/ris/types.js';
+import type { RisRequest } from '@/services/ris/request-builder.js';
+import type { RisHit, RisSearchResult } from '@/services/ris/types.js';
 
 /** GFM-flavored CommonMark parser — the reading a Markdown-rendering client applies to `content[]`. */
 const COMMONMARK = new MarkdownIt('default', { html: true });
@@ -41,6 +42,61 @@ export async function contractError(
 /** Every text block of `content[]`, joined — what a content-only client reads. */
 export function contentText(result: ToolResult): string {
   return result.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
+}
+
+/** The notice of a successful result, which `content[]` carries too; `''` when there is none. */
+export function successNotice(result: ToolResult): string {
+  expect(result.isError).not.toBe(true);
+  const { notice = '' } = result.structuredContent as { notice?: string };
+  if (notice !== '') expect(contentText(result)).toContain(notice);
+  return notice;
+}
+
+/** The RIS parameters of a request for page 1 of ten: the page a dropped-filter check sends. */
+export const PAGE_ONE = { DokumenteProSeite: 'Ten', Seitennummer: '1' } as const;
+
+/** The total a search earns, from the RIS parameters it was sent as. */
+export type TotalOf = (sent: RisRequest['params']) => number;
+
+/**
+ * Answer each search of the mocked service function `search` with `page` at the total `totalOf`
+ * gives the RIS parameters `build` makes of it. Returns the parameters of every search sent.
+ */
+export function answerByTotal<P>(
+  search: Mock,
+  build: (params: P) => RisRequest,
+  page: RisSearchResult,
+  totalOf: TotalOf,
+): RisRequest['params'][] {
+  const requests: RisRequest['params'][] = [];
+  search.mockImplementation(async (params: P) => {
+    const sent = build(params).params;
+    requests.push(sent);
+    return { ...page, total: totalOf(sent) };
+  });
+  return requests;
+}
+
+/**
+ * Assert the answer to a `page_size: 5` call whose dropped-filter check failed: every one of the
+ * `count` hits, and a notice that names `field` after the page-size sentence, on both surfaces.
+ */
+export function expectUnansweredCheck(result: ToolResult, field: string, count: number): void {
+  expect(result.isError).not.toBe(true);
+  const { notice, results } = result.structuredContent as { notice: string; results: unknown[] };
+  expect(results).toHaveLength(count);
+  expect(notice).toMatch(
+    new RegExp(`^page_size 5 served as 10 .* RIS may have dropped ${field}, so `, 'u'),
+  );
+  expect(readCommonMark(contentText(result))).toContain(notice);
+}
+
+/** Assert the mocked service function `search` ran more than once, each time on one shared budget. */
+export function expectSharedBudget(search: Mock): void {
+  const budgets = search.mock.calls.map((call) => call[2] as unknown);
+  expect(budgets.length).toBeGreaterThan(1);
+  expect(budgets[0]).toBeDefined();
+  expect(budgets.every((budget) => budget === budgets[0])).toBe(true);
 }
 
 /**
