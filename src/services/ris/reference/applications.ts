@@ -10,12 +10,7 @@
 
 /** Controller (URL path segment) that serves an application. */
 export type RisController =
-  | 'Bundesrecht'
-  | 'Landesrecht'
-  | 'Bezirke'
-  | 'Gemeinden'
-  | 'Judikatur'
-  | 'Sonstige';
+  'Bundesrecht' | 'Landesrecht' | 'Bezirke' | 'Gemeinden' | 'Judikatur' | 'Sonstige';
 
 /** Document class an application belongs to. */
 export type RisDocumentClass =
