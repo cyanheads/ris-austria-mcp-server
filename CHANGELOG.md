@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.6](changelog/0.6.x/0.6.6.md) — 2026-12-15
+
+Search tools refuse a text filter RIS ignores and name inputs they ignored, citation lookup matches only the cited case number and reads shortened law titles, headnotes list their decisions with include_decisions, and ris_list_reference returns one entry by value.
+
 ## [0.6.5](changelog/0.6.x/0.6.5.md) — 2026-12-10
 
 Filter Austrian district and municipal gazettes by state and search legacy Niederösterreich by classification or date in force.
