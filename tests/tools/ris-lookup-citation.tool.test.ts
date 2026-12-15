@@ -4615,6 +4615,9 @@ describe('risLookupCitation — only a document that carries the citation resolv
   it.each([
     ['Ra 2026/03/0027 ua', 'Ra 2026/03/0027'],
     ['Ra 2026/03/0027 u.a. E 23. November 2026', 'Ra 2026/03/0027'],
+    // A sentence's full stop after the date or the paragraph number.
+    ['Ra 2026/03/0027 E 23. November 2026.', 'Ra 2026/03/0027'],
+    ['Ra 2026/03/0027 ua, Rz 31.', 'Ra 2026/03/0027'],
   ])('"%s" searches "%s" on vwgh', async (citation, caseNumber) => {
     const result = await resolveAgainst(searchCaseLaw, VWGH_2026_03_0027, { citation });
     expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ caseNumber, court: 'vwgh' });
@@ -6332,6 +6335,7 @@ describe('risLookupCitation — a VwGH Rechtssatz cited by case number and ordin
     { citation: 'Ra 2023/21/0160 Rechtssatz 3' },
     { citation: 'Ra 2023/21/0160 Rs. 3' },
     { citation: 'Ra 2023/21/0160 RS 3;' },
+    { citation: 'Ra 2023/21/0160 RS 3.' },
     { citation: 'Ra 2023/21/0160 RS 3', court: 'vwgh', kind: 'case_number' },
   ])('%o resolves to RS 3 of that decision in one request', async (input) => {
     const result = await resolveAgainst(searchCaseLaw, RA_2023_21_0160, input);

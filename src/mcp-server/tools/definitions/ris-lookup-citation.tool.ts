@@ -3425,12 +3425,13 @@ export const risLookupCitation = tool('ris_lookup_citation', {
      * (`E`/`B`, optional `VS`) plus date ("2006/08/0319 E 19. Dezember 2007 RS 2", "Ra 2023/21/0101
      * B 09.02.2026"). Both are stripped off the end so the bare Geschäftszahl is searched in one
      * request; another court's number is searched as given, but for "ua" ("und andere") or a
-     * full stop after it, which goes on every court (#136).
+     * full stop after it, which goes on every court (#136) — and here before the tail is read,
+     * since each of its forms has to end the cite ("RS 3.").
      */
     const isVwgh = candidates.length === 1 && candidates[0] === 'vwgh';
-    const tail = isVwgh ? readVwghTail(cited) : undefined;
-    const beforeTail = tail?.caseNumber ?? cited;
-    const decisionDate = isVwgh ? readVwghDecisionDate(beforeTail) : undefined;
+    const unmarked = searchedCaseNumber(cited);
+    const tail = isVwgh ? readVwghTail(unmarked) : undefined;
+    const decisionDate = isVwgh ? readVwghDecisionDate(tail?.caseNumber ?? unmarked) : undefined;
     if (decisionDate?.status === 'invalid_date') {
       return {
         found: false,
@@ -3438,7 +3439,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
         guidance: invalidDecisionDateGuidance(decisionDate.caseNumber, decisionDate.citedDate),
       };
     }
-    const citedNumber = decisionDate?.caseNumber ?? beforeTail;
+    const citedNumber = decisionDate?.caseNumber ?? tail?.caseNumber ?? cited;
     const caseNumber = searchedCaseNumber(citedNumber);
     if (!/\d/.test(caseNumber)) {
       return { found: false, kind: 'case_number', guidance: numberlessGuidance(citedNumber) };
