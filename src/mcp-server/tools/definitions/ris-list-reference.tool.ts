@@ -31,6 +31,8 @@ import {
   RIS_STATES,
 } from '@/services/ris/reference/index.js';
 
+import { escapedNoticeTrailer, filterText } from './_shared.js';
+
 const TOPICS = [
   'applications',
   'courts',
@@ -59,8 +61,14 @@ interface ReferenceEntry {
   value: string;
 }
 
+/** A table entry before selection. */
+interface TopicEntry extends ReferenceEntry {
+  /** The single values of a cell that joins several for display — `value` matches each of them. */
+  members?: readonly string[];
+}
+
 interface TopicPayload {
-  entries: ReferenceEntry[];
+  entries: TopicEntry[];
   notes: string[];
   summary: string;
 }
@@ -155,6 +163,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
       value: k.court,
       label: k.paramKind === 'schema_enum' ? 'Schema enum' : 'Exact-match string',
       details: kv(['Values', k.values.join(' | ')], ['Note', k.note]),
+      members: k.values,
     })),
     notes: [
       `No Entscheidungsart parameter exists for: ${COURTS_WITHOUT_DECISION_KIND.join(', ')}.`,
@@ -182,6 +191,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
       value: m.abbreviation ?? m.designation,
       label: m.designation,
       details: kv(['Accepted by', m.acceptedBy.join(', ')], ['Mrp exact value', m.mrpComposite]),
+      members: m.acceptedBy,
     })),
     notes: [
       'einbringende_stelle = EinbringendeStelle on BgblAuth/Begut/RegV — a phrase field, so the bare abbreviation matches ("BMF" → 538 review drafts, live check 2026-09-24).',
@@ -205,6 +215,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
         ['Coverage', c.coverage],
         ['Supported parameters', c.params.join(', ')],
       ),
+      members: c.params,
     })),
     notes: [
       'Parameters outside a collection’s supported set are rejected locally before any upstream call.',
@@ -225,6 +236,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
         ['Stage-specific parameters', s.stageParams.join(', ')],
         ['Coverage', s.coverage],
       ),
+      members: s.stageParams,
     })),
     notes: [
       'in_review_on applies only to review_drafts; decided_from/decided_to only to government_bills.',
@@ -326,6 +338,8 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
       value: r.element,
       label: r.appliesTo,
       details: kv(['Description', r.description], ['Example', r.example]),
+      // An operator's German and English spellings: "UND / AND".
+      members: r.element.split(' / '),
     })),
     notes: [
       'Unknown parameter names are silently ignored upstream — a typo returns plausible but unfiltered results, never an error. Invalid values of known enum parameters do error.',
@@ -338,6 +352,7 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
       value: f.kind,
       label: f.description,
       details: kv(['Examples', f.examples.join(' · ')], ['Resolves via', f.resolvesVia]),
+      members: f.examples,
     })),
     notes: [
       'Per-court Geschäftszahl format examples: topic courts.',
@@ -345,6 +360,19 @@ const TOPIC_BUILDERS: Record<Topic, () => TopicPayload> = {
     ],
   }),
 };
+
+/**
+ * Whether an entry is the one `value` names: its value, its label, a detail, or one member of a
+ * cell listing several equals it, ignoring case and surrounding whitespace.
+ */
+function namesEntry(value: string): (entry: TopicEntry) => boolean {
+  const fold = (text: string) => text.trim().toLowerCase();
+  const wanted = fold(value);
+  return ({ details, label, members = [], value: code }) =>
+    [code, label, ...details.map((detail) => detail.value), ...members].some(
+      (text) => fold(text) === wanted,
+    );
+}
 
 /**
  * A string as the text of one markdown table cell. A table row ends at any line ending, so
@@ -358,13 +386,18 @@ function cell(text: string): string {
 export const risListReference = tool('ris_list_reference', {
   title: 'RIS Reference Lists',
   description:
-    'Ground the opaque German codes across the RIS surface — static and offline, no upstream call. Topics: applications (all 39, with coverage windows, binding status, and content formats), courts (17 codes with Geschäftszahl examples and successor mapping), states (the three Bundesland request spellings), decision_types, decision_kinds (per-court Entscheidungsart values), issuing_bodies (dsk/dok/pvak/verg bodies and social-insurance issuers), ministries (abbreviations and full designations, historical included), collections (the 7 announcement collections and their parameter matrix), stages (lawmaking pipeline), changed_since_intervals, section_types, gazette_parts (BGBl parts and era tiers), law_types, district_authorities (all Bezirksverwaltungsbehörden), justiz_subject_areas (Fachgebiet taxonomy), search_syntax (operators and wildcard rules), and citation_formats (the shapes ris_lookup_citation parses). Recovery hints from the other ris_* tools route here.',
+    'Ground the opaque German codes across the RIS surface — static and offline, no upstream call. Topics: applications (all 39, with coverage windows, binding status, and content formats), courts (17 codes with Geschäftszahl examples and successor mapping), states (the three Bundesland request spellings), decision_types, decision_kinds (per-court Entscheidungsart values), issuing_bodies (dsk/dok/pvak/verg bodies and social-insurance issuers), ministries (abbreviations and full designations, historical included), collections (the 7 announcement collections and their parameter matrix), stages (lawmaking pipeline), changed_since_intervals, section_types, gazette_parts (BGBl parts and era tiers), law_types, district_authorities (all Bezirksverwaltungsbehörden), justiz_subject_areas (Fachgebiet taxonomy), search_syntax (operators and wildcard rules), and citation_formats (the shapes ris_lookup_citation parses). Returns the whole table, or with value only the entries for that code or name. Recovery hints from the other ris_* tools route here.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   input: z.object({
     topic: z
       .enum(TOPICS)
       .describe(
         'Which reference table to return. Pick the topic named in the error recovery hint or zero-hit notice that sent you here.',
+      ),
+    value: filterText
+      .optional()
+      .describe(
+        'Return only the entries this names, e.g. "BrKons", "BMJ", "ÖGK". It has to equal an entry’s value, its label, or a detail — one member where a detail lists several — ignoring case and surrounding whitespace; a part of one does not match. Every match is returned. Omit for the whole table; a blank value is rejected.',
       ),
   }),
   output: z.object({
@@ -397,15 +430,36 @@ export const risListReference = tool('ris_list_reference', {
           })
           .describe('One reference entry: a value, its label, and its attributes.'),
       )
-      .describe('Reference entries for the topic.'),
+      .describe('Reference entries for the topic — with value, the ones it names.'),
     notes: z
       .array(z.string())
       .describe('Topic-level caveats and usage guidance. Empty when none apply.'),
   }),
 
-  handler(input) {
-    const payload = TOPIC_BUILDERS[input.topic]();
-    return { topic: input.topic, ...payload };
+  enrichment: {
+    notice: z
+      .string()
+      .optional()
+      .describe('Present when value names no entry of the topic: the value, and how to read on.'),
+  },
+  // The notice quotes the caller's value, so content[] escapes it at render time.
+  enrichmentTrailer: { notice: escapedNoticeTrailer },
+
+  handler(input, ctx) {
+    const { topic, value } = input;
+    const { entries, notes, summary } = TOPIC_BUILDERS[topic]();
+    const selected = value === undefined ? entries : entries.filter(namesEntry(value));
+    if (value !== undefined && selected.length === 0) {
+      ctx.enrich.notice(
+        `No ${topic} entry has "${value}" as its value, label, or a detail. Omit value to read the whole table.`,
+      );
+    }
+    return {
+      topic,
+      summary,
+      entries: selected.map(({ details, label, value: code }) => ({ value: code, label, details })),
+      notes,
+    };
   },
 
   // format() populates content[] — the markdown twin of structuredContent. Both surfaces
@@ -425,8 +479,12 @@ export const risListReference = tool('ris_list_reference', {
         if (!detailKeys.includes(d.key)) detailKeys.push(d.key);
       }
     }
-    lines.push(`| Value | Label |${detailKeys.map((k) => ` ${cell(k)} |`).join('')}`);
-    lines.push(`|---|---|${detailKeys.map(() => '---|').join('')}`);
+    if (result.entries.length === 0) {
+      lines.push('No matching entries.');
+    } else {
+      lines.push(`| Value | Label |${detailKeys.map((k) => ` ${cell(k)} |`).join('')}`);
+      lines.push(`|---|---|${detailKeys.map(() => '---|').join('')}`);
+    }
     for (const entry of result.entries) {
       const detailCells = detailKeys.map((k) => {
         const found = entry.details.find((d) => d.key === k);

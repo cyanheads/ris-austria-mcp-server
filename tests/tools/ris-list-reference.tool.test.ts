@@ -246,7 +246,10 @@ describe('risListReference', () => {
         ?.details.find((detail) => detail.key === 'Resolves via')?.value ?? '';
     expect(via('norm')).toContain('("EStG" → EStG 1988)');
     expect(via('gazette')).toContain('returns found: false naming each part');
-    expect(via('case_number')).toContain('where the decision text wins');
+    expect(via('norm')).toContain('searched once more spelled out ("PrivatstiftungsG"');
+    expect(via('case_number')).toContain(
+      'only a document that carries the cited number counts: the decision text, then',
+    );
   });
 
   it('states in gazette_parts that BgblAlt has no full text and how to narrow it (#122)', async () => {
@@ -382,4 +385,106 @@ describe('risListReference', () => {
     expect(reading).toBe(expectedReading(result));
     expect(reading).toContain('⟨td_open⟩\n\ng h i\n\n⟨td_close⟩');
   });
+});
+
+describe('risListReference — value selects entries (#143)', () => {
+  async function select(topic: (typeof TOPICS)[number], value?: string) {
+    const result = await runToolContract(risListReference, {
+      topic,
+      ...(value !== undefined && { value }),
+    });
+    expect(result.isError).not.toBe(true);
+    const structured = result.structuredContent as ReferenceResult & { notice?: string };
+    return { result, structured, values: structured.entries.map((entry) => entry.value) };
+  }
+
+  it.each([
+    ['applications', 'BrKons', ['BrKons']],
+    ['applications', 'brkons', ['BrKons']],
+    ['applications', ' BrKons ', ['BrKons']],
+    ['applications', 'Bundesnormen', ['BrKons']],
+    ['ministries', 'Bundesministerium für Justiz', ['BMJ']],
+    ['ministries', 'BUNDESMINISTERIUM FÜR JUSTIZ', ['BMJ']],
+    ['ministries', 'BMEIA', ['BMEIA', 'BMEIA']],
+    ['issuing_bodies', 'ÖGK', ['Österreichische Gesundheitskasse (ÖGK)']],
+    ['states', 'Kärnten', ['kaernten']],
+  ] as const)(
+    '%s "%s" matches on a whole value, label, or detail',
+    async (topic, value, expected) => {
+      expect((await select(topic, value)).values).toEqual(expected);
+    },
+  );
+
+  // A cell joining several values for display holds each of them.
+  it.each([
+    ['decision_kinds', 'Beschluss', ['vfgh', 'vwgh', 'bvwg', 'lvwg', 'uvs', 'asylgh', 'verg']],
+    ['search_syntax', 'AND', ['UND / AND']],
+    ['search_syntax', 'und', ['UND / AND']],
+    ['collections', 'session_number', ['council_minutes']],
+    ['stages', 'decided_to', ['government_bills']],
+    ['citation_formats', 'RS0022961', ['case_number']],
+  ] as const)('%s "%s" matches one member of a listed cell', async (topic, value, expected) => {
+    expect((await select(topic, value)).values).toEqual(expected);
+  });
+
+  it('matches every ministry a parameter accepts', async () => {
+    const { values } = await select('ministries', 'mrp_einbringer');
+    const accepted = RIS_MINISTRIES.filter(({ acceptedBy }) =>
+      (acceptedBy as readonly string[]).includes('mrp_einbringer'),
+    );
+    expect(values).toHaveLength(accepted.length);
+    expect(values.length).toBeGreaterThan(1);
+  });
+
+  it.each([
+    ['decision_kinds', 'Beschluss | Erkenntnis | Vergleich'],
+    ['decision_kinds', 'Beschl'],
+    ['applications', 'Consolidated'],
+  ] as const)('%s "%s" is no substring or partial-list match', async (topic, value) => {
+    expect((await select(topic, value)).values).toEqual([]);
+  });
+
+  it('returns a selected entry whole, with the topic’s summary and notes and no notice', async () => {
+    const whole = await run('applications');
+    const { result, structured } = await select('applications', 'BrKons');
+    expect(structured).toEqual({
+      topic: 'applications',
+      summary: whole.summary,
+      entries: whole.entries.filter((entry) => entry.value === 'BrKons'),
+      notes: whole.notes,
+    });
+    expect(readCommonMark(contentText(result))).toBe(expectedReading(structured));
+  });
+
+  it('answers an unknown value with no entries and a notice on both surfaces', async () => {
+    const whole = await run('courts');
+    const { result, structured } = await select('courts', '*zzz* <b>_1_</b>');
+    const notice =
+      'No courts entry has "*zzz* <b>_1_</b>" as its value, label, or a detail. Omit value to read the whole table.';
+    expect(structured).toEqual({
+      topic: 'courts',
+      summary: whole.summary,
+      entries: [],
+      notes: whole.notes,
+      notice,
+    });
+    const text = contentText(result);
+    expect(text).not.toContain('| Value | Label |');
+    const read = readCommonMark(text);
+    expect(read).toContain('No matching entries.');
+    expect(read).toContain(`⟨blockquote_open⟩\n\n${notice}\n\n⟨blockquote_close⟩`);
+    for (const note of whole.notes) expect(read).toContain(note);
+  });
+
+  it.each(TOPICS)(
+    'topic %s without value returns the whole table and nothing else',
+    async (topic) => {
+      const { result, structured } = await select(topic);
+      expect(Object.keys(structured).toSorted()).toEqual(['entries', 'notes', 'summary', 'topic']);
+      for (const entry of (await run(topic)).entries) {
+        expect(Object.keys(entry).toSorted()).toEqual(['details', 'label', 'value']);
+      }
+      expect(readCommonMark(contentText(result))).toBe(expectedReading(structured));
+    },
+  );
 });
