@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.7](changelog/0.6.x/0.6.7.md) — 2026-12-16
+
+ris_lookup_citation returns the cited law and section instead of another one (PassG §14 no longer returns PassG-DV), finds joined case numbers by each number again, resolves a case number cited with its sheet number (Ra 2026/03/0027-5), and reads citations and links copied with a closing full stop.
+
 ## [0.6.6](changelog/0.6.x/0.6.6.md) — 2026-12-15
 
 Search tools refuse a text filter RIS ignores and name inputs they ignored, citation lookup matches only the cited case number and reads shortened law titles, headnotes list their decisions with include_decisions, and ris_list_reference returns one entry by value.
