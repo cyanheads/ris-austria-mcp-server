@@ -11,7 +11,11 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { matchCaseNumber, searchedCaseNumber } from '@/services/ris/case-number.js';
+import {
+  matchCaseNumber,
+  searchedCaseNumber,
+  withoutSheetNumbers,
+} from '@/services/ris/case-number.js';
 import type { RisHit } from '@/services/ris/types.js';
 
 interface StoredRecord {
@@ -117,6 +121,107 @@ describe('matchCaseNumber — every form a citer writes a stored number in (#136
     // A decision text and its Rechtssatz, both sampled.
     expect(pairs).toContainEqual({ caseNumbers: ['Z18/19'], cited: 'Z18/19' });
     expect(pairs.filter(({ caseNumbers, cited }) => !caseNumbers.includes(cited))).toEqual([]);
+  });
+});
+
+describe('matchCaseNumber — each number a stored value joins (#148)', () => {
+  // [stored value, the numbers it writes]: every joint RIS stores, as of 2026-12-15.
+  it.each<[string, string[]]>([
+    ['LVwG-2025/49/1817-1 bis LVwG-2025/49/1828-1', ['LVwG-2025/49/1817-1', 'LVwG-2025/49/1828-1']],
+    ['LVwG-2024/32/1142-1 bis 1149-1', ['LVwG-2024/32/1142-1']],
+    ['KLVwG-1437/29/2023 bis KLVwG-1832/29/2023', ['KLVwG-1437/29/2023', 'KLVwG-1832/29/2023']],
+    ['LVwG-7/505 bis 509/10-2016', ['LVwG-7/505', '509/10-2016']],
+    ['B2-170/96 bis B2-184/96', ['B2-170/96', 'B2-184/96']],
+    ['2003/K12/002 bis 004-2', ['2003/K12/002', '004-2']],
+    ['VKS-3664/06 bis VKS-3675/06', ['VKS-3664/06', 'VKS-3675/06']],
+    ['VKS-6080/07 und VKS-6082/07 bis VKS-6086/07', ['VKS-6080/07', 'VKS-6082/07', 'VKS-6086/07']],
+    ['LVwG-3/310 u 311/13-2016', ['LVwG-3/310', '311/13-2016']],
+    ['4Ob513/93 (4Ob514/93) u 5Ob571/93', ['4Ob513/93', '4Ob514/93', '5Ob571/93']],
+    // Joined by a space, with or without the next number's dash or slash.
+    ['4/26-1/1996 20/229-1/1996', ['4/26-1/1996', '20/229-1/1996']],
+    ['01069/7-DK/14 01072/7-DK/15', ['01069/7-DK/14', '01072/7-DK/15']],
+    ['VKS-7150/09 VKS-7151/09 und VKS-7152/09', ['VKS-7150/09', 'VKS-7151/09', 'VKS-7152/09']],
+    ['VKS-2012/07 VKS-2473/07 bis VKS-2476/07', ['VKS-2012/07', 'VKS-2473/07', 'VKS-2476/07']],
+    ['3Ob578/77 (3Ob579/77 -3Ob584/77)', ['3Ob578/77', '3Ob579/77', '3Ob584/77']],
+    ['7Ob516/77 /7Ob517/77)', ['7Ob516/77', '7Ob517/77']],
+    [
+      'G386/2018, V78/2018 ua (G386/2018-12 V78-80/2018-12)',
+      ['G386/2018', 'V78/2018', 'G386/2018-12', 'V78-80/2018-12'],
+    ],
+    // A spaced register belongs to the number after it.
+    ['US 2A/2005/13-11 US 2A/2005/13-9', ['US 2A/2005/13-11', 'US 2A/2005/13-9', '2A/2005/13-9']],
+    ['3 Ob 579/77 3 Ob 584/77', ['3 Ob 579/77', '3Ob584/77']],
+    // Words after the last number are no part of it.
+    [
+      'US 2A/2005/13-11;US 2A/2005/13-9 ursprünglicher Bescheid;',
+      ['US 2A/2005/13-11', 'US 2A/2005/13-9', '2A/2005/13-9'],
+    ],
+    ['LVwG-AV-1194/001-2021 E', ['LVwG-AV-1194/001-2021']],
+  ])('"%s"', (stored, numbers) => {
+    for (const cited of [stored, stored.toUpperCase(), ...numbers]) {
+      expect(matchCaseNumber(cited)(text(stored))?.role, cited).toBe('decision');
+    }
+  });
+
+  it.each(['3Ob578/77 (3Ob579/77 -3Ob584/77)', '4/26-1/1996 20/229-1/1996'])(
+    '"%s" cited whole without its spaces',
+    (stored) => {
+      expect(carries(stored.replaceAll(' ', ''), text(stored))).toBe(true);
+    },
+  );
+
+  // The VfGH filed asylum cases under the register "U", which citers set off with a space.
+  it.each([
+    'U 525/09 ua, U 429/10',
+    'U 525/09; U 1850/10',
+    'U 525/09 & U 429/10',
+    'u 525/09, u 429/10',
+    'U 525/09 U 429/10',
+    'U 525/09 u U 429/10',
+  ])('"%s", its register "U" no joint', (cited) => {
+    expect(carries(cited, headnote('U525/09 ua - U429/10', 'U1850/10'))).toBe(true);
+  });
+
+  it('a headnote leads with each number its first value joins', () => {
+    const hit = headnote('3Ob578/77 (3Ob579/77 -3Ob584/77)', '1Ob755/77 (1Ob756/77)');
+    expect(matchCaseNumber('3Ob584/77')(hit)).toEqual({
+      rank: 1,
+      registerless: false,
+      role: 'leads',
+    });
+    expect(matchCaseNumber('1Ob756/77')(hit)?.role).toBe('lists');
+  });
+
+  it.each([
+    // Within the range, but written nowhere in it.
+    ['LVwG-2025/49/1820-1', 'LVwG-2025/49/1817-1 bis LVwG-2025/49/1828-1'],
+    // The end of the range without the start of its number: RIS finds nothing for it whole.
+    ['LVwG-2024/32/1149-1', 'LVwG-2024/32/1142-1 bis 1149-1'],
+    // One number, its spaces and dashes its own.
+    ['95/8', '95/8 -DOK/05'],
+    ['357/9/2004', 'KUVS –357/9'],
+    ['VII/19/98', '201.659/0 - VII/19/98'],
+    ['DK IV/2019', 'S 1 -DK IV/2019'],
+    // Two numbers cited together, on a record joining one of them with another.
+    ['VKS-3664/06 VKS-3700/06', 'VKS-3664/06 bis VKS-3675/06'],
+    ['bis', 'VKS-3664/06 bis VKS-3675/06'],
+  ])('not "%s" on "%s"', (cited, stored) => {
+    expect(carries(cited, text(stored))).toBe(false);
+  });
+
+  it.each([
+    ['95/8-DOK/05', '95/8 -DOK/05'],
+    ['KUVS-854/5/93', 'KUVS- 854/5/93'],
+    ['KUVS-357/9/2004', 'KUVS –357/9/2004'],
+    ['S 1-DK IV/2019', 'S 1 -DK IV/2019'],
+    ['LVwG-2023/41/1960-6', 'LVwG- 2023/41/1960-6'],
+    ['201.659/0', '201.659/0 - VII/19/98'],
+  ])('"%s" on "%s", one number with a space or dash of its own', (cited, stored) => {
+    expect(matchCaseNumber(cited)(text(stored))).toEqual({
+      rank: 0,
+      registerless: false,
+      role: 'decision',
+    });
   });
 });
 
@@ -297,6 +402,76 @@ describe('searchedCaseNumber — the number RIS is searched for (#136)', () => {
   });
 });
 
+describe('withoutSheetNumbers — the number before its sheet number (#145)', () => {
+  it.each<[string, string, string[]]>([
+    ['Ra 2026/03/0027-5', 'Ra 2026/03/0027', ['-5']],
+    ['2026/03/0027-12', '2026/03/0027', ['-12']],
+    // As the BVwG and the AsylGH print it in their decisions.
+    ['W221 1436056-1/5E', 'W221 1436056-1', ['/5E']],
+    ['W221 1436056-1/23e', 'W221 1436056-1', ['/23e']],
+    ['W221 1436056-1/15Z', 'W221 1436056-1', ['/15Z']],
+    ['W221 1436056-1/ 5E', 'W221 1436056-1', ['/5E']],
+    ['W221 1436056-1 / 5E', 'W221 1436056-1', ['/5E']],
+    ['E7 401034-1/2008-7E', 'E7 401034-1/2008', ['-7E']],
+    ['E3174/2026–9', 'E3174/2026', ['–9']],
+    ['Ra 2026/03/0027 - 5', 'Ra 2026/03/0027', ['-5']],
+    ['2025-0.934.677-3', '2025-0.934.677', ['-3']],
+    // Two digits behind a slash, after a number that has its year, or a BVwG number, which has none.
+    ['Ra 2026/03/0027/12', 'Ra 2026/03/0027', ['/12']],
+    ['W221 1436056-1/12', 'W221 1436056-1', ['/12']],
+    ['6 Ob 236/23h-7', '6 Ob 236/23h', ['-7']],
+    // Each number of a joined cite.
+    ['G 287/2022-16, G 288/2022-14', 'G 287/2022, G 288/2022', ['-16', '-14']],
+    ['G 287/2022-16 und G 288/2022', 'G 287/2022 und G 288/2022', ['-16']],
+    ['G287/2022-16 (G288/2022-14)', 'G287/2022 (G288/2022)', ['-16', '-14']],
+    // Only the last part is one.
+    ['LVwG-2022/29/3292-4', 'LVwG-2022/29/3292', ['-4']],
+    ['Ra 2026/03/0027-5-6', 'Ra 2026/03/0027-5', ['-6']],
+  ])('"%s" → "%s"', (cited, number, sheets) => {
+    expect(withoutSheetNumbers(cited)).toEqual({ number, sheets });
+  });
+
+  it.each([
+    // What is left would be no number by itself.
+    'W221 1436056-1',
+    'W221 1436056-9',
+    '1436056-1',
+    'E3174/2026',
+    'G 13/2025',
+    '6Ob236/23h',
+    'VKS-3664/06',
+    'KI-2/05',
+    // A year, or a number of more than three digits.
+    'Ra 2026/03/0027',
+    '4/26-1/1996',
+    'E7 401034-1/2008',
+    'LVwG-2025/49/1817',
+    // A two-digit year.
+    'B2-170/96',
+    '30.7-26/99',
+    '205.857/0-II/28/98',
+    '136/19-DOK/96',
+    '01091/8-DK/17',
+    '4Ob536/75 (4Ob537/75-4Ob539/75)',
+    // A spaced dash between two numbers.
+    '4 Ob 28/01y - 6 Ob 16/01y',
+    '3 Ob 579/77 -3 Ob 584/77',
+    'B1614/94 - B2688/94',
+    // Padded with zeros, as Burgenland's numbers end: no sheet number is.
+    'E 301/18/2026.019/006',
+    // Nothing after the mark, or no mark.
+    'Ra 2026/03/0027-',
+    'Ra 2026/03/0027 5',
+    'Ra 2026/03/0027-5EV',
+    'Ra 2026/03/0027-FPÖ',
+    'W221',
+    '-5',
+    '',
+  ])('leaves "%s" alone', (cited) => {
+    expect(withoutSheetNumbers(cited)).toBeUndefined();
+  });
+});
+
 describe('matchCaseNumber — time on caller-sized cites (#136)', () => {
   const SIZES = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 320_000];
   /** Bound on one cite matched against a 100-hit page at 320,000 characters. */
@@ -308,13 +483,13 @@ describe('matchCaseNumber — time on caller-sized cites (#136)', () => {
     PAGE.map(matchCaseNumber(searchedCaseNumber(cited))).filter((match) => match !== undefined)
       .length;
 
-  /** Thread-CPU milliseconds of matching the cite, averaged over at least 10 ms of calls. */
-  function cpuMs(cited: string): number {
+  /** Thread-CPU milliseconds of reading the cite, averaged over at least 10 ms of calls. */
+  function cpuMs(cited: string, read: (cited: string) => unknown): number {
     const start = process.threadCpuUsage();
     let runs = 0;
     let ms = 0;
     do {
-      carriedBy(cited);
+      read(cited);
       runs++;
       const { user, system } = process.threadCpuUsage(start);
       ms = (user + system) / 1_000;
@@ -322,8 +497,28 @@ describe('matchCaseNumber — time on caller-sized cites (#136)', () => {
     return ms / runs;
   }
 
-  // Every size must end with the stated count, so a size that turned fast by reading the cite
-  // another way fails rather than passing.
+  /**
+   * Every size must end with the stated count, so a size that turned fast by reading the cite
+   * another way fails rather than passing.
+   */
+  function expectLinear(
+    make: (size: number) => string,
+    read: (cited: string) => number,
+    expected: number | ((size: number) => number),
+  ): void {
+    for (const size of SIZES) {
+      const cited = make(size);
+      const count = typeof expected === 'number' ? expected : expected(size);
+      expect(read(cited), `${size} characters`).toBe(count);
+      expect(cpuMs(cited, read), `${size} characters`).toBeLessThan(BOUND_MS);
+    }
+    const [small, large] = [make(5_000), make(320_000)];
+    // The least growth of five pairs, each timing both sizes back to back: a pause or a slower
+    // core only ever adds to one of them.
+    const growth = Math.min(...[0, 1, 2, 3, 4].map(() => cpuMs(large, read) / cpuMs(small, read)));
+    expect(growth).toBeLessThan(256);
+  }
+
   it.each<[string, (size: number) => string, number]>([
     ['a long digit run', (size) => `G1/2026${'1'.repeat(size)}`, 0],
     ['a whitespace run inside the number', (size) => `G${' '.repeat(size)}1/2026`, 1],
@@ -338,6 +533,10 @@ describe('matchCaseNumber — time on caller-sized cites (#136)', () => {
       0,
     ],
     ['repeated "und"', (size) => `G1/2026${' und '.repeat(size / 5)}`, 1],
+    ['repeated "bis"', (size) => `G1/2026${' bis '.repeat(size / 5)}`, 1],
+    ['repeated "u"', (size) => `G1/2026${' u '.repeat(size / 3)}`, 1],
+    ['one number repeated at every space', (size) => `G1/2026${' G1/2026'.repeat(size / 8)}`, 1],
+    ['words without digits after the number', (size) => `G1/2026${' x'.repeat(size / 2)}`, 0],
     ['repeated spaced dashes', (size) => `G1/2026${' - '.repeat(size / 3)}`, 1],
     ['a Roman-numeral run after a spaced dash', (size) => `G1/2026 - ${'XV'.repeat(size / 2)}`, 1],
     ['repeated divisions', (size) => `G1/2026${' - VII/1'.repeat(size / 8)}`, 1],
@@ -348,20 +547,22 @@ describe('matchCaseNumber — time on caller-sized cites (#136)', () => {
     ['punctuation between letters', (size) => `G1/2026${'.x'.repeat(size / 2)}`, 0],
     ['one long line ending in a break', (size) => `G1/2026${'§1 x'.repeat(size / 4)}\ny`, 0],
     ['line breaks throughout', (size) => `G1/2026${'  \r\n'.repeat(size / 4)}`, 1],
+  ])('stays linear on %s', (_shape, make, expected) => expectLinear(make, carriedBy, expected), 0);
+
+  // [shape, the cite at a size, how many sheet numbers it carries]
+  it.each<[string, (size: number) => string, (size: number) => number]>([
+    ['a long digit run', (size) => `G1/2026-${'1'.repeat(size)}`, () => 0],
+    ['a run of dashes', (size) => `G1/2026${'-'.repeat(size)}5`, () => 1],
+    ['a run of spaced dashes', (size) => `G1/2026${' - '.repeat(size / 3)}5`, () => 0],
+    ['a dash before every digit', (size) => `G1/2026${'-5'.repeat(size / 2)}`, () => 1],
+    ['a whitespace run before the sheet', (size) => `G1/2026-${' '.repeat(size)}5`, () => 1],
+    ['as many sheets as fit', (size) => 'G1/2026-5 '.repeat(size / 10), (size) => size / 10],
+    ['one long line ending in a break', (size) => `${'§1-5x'.repeat(size / 5)}\ny`, () => 1],
+    ['line breaks throughout', (size) => `G1/2026-5${'  \r\n'.repeat(size / 4)}`, () => 1],
   ])(
-    'stays linear on %s',
-    (_shape, make, expected) => {
-      for (const size of SIZES) {
-        const cited = make(size);
-        expect(carriedBy(cited), `${size} characters`).toBe(expected);
-        expect(cpuMs(cited), `${size} characters`).toBeLessThan(BOUND_MS);
-      }
-      const [small, large] = [make(5_000), make(320_000)];
-      // The least growth of five pairs, each timing both sizes back to back: a pause or a slower
-      // core only ever adds to one of them.
-      const growth = Math.min(...[0, 1, 2, 3, 4].map(() => cpuMs(large) / cpuMs(small)));
-      expect(growth).toBeLessThan(256);
-    },
+    'reads sheet numbers in linear time on %s',
+    (_shape, make, expected) =>
+      expectLinear(make, (cited) => withoutSheetNumbers(cited)?.sheets.length ?? 0, expected),
     0,
   );
 });
