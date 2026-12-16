@@ -11,6 +11,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  comparableLawName,
+  lawNameStanding,
   matchShortLawName,
   originalGazetteYear,
   readShortLawName,
@@ -456,6 +458,140 @@ describe('readShortLawName', () => {
   it('reads a name of 200 characters and none longer', () => {
     expect(readShortLawName(`${'a'.repeat(199)}G`)).toBeDefined();
     expect(readShortLawName(`${'a'.repeat(200)}G`)).toBeUndefined();
+  });
+});
+
+describe('comparableLawName — one law name in the forms RIS and citers write it (#147)', () => {
+  it.each([
+    ['EStG 1988', 'estg 1988'],
+    ['Geo.', 'GEO'],
+    ['AVG 1991,', 'AVG 1991'],
+    ['BauG.', 'BauG'],
+    ['Stmk.  BauG', 'stmk. baug'],
+    ['Bundesstraßen-Mautgesetz', 'Bundesstrassen- Mautgesetz'],
+    ['BFA-VG – DV', 'BFA-VG-DV'],
+    ['B -GlBG', 'B-GlBG'],
+  ])('%j is %j', (one, other) => {
+    expect(comparableLawName(one)).toBe(comparableLawName(other));
+  });
+
+  it.each([
+    ['EStG', 'EStG 1988'],
+    ['BauG', 'Stmk. BauG'],
+    ['PassG', 'PassG-DV'],
+    ['ApoG', 'Apo G'],
+    ['1. WaffV', '1 WaffV'],
+  ])('%j is not %j', (one, other) => {
+    expect(comparableLawName(one)).not.toBe(comparableLawName(other));
+  });
+});
+
+/*
+ * What a record says about the name a title search was sent: `Titel` matches anywhere, so "PassG"
+ * also returns the regulation implementing it (#144). Every record is RIS's own as in force on
+ * 2026-12-15, abbreviation and short title as filed ("-" none).
+ */
+describe('lawNameStanding — whether a record is another law than the one cited (#144)', () => {
+  const standing = (cited: string, abbreviation: string, shortTitle: string) =>
+    lawNameStanding(cited, {
+      shortTitle,
+      ...(abbreviation !== '-' && { abbreviation }),
+    });
+
+  it.each([
+    ['PassG', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
+    ['PassG 1992', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
+    ['passg.', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
+    ['Passgesetz', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
+    ['FSG', 'FSG-GV', 'Führerscheingesetz-Gesundheitsverordnung'],
+    ['FSG', 'FSG-FRV', 'Feuerwehr- und Rettungsverordnung'],
+    ['AsylG 2005', 'AsylG-DV 2005', 'Asylgesetz-Durchführungsverordnung 2005'],
+    ['StO', 'StO-KVO 2026', 'Steueroasen-Kundmachungs-Verordnung 2026'],
+    ['UGB', 'UGB-SchweVO', 'UGB-Schwellenwerte-Verordnung'],
+    ['BVwG', 'BVwG-EVV', 'BVwG-elektronischer-Verkehr-Verordnung'],
+    ['Krypto-MPfG', '-', 'Krypto-MPfG-Durchführungsverordnung'],
+    // An abbreviation that is no act's, beside a title that names one.
+    [
+      'NEHG',
+      'NEHG-EMV-LuF',
+      'NEHG-Entlastungsmaßnahmenverordnung für die Land- und Forstwirtschaft',
+    ],
+    ['DLT-Verordnung', 'DLT-VVG', 'DLT-Verordnung-Vollzugsgesetz'],
+    // The further act abbreviated in the title, whole or in its last part.
+    ['TSG', '-', 'TSG-Werttarif-VO'],
+    ['VuV', '-', 'VuV-Plausibilisierungs-VO'],
+    ['UGB', '-', 'UGB-Formblatt-V'],
+    // An act of procedure, and one that amends.
+    ['AusG', 'AusG-GO', 'Geschäftsordnung zum Ausschreibungsgesetz 1989'],
+    ['B-VG', '-', 'B-VG-Novelle betreffend Volksanwaltschaft'],
+    ['UrhG', 'UrhG-Nov. 1996', 'Urheberrechtsgesetz-Novelle 1996'],
+    ['Urheberrechtsgesetz', 'UrhG-Nov. 1996', 'Urheberrechtsgesetz-Novelle 1996'],
+    // A spaced dash before an act written out.
+    ['BFA-VG', 'BFA-VG – DV', 'BFA-VG – Durchführungsverordnung'],
+    ['Weingesetz', '-', 'Weingesetz – Kontrollverordnung'],
+    ['Weingesetz 2009', '-', 'Weingesetz – Kontrollverordnung'],
+    ['Zivilprozessordnung', 'EGZPO', 'Zivilprozessordnung - Einführungsgesetz'],
+    ['IG-L', 'AbgKlassV', 'IG-L – Abgasklassen-Kennzeichnungsverordnung'],
+    // The bare kind of act, after one written out.
+    ['Arbeitsruhegesetz', 'ARG-VO', 'Arbeitsruhegesetz-Verordnung'],
+  ])('"%s" names another act than %s, %s', (cited, abbreviation, title) => {
+    expect(standing(cited, abbreviation, title)).toBe('other-act');
+  });
+
+  it.each([
+    ['FSG', 'FSG', 'Führerscheingesetz'],
+    ['EStG', 'EStG 1988', 'Einkommensteuergesetz 1988'],
+    ['HOG 2017', 'HOG', 'Heimopferrentengesetz'],
+    ['Geo', 'Geo.', 'Geschäftsordnung für die Gerichte I. und II. Instanz'],
+    ['BFA-VG', 'BFA-VG', 'BFA-Verfahrensgesetz'],
+    ['Passgesetz', '-', 'Passgesetz 1992'],
+    ['Aufenthaltsgesetz', 'NAG', 'Niederlassungs- und Aufenthaltsgesetz'],
+    [
+      'CMR',
+      '-',
+      'Übereinkommen über den Beförderungsvertrag im internationalen Straßengüterverkehr (CMR)',
+    ],
+    // However either side spaces its dash.
+    ['Immissionsschutzgesetz-Luft', 'IG-L', 'Immissionsschutzgesetz – Luft'],
+    ['Immissionsschutzgesetz – Luft', 'IG-L', 'Immissionsschutzgesetz – Luft'],
+    ['Immissionsschutzgesetz', 'IG-L', 'Immissionsschutzgesetz – Luft'],
+    // A spaced dash before the title's own abbreviation.
+    ['Informationsverordnung', 'InfoV', 'Informationsverordnung – InfoV'],
+    ['Schienenfahrzeuglärmverordnung', '-', 'Schienenfahrzeuglärmverordnung – SchLV 2021'],
+    ['Ausschreibungsgesetz', 'AusG-GO', 'Geschäftsordnung zum Ausschreibungsgesetz 1989'],
+  ])('"%s" stands whole in %s, %s', (cited, abbreviation, title) => {
+    expect(standing(cited, abbreviation, title)).toBe('whole');
+  });
+
+  it.each([
+    // A qualifier behind the act: a subject, a region, a ministry.
+    ['EmRegV', 'EmRegV-OW 2017', 'Emissionsregisterverordnung 2017'],
+    ['PVO', 'PVO-EU', 'Parameterverordnung'],
+    ['GVG', 'GVG-B 2005', 'Grundversorgungsgesetz – Bund 2005'],
+    ['EPVO', 'EPVO-BSG', 'Eignungsprüfungsverordnung-Binnenschifffahrtsgewerbe'],
+    ['Entsorgungsverordnung', 'EntsorgungsV-See 2022', 'Entsorgungsverordnung-See 2022'],
+    ['MeldeVO', '-', 'MeldeVO-Eisb 2006'],
+    // The kind of act behind a name that is none.
+    ['UVP', 'UVP-G 2000', 'Umweltverträglichkeitsprüfungsgesetz 2000'],
+    ['ORF', 'ORF-G', 'ORF-Gesetz'],
+    // One whose abbreviation ends like an act's: the record does not say which it is.
+    ['LTG', 'LTG-VO 2015', 'Lenkertaggeld-Verordnung 2015'],
+    ['BHAG', 'BHAG-G', 'Buchhaltungsagenturgesetz'],
+    // The last part of a compound, or one in the middle.
+    ['UHG', 'B-UHG', 'Bundes-Umwelthaftungsgesetz'],
+    ['LärmG', 'Bundes-LärmG', 'Bundes-Umgebungslärmschutzgesetz'],
+    ['VVG', 'DLT-VVG', 'DLT-Verordnung-Vollzugsgesetz'],
+    ['MPfG', '-', 'Krypto-MPfG-Durchführungsverordnung'],
+    // A longer word that starts or ends with the name, and a record that never carries it.
+    ['Pass', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
+    ['Gesetz', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
+    ['EStG', '-', 'Bausparen'],
+  ])('"%s" leaves it open for %s, %s', (cited, abbreviation, title) => {
+    expect(standing(cited, abbreviation, title)).toBe('open');
+  });
+
+  it('leaves it open for a record that names its law nowhere', () => {
+    expect(lawNameStanding('PassG', {})).toBe('open');
   });
 });
 

@@ -8,6 +8,7 @@
  * @module services/ris/law-title
  */
 
+import { dropClosingMarks } from './closing-marks.js';
 import { RIS_STATES } from './reference/states.js';
 import type { RisStateCode } from './request-builder.js';
 
@@ -181,14 +182,29 @@ export function withYear(name: string, { year }: Pick<ShortLawName, 'year'>): st
   return year === undefined ? name : `${name} ${year}`;
 }
 
-/** A tidied name as compared: in any case, with any spacing around a dash. */
-function comparable(name: string): string {
-  return name.replace(/ ?- ?/g, '-').toLowerCase();
-}
-
 /** A text with one kind of space and of dash ("Immissionsschutzgesetz – Luft"). */
 function tidy(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/[–—]/g, '-').trim();
+}
+
+/**
+ * A law's abbreviation or title as compared: in any case, with any spacing around a dash, "ss" for
+ * "ß", and without a mark closing it. RIS files some with one ("Geo.", "AVG 1991,", Vorarlberg's
+ * "BauG.") and citers add or omit it.
+ */
+export function comparableLawName(name: string): string {
+  return compact(name).toLowerCase();
+}
+
+/**
+ * A name as {@link comparableLawName} reads it, in its own case; `spacedDash` stands for a dash
+ * with a space on both sides.
+ */
+function compact(name: string, spacedDash = '-'): string {
+  return dropClosingMarks(tidy(name))
+    .replaceAll(' - ', spacedDash)
+    .replace(/ ?- ?/g, '-')
+    .replaceAll('ß', 'ss');
 }
 
 /** A name of a state's law without the state's own name. */
@@ -227,15 +243,82 @@ function abbreviatesTitle(title: string, tail: string): boolean {
 function withoutAbbreviation(title: string, abbreviation: string | undefined): string {
   const [, head, tail] = APPENDED.exec(title) ?? [];
   if (head === undefined || tail === undefined) return title;
-  const filed = abbreviation !== undefined && comparable(tail) === comparable(tidy(abbreviation));
+  const filed =
+    abbreviation !== undefined && comparableLawName(tail) === comparableLawName(abbreviation);
   return filed || abbreviatesTitle(head, tail) ? head : title;
 }
 
 /** A name split from its year, as compared. */
 function nameAndYear(name: string): { base: string; year?: string } {
   const { base, year } = splitTrailingYear(name) ?? { base: name };
-  // Vorarlberg and older Styrian records end an abbreviation in a period ("BauG.", "GBG. 1957").
-  return { base: comparable(base.replace(/\.$/, '')), ...(year !== undefined && { year }) };
+  // Read apart, since older Styrian records put a period before the year too ("GBG. 1957").
+  return { base: comparableLawName(base), ...(year !== undefined && { year }) };
+}
+
+/**
+ * What a record says about a law name it was found under: it carries the name `whole`; it carries
+ * it only as the front of a compound naming an `other-act` ("PassG-DV"); or neither, which leaves
+ * it `open` whether the record is that law ("GVG-B 2005" for "GVG").
+ */
+export type LawNameStanding = 'open' | 'other-act' | 'whole';
+
+/** The end of an act's name written out: "Passgesetz", "Durchführungsverordnung", "B-VG-Novelle". */
+const ACT_WRITTEN_OUT = /(?:gesetz(?:buch)?|ordnung|novelle)$/i;
+/**
+ * The end of an act's abbreviation, a capital with or without a qualifier in capitals behind it:
+ * "PassG", "UGB", "StO", "IG-L" — not "ElAbg".
+ */
+const ACT_ABBREVIATED = /(?:G|GB|O|V)(?:-\p{Lu}{1,3})?$/u;
+/**
+ * An abbreviated act behind another one's name: "DV", "KVO", "GO", "Werttarif-VO", "Nov.". One in
+ * -G is left out, since it abbreviates a qualifier too ("EPVO-BSG", Binnenschifffahrtsgewerbe).
+ */
+const FURTHER_ACT_ABBREVIATED = /[\p{L}-][OV]$|^Nov\.?$/u;
+/** The kind of act alone, which completes a name ("ORF-G") as often as it adds one ("ARG-VO"). */
+const KIND_ALONE = /^(?:G|O|V|VO|Gesetz|Ordnung|Verordnung)$/;
+/** What a dash joins to a name, behind the year the name may carry. */
+const JOINED = /(?: \d{4})?([-–])([^\s–,;()„“”"]+)/y;
+
+/** True when the name `front` and what a dash joins to it are two acts' names. */
+function joinsFurtherAct(front: string, dash: string, joined: string): boolean {
+  if (KIND_ALONE.test(joined)) return ACT_WRITTEN_OUT.test(front);
+  if (!ACT_WRITTEN_OUT.test(front) && !ACT_ABBREVIATED.test(front)) return false;
+  // Behind a spaced dash, RIS appends the abbreviation of the title before it ("… – InfoV").
+  return ACT_WRITTEN_OUT.test(joined) || (dash === '-' && FURTHER_ACT_ABBREVIATED.test(joined));
+}
+
+/**
+ * Read what a federal record says about the cited law name, year aside. A spaced dash joins the
+ * parts of an abbreviation ("BFA-VG – DV") and separates those of a title ("Immissionsschutzgesetz
+ * – Luft"), unless an act written out follows it ("Weingesetz – Kontrollverordnung"). The name as
+ * the last part of a compound ("VVG" in "DLT-VVG") leaves the record open. Grounded in the 9,550
+ * distinct federal titles and abbreviations in force on 2026-12-15.
+ */
+export function lawNameStanding(
+  cited: string,
+  { abbreviation = '', shortTitle = '' }: LawFields,
+): LawNameStanding {
+  const { base } = nameAndYear(cited);
+  // A title's spaced dash is kept apart from a hyphen as "–".
+  const fields = [compact(abbreviation), compact(shortTitle, '–')];
+  let standing: LawNameStanding = 'open';
+  let endsCompound = false;
+  for (const field of fields) {
+    const compared = field.toLowerCase().replaceAll('–', '-');
+    for (let at = compared.indexOf(base); at !== -1; at = compared.indexOf(base, at + 1)) {
+      const end = at + base.length;
+      if (/[\p{L}\p{N}]/u.test(field.charAt(at - 1) + field.charAt(end))) continue;
+      const joinedInFront = field.charAt(at - 1) === '-';
+      JOINED.lastIndex = end;
+      const [, dash = '', joined = ''] = JOINED.exec(field) ?? [];
+      const furtherAct = joinsFurtherAct(field.slice(at, end), dash, joined);
+      if (dash === '-' || furtherAct) {
+        if (furtherAct && !joinedInFront) standing = 'other-act';
+      } else if (joinedInFront) endsCompound = true;
+      else return 'whole';
+    }
+  }
+  return endsCompound ? 'open' : standing;
 }
 
 /**
