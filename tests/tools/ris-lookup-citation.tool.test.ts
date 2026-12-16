@@ -5279,6 +5279,16 @@ describe('risLookupCitation — a decision joining several numbers resolves by e
     });
     expectSameOnBothSurfaces(result);
   });
+
+  it('a number a line break wraps is one number, not two', async () => {
+    const stored = 'VGW-001/010/24511/2014';
+    searchCaseLaw.mockResolvedValue(pageCarrying('search-lvwg-tirol.json', stored));
+    const result = await lookup({ citation: 'VGW-001/010/\n24511/2014' });
+    expect(searchCaseLaw.mock.calls.map(([{ caseNumber }]) => caseNumber)).toEqual([
+      'VGW-001/010/ 24511/2014',
+    ]);
+    expect(result).toMatchObject({ found: true, record: { case_numbers: [stored] } });
+  });
 });
 
 describe('risLookupCitation — a partless BGBl number in more than one part is ambiguous (#48)', () => {

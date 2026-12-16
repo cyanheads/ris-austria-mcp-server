@@ -223,6 +223,36 @@ describe('matchCaseNumber — each number a stored value joins (#148)', () => {
       role: 'decision',
     });
   });
+
+  // A line break in the source leaves a space beside a mark, and each side reads as a number.
+  it.each([
+    ['VGW-001/010/ 24511/2014', 'VGW-001/010/24511/2014', 0],
+    ['VGW-001/010 /24511/2014', 'VGW-001/010/24511/2014', 0],
+    ['E 029/09/ 2014.011/002', 'E 029/09/2014.011/002', 0],
+    ['US 4B/2007/ 6-7', 'US 4B/2007/6-7', 0],
+    ['4B/2007/ 6-7', 'US 4B/2007/6-7', 3],
+    ['02/13/ 111/97', '02/13/111/97', 0],
+    ['17F-13/ 03-11', '17F-13/03-11', 0],
+    ['205.857/0-II/ 28/98', '205.857/0-II/28/98', 0],
+    ['LVwG-2025/49/ 1817-1', 'LVwG-2025/49/1817-1 bis LVwG-2025/49/1828-1', 0],
+    ['17N-22/ 04-34, 17N-23/04-34', '17N-22/04-34, 17N-23/04-34', 0],
+  ])('"%s" on "%s", one number broken by a space', (cited, stored, rank) => {
+    expect(matchCaseNumber(cited)(text(stored))?.rank).toBe(rank);
+  });
+
+  it('a headnote leads with a number the cite breaks by a space', () => {
+    const match = matchCaseNumber('US 4B/2007/ 6-7');
+    expect(match(headnote('US 4B/2007/6-7', 'US 3B/2007/7-8'))?.role).toBe('leads');
+    expect(match(headnote('US 3B/2007/7-8', 'US 4B/2007/6-7'))?.role).toBe('lists');
+  });
+
+  it.each([
+    ['VGW-001/010/ 24511/2014', 'VGW-001/010/24512/2014'],
+    ['VGW-001/010/ 24511/2014', '24511/2014'],
+    ['17N-22/ 04-34, 17N-23/04-34', '17N-22/04-34'],
+  ])('not "%s" on "%s", another number or a part of it', (cited, stored) => {
+    expect(carries(cited, text(stored))).toBe(false);
+  });
 });
 
 describe('matchCaseNumber — a stored number’s words in another order or joint (#136)', () => {

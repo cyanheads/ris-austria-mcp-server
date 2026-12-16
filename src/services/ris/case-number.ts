@@ -40,8 +40,10 @@ const JOINED_DIGITS = /\d[a-z]? ?[/-] ?\d/i;
 /**
  * The numbers a part joins by a space alone: "4/26-1/1996 20/229-1/1996", "3Ob579/77 -3Ob584/77".
  * Two words that are each a number by themselves are two numbers, and the words between them open
- * the second ("US 2A/2005/13-11 US 2A/2005/13-9"). A space inside one number joins nothing, since
- * the word on one side of it is no number: "W221 1436056-1", "95/8 -DOK/05", "KUVS- 854/5/93".
+ * the second ("US 2A/2005/13-11 US 2A/2005/13-9"). A space inside one number mostly joins nothing,
+ * since the word on one side of it is no number: "W221 1436056-1", "95/8 -DOK/05", "KUVS- 854/5/93".
+ * Where both sides are, as in a number a line break wrapped ("VGW-001/010/ 24511/2014"), only a
+ * comparison can tell, so `storedNumbers` and `matchCaseNumber` read the part as one number too.
  */
 function splitAtSpaces(part: string): string[] {
   const parts = part.split(' ');
@@ -219,10 +221,21 @@ const ROLE_RANK = { decision: 0, leads: 1, lists: 2 } as const satisfies Record<
  * stored numbers, in any order and joint: "1436056-1 W221", "4Ob28/01y 6Ob16/01y".
  */
 export function matchCaseNumber(cited: string): (hit: RisHit) => CaseNumberMatch | undefined {
-  const numbers = [...new Set(splitNumbers(cited).map(comparable))];
+  // Each part of the cite as one number, with the numbers its spaces may join instead.
+  const parts = [
+    ...new Map(
+      splitAtJoints(cited).map((part) => [
+        comparable(part),
+        [...new Set(splitAtSpaces(part).map(comparable))],
+      ]),
+    ),
+  ];
+  const citedForms = new Set(parts.flat(2));
   const citedWords = words(cited);
+  const carriedIn = (forms: ReadonlySet<string>) =>
+    parts.every(([whole, joined]) => forms.has(whole) || joined.every((form) => forms.has(form)));
   return ({ metadata }) => {
-    if (numbers.length === 0) return;
+    if (parts.length === 0) return;
     if (metadata.controller !== 'Judikatur' && metadata.controller !== 'Sonstige') return;
     const { caseNumbers } = metadata;
     const [lead = ''] = caseNumbers;
@@ -235,13 +248,12 @@ export function matchCaseNumber(cited: string): (hit: RisHit) => CaseNumberMatch
             : 'lists';
       return { rank: ROLE_RANK[role] + (registerless ? 3 : 0), registerless, role };
     };
-    const inLead = (forms: readonly string[]) => forms.some((form) => numbers.includes(form));
+    const inLead = (forms: readonly string[]) => forms.some((form) => citedForms.has(form));
 
     const forms = new Set(caseNumbers.flatMap(fullForms));
-    if (numbers.every((number) => forms.has(number)))
-      return matched(false, inLead(fullForms(lead)));
+    if (carriedIn(forms)) return matched(false, inLead(fullForms(lead)));
     for (const form of caseNumbers.flatMap(registerlessForms)) forms.add(form);
-    if (numbers.every((number) => forms.has(number))) {
+    if (carriedIn(forms)) {
       return matched(true, inLead([...fullForms(lead), ...registerlessForms(lead)]));
     }
     const covered = new Set(caseNumbers.flatMap((stored) => wordsWithin(stored, citedWords)));
