@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-12-15 14:20:04
+Generated on: 2026-12-16 07:33:31
 
 ```text
 ris-austria-mcp-server/
@@ -187,6 +187,7 @@ ris-austria-mcp-server/
 │   │       │   ├── stages.ts
 │   │       │   └── states.ts
 │   │       ├── case-number.ts
+│   │       ├── closing-marks.ts
 │   │       ├── document-link.ts
 │   │       ├── law-title.ts
 │   │       ├── normalizer.ts
@@ -255,6 +256,7 @@ ris-austria-mcp-server/
 │   │       ├── search-bgblpdf-50-1999.json
 │   │       ├── search-bgblpdf-celex.json
 │   │       ├── search-brkons-alvg-1977.json
+│   │       ├── search-brkons-apog-section-62.json
 │   │       ├── search-brkons-asylg-section-1.json
 │   │       ├── search-brkons-aufenthaltsgesetz-section-6.json
 │   │       ├── search-brkons-ausstrg-section-43.json
@@ -271,6 +273,7 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-gesundheitstelematikgesetz-section-24b.json
 │   │       ├── search-brkons-gewo-section-1.json
 │   │       ├── search-brkons-gspg-section-2.json
+│   │       ├── search-brkons-gvg-section-5.json
 │   │       ├── search-brkons-kfg-section-1.json
 │   │       ├── search-brkons-kschg-section-5.json
 │   │       ├── search-brkons-multi.json
@@ -280,6 +283,8 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-nor40212006.json
 │   │       ├── search-brkons-notariatsordnung-section-1.json
 │   │       ├── search-brkons-orf-g.json
+│   │       ├── search-brkons-passg-section-14.json
+│   │       ├── search-brkons-passgesetz-section-14.json
 │   │       ├── search-brkons-praemien-section-2.json
 │   │       ├── search-brkons-privatstiftungsgesetz-section-17.json
 │   │       ├── search-brkons-registergesetz-section-2.json
@@ -288,6 +293,7 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-ugb-section-1.json
 │   │       ├── search-brkons-ustg-section-1.json
 │   │       ├── search-brkons-vstg-section-1.json
+│   │       ├── search-brkons-vvg-section-2.json
 │   │       ├── search-brkons-vwgvg-section-28.json
 │   │       ├── search-brkons-weg-section-1.json
 │   │       ├── search-bvb.json
@@ -317,6 +323,7 @@ ris-austria-mcp-server/
 │   │       ├── search-lgblauth.json
 │   │       ├── search-lgblno.json
 │   │       ├── search-lrkons-abkuerzung.json
+│   │       ├── search-lrkons-baug-steiermark-section-5.json
 │   │       ├── search-lrkons-bo-wien-section-1.json
 │   │       ├── search-lrkons-jagdgesetz-kaernten-section-61.json
 │   │       ├── search-lrkons-lno40026933.json
@@ -376,6 +383,7 @@ ris-austria-mcp-server/
 │   ├── services/
 │   │   └── ris/
 │   │       ├── case-number.test.ts
+│   │       ├── closing-marks.test.ts
 │   │       ├── document-link.test.ts
 │   │       ├── law-title.test.ts
 │   │       ├── normalizer.test.ts
