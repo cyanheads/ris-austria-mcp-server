@@ -57,6 +57,7 @@ import {
 import { NodeHtmlMarkdown, type TranslatorConfigFactory } from 'node-html-markdown';
 
 import { getServerConfig } from '@/config/server-config.js';
+import { dropClosingMarks } from '@/services/ris/closing-marks.js';
 import { readDocumentLink } from '@/services/ris/document-link.js';
 import type { RisApplication, RisBindingStatus } from '@/services/ris/reference/index.js';
 import { RIS_APPLICATIONS } from '@/services/ris/reference/index.js';
@@ -2418,7 +2419,7 @@ export const risGetDocument = tool('ris_get_document', {
       .string()
       .optional()
       .describe(
-        'A link to one RIS document, passed exactly as a result returned it — the alternative to document_number + application. Accepted: a record’s own document_url or eli — an ELI or a Dokument.wxe web view on ris.bka.gv.at, www.ris.bka.gv.at, or ogd.ris.bka.gv.at, over https or http, read for the application and document number it names, so nothing is fetched from the link and the result is the document_number + application call’s; or a /Dokumente/… rendition URL on https://www.ris.bka.gv.at or https://ogd.ris.bka.gv.at from a result’s content_urls. Other RIS web views (GeltendeFassung, JudikaturEntscheidung, JudikaturRechtssaetze, VwghRechtssatzkette, VergEntscheidung) name a whole law or several documents and are rejected. Also the only way to read a draft’s companion documents: pass a ris_search_drafts record’s materials[].url (the Erläuterungen, Textgegenüberstellung, WFA, cover letter, or annex), whose filenames are opaque and per-record and so cannot be reached through document_number. Every companion filename RIS publishes is accepted, whichever shape it carries. The URL’s own extension is only checked against the rendition extensions RIS uses and is then discarded — format selects which rendition is returned, for a companion exactly as for a main document. A filename that is neither this document’s own rendition nor one of its companions is rejected; companion filenames cannot be composed by hand, so copy one verbatim.',
+        'A link to one RIS document, passed exactly as a result returned it — the alternative to document_number + application. A full stop or other mark closing the sentence it was copied from is dropped. Accepted: a record’s own document_url or eli — an ELI or a Dokument.wxe web view on ris.bka.gv.at, www.ris.bka.gv.at, or ogd.ris.bka.gv.at, over https or http, read for the application and document number it names, so nothing is fetched from the link and the result is the document_number + application call’s; or a /Dokumente/… rendition URL on https://www.ris.bka.gv.at or https://ogd.ris.bka.gv.at from a result’s content_urls. Other RIS web views (GeltendeFassung, JudikaturEntscheidung, JudikaturRechtssaetze, VwghRechtssatzkette, VergEntscheidung) name a whole law or several documents and are rejected. Also the only way to read a draft’s companion documents: pass a ris_search_drafts record’s materials[].url (the Erläuterungen, Textgegenüberstellung, WFA, cover letter, or annex), whose filenames are opaque and per-record and so cannot be reached through document_number. Every companion filename RIS publishes is accepted, whichever shape it carries. The URL’s own extension is only checked against the rendition extensions RIS uses and is then discarded — format selects which rendition is returned, for a companion exactly as for a main document. A filename that is neither this document’s own rendition nor one of its companions is rejected; companion filenames cannot be composed by hand, so copy one verbatim.',
       ),
     format: z
       .enum(['markdown', 'html', 'xml', 'urls_only'])
@@ -2552,7 +2553,8 @@ export const risGetDocument = tool('ris_get_document', {
 
   async handler(input, ctx) {
     const documentNumber = meaningful(input.document_number);
-    const documentUrl = meaningful(input.document_url);
+    // A link copied out of a sentence carries the mark that closes it (#147); no RIS link ends in one.
+    const documentUrl = meaningful(dropClosingMarks(input.document_url ?? ''));
     const { application, format } = input;
 
     const failAddressing = (message: string) => ctx.fail('invalid_addressing', message);

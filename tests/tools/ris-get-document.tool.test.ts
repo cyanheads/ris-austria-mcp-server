@@ -665,6 +665,41 @@ describe('risGetDocument — a record’s document_url or eli as document_url (#
     expect(fetched.pathname).toMatch(/^\/Dokumente\/[^/]+\/[^/]+\/[^/]+\.html$/u);
   });
 
+  it.each([
+    ['a consolidated ELI', 'https://ris.bka.gv.at/eli/bgbl/i/1999/165/A2P4/NOR40212006'],
+    ['a gazette ELI', 'https://ogd.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103'],
+    [
+      'a web view',
+      'https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Vfgh&Dokumentnummer=JFR_20261007_26G00167_01',
+    ],
+    [
+      'a rendition URL',
+      'https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40212006/NOR40212006.html',
+    ],
+  ])(
+    'reads %s without the mark ending the sentence it was copied from (#147)',
+    async (_label, link) => {
+      serveRendition('<h2>§ 1</h2><p>Text des Dokuments</p>');
+      const bare = await runToolContract(risGetDocument, { document_url: link });
+      expect(bare.structuredContent).toMatchObject({ kind: 'full' });
+      for (const mark of ['.', ',', ';', ':', '!', '…', '. ']) {
+        const marked = await runToolContract(risGetDocument, { document_url: `${link}${mark}` });
+        expect(marked.structuredContent, mark).toEqual(bare.structuredContent);
+        expect(marked.content, mark).toEqual(bare.content);
+      }
+      expect(new Set(fetchDocumentContent.mock.calls.map(([url]) => url)).size).toBe(1);
+    },
+  );
+
+  it('takes a document number as given, its full stop included (#147)', async () => {
+    serveRendition('<p>Text des Dokuments</p>');
+    await runToolContract(risGetDocument, {
+      document_number: 'NOR40212006.',
+      application: 'BrKons',
+    });
+    expect(fetchDocumentContent.mock.calls[0]?.[0]).toContain('/NOR40212006./');
+  });
+
   it('reads a link for urls_only without fetching anything', async () => {
     const result = await runToolContract(risGetDocument, {
       document_url: 'https://ogd.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103',
