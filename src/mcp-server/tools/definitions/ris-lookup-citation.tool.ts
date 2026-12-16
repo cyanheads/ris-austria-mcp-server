@@ -22,9 +22,18 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 
-import { matchCaseNumber, searchedCaseNumber } from '@/services/ris/case-number.js';
+import {
+  type CaseNumberMatch,
+  matchCaseNumber,
+  type SheetlessNumber,
+  searchedCaseNumber,
+  withoutSheetNumbers,
+} from '@/services/ris/case-number.js';
+import { dropClosingMarks } from '@/services/ris/closing-marks.js';
 import { type DocumentLink, readDocumentLink } from '@/services/ris/document-link.js';
 import {
+  comparableLawName,
+  lawNameStanding,
   matchShortLawName,
   originalGazetteYear,
   readShortLawName,
@@ -245,7 +254,7 @@ const EC_TREATY: EuAct = { act: 'the Treaty establishing the European Community 
 
 /**
  * EU acts cited by an abbreviation RIS consolidated law does not hold, keyed by the abbreviation
- * as compared (`comparableAbbreviation`: case-insensitive, whitespace collapsed) — matched exactly,
+ * as compared (`comparableLawName`) — matched exactly,
  * so an Austrian abbreviation that only starts with "EU" ("EU-JZG") is never caught. Derived
  * 2026-10-24 from `norms_cited` across dsk, bvwg, vwgh, vfgh, and justiz (OGH headnotes): each
  * abbreviation returned found: false when looked up live with an Artikel, and each CELEX resolves
@@ -276,7 +285,7 @@ const EU_ACTS: ReadonlyMap<string, EuAct> = new Map([
 /** The EU legal orders an act number names ("2002/16/EG", "(EU) 2016/679"), as compared. */
 const EU_ORDER = '(?:eg|eu|ewg|egks|euratom)';
 /**
- * An EU act cited by its number, matched against the abbreviation as `comparableAbbreviation`
+ * An EU act cited by its number, matched against the abbreviation as `comparableLawName`
  * writes it: optionally one designator — VO, RL, E, Entscheidung, Beschluss, or one word ending
  * in "richtlinie" or "verordnung" ("Geldwäscherichtlinie"), optionally after an ordinal ("6. ")
  * and before "Kommission" or "Rat" — then the number, new-style ("2002/16/EG") or with the order
@@ -298,7 +307,7 @@ const NUMBERED_EU_ACT: EuAct = {};
 
 /** The EU act an abbreviation names, if it is one RIS does not consolidate. */
 function euActOf(abbreviation: string): EuAct | undefined {
-  const compared = comparableAbbreviation(abbreviation);
+  const compared = comparableLawName(abbreviation);
   return EU_ACTS.get(compared) ?? (EU_ACT_NUMBER.test(compared) ? NUMBERED_EU_ACT : undefined);
 }
 
@@ -355,14 +364,6 @@ function sectionMarker(sectionType: NormParse['sectionType']): string {
 }
 
 /**
- * A citation without the ";" ending it — every VwGH `norms_cited` entry of the 1990s and 2000s
- * ends in one ("AbgEO §53;"). Only the last character: a ";" elsewhere is left to the parse.
- */
-function dropTerminalSemicolon(citation: string): string {
-  return citation.endsWith(';') ? citation.slice(0, -1).trimEnd() : citation;
-}
-
-/**
  * What may follow an abbreviation-first section number: attached sub-provisions ("§6(1)",
  * "§7Abs2", "§4Abs.1"), then the end, a terminal "." or "," ("DSG §1.", "B-VG Art7,"), or
  * whitespace and sub-provisions, which are discarded. A compact capital still joins the number
@@ -398,12 +399,14 @@ function withCitedVersion(parse: NormParse | null, text: string): NormParse | nu
  * A law's name without the version it is cited in: everything before an "idF" clause, then
  * without a trailing "aF" / "nF" ("ABGB idF 2. ErwSchG" and "ABGB aF" are the ABGB). RIS files a
  * law under its name alone, so a title carrying the version matches nothing; the version searched
- * stays the one in force on the requested date.
+ * stays the one in force on the requested date. Nor is the mark that sets the law off from its
+ * provision or version part of the name ("AVG 1991, §42", as RIS's own `Normen` write it): it
+ * would hide the year from every reading of the name that looks for one.
  */
 function lawOf(name: string): string {
   const clause = VERSION_CLAUSE.exec(name);
-  const law = clause === null ? name : name.slice(0, clause.index).trimEnd();
-  return law.replace(OLD_OR_NEW_VERSION, '');
+  const law = dropClosingMarks(clause === null ? name : name.slice(0, clause.index));
+  return dropClosingMarks(law.replace(OLD_OR_NEW_VERSION, ''));
 }
 
 /** An Artikel numbered in Roman numerals ("ArtII", "Art. IX") — how an amending act is divided. */
@@ -579,21 +582,29 @@ function parseSectionOnly(s: string): SectionOnly | null {
 }
 
 /**
+ * A comma-joined entry as its first provision with the law, and each later one as written. The
+ * comma after a law alone sets its provision off ("AVG 1991, §42, §44") and joins nothing.
+ */
+function splitProvisions(entry: string): { readonly first: string; readonly later: string[] } {
+  const [first = '', second, ...rest] = entry.split(PROVISION_COMMA).map((part) => part.trim());
+  if (second === undefined) return { first, later: [] };
+  const lawAlone =
+    isBareLaw(lawOf(first)) && !SECTION_LEAD.test(first) && !PROVISION_AFTER_LAW.test(first);
+  return lawAlone
+    ? { first: `${first} ${second}`, later: rest }
+    : { first, later: [second, ...rest] };
+}
+
+/**
  * The first provision of an abbreviation-first comma-joined entry, the rest as `others`; marked
  * `versionCited` when any part of the entry names a version.
  */
 function parseJoined(s: string): NormParse | null {
-  const comma = PROVISION_COMMA.exec(s);
-  if (comma === null) return null;
-  const head = withCitedVersion(parseAbbreviationFirst(s.slice(0, comma.index)), s);
+  const { first, later } = splitProvisions(s);
+  if (later.length === 0) return null;
+  const head = withCitedVersion(parseAbbreviationFirst(first), s);
   if (head === null) return null;
-  const others = s
-    .slice(comma.index)
-    .split(PROVISION_COMMA)
-    .map((provision) => provision.trim())
-    .filter((provision) => provision !== '')
-    .map((provision) => `${head.abbreviation} ${provision}`);
-  return { ...head, others };
+  return { ...head, others: later.map((provision) => `${head.abbreviation} ${provision}`) };
 }
 
 /**
@@ -628,12 +639,8 @@ function parseChain(s: string): NormParse | null {
 
 /** The cites one later part of a ". "-joined entry names: each comma-joined provision, or itself. */
 function partCites(part: string): string[] {
-  const comma = PROVISION_COMMA.exec(part);
-  if (comma === null) return [part];
   const joined = parseJoined(part);
-  return joined === null
-    ? [part]
-    : [part.slice(0, comma.index).trimEnd(), ...(joined.others ?? [])];
+  return joined === null ? [part] : [splitProvisions(part).first, ...(joined.others ?? [])];
 }
 
 /**
@@ -1244,7 +1251,7 @@ type EcliParse =
  * caller text can make it backtrack.
  */
 function parseEcli(input: string): EcliParse | null {
-  if (!/^ECLI:/i.test(input)) return null;
+  if (!/^ECLI(?::|$)/i.test(input)) return null;
   const parts = input.split(':');
   const [, country, segment, year, identifier] = parts;
   if (
@@ -1586,24 +1593,85 @@ function pickRanked(hits: readonly RisHit[], rank: (hit: RisHit) => number): Ris
   return best;
 }
 
-/** An abbreviation as compared: case-insensitive, whitespace collapsed. */
-function comparableAbbreviation(value: string): string {
-  return value.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
 /**
  * How a label fits the cited section: `exact` with nothing in front ("§ 1"), `prefixed` when it
- * ends in it ("Art. 2 § 1"), `other` for another section — RIS answers § 2 with § 2a too — or no
- * label. A citation without a section fits every label.
+ * ends in it ("Art. 2 § 1"), `lettered` when it adds a letter to it ("§ 2a", with which RIS
+ * answers § 2 too), `other` for any other label or none. A citation without a section fits every
+ * label.
  */
-function sectionFit(label: string | undefined, parsed: NormParse): 'exact' | 'other' | 'prefixed' {
+function sectionFit(
+  label: string | undefined,
+  parsed: NormParse,
+): 'exact' | 'lettered' | 'other' | 'prefixed' {
   if (parsed.section === undefined) return 'exact';
   if (label === undefined) return 'other';
   const compact = label.replace(/\s+/g, '').toLowerCase();
   const section = parsed.section.toLowerCase();
   const markers = parsed.sectionType === 'Artikel' ? ['art.', 'art', 'artikel'] : ['§'];
-  if (markers.some((marker) => compact === `${marker}${section}`)) return 'exact';
-  return markers.some((marker) => compact.endsWith(`${marker}${section}`)) ? 'prefixed' : 'other';
+  const cited = markers.map((marker) => `${marker}${section}`);
+  if (cited.includes(compact)) return 'exact';
+  if (cited.some((section) => compact.endsWith(section))) return 'prefixed';
+  const unlettered = compact.replace(/[a-z]{1,2}$/, '');
+  return unlettered !== compact && cited.some((section) => unlettered.endsWith(section))
+    ? 'lettered'
+    : 'other';
+}
+
+/**
+ * A norm search's page, read for the cited provision (#144). `Titel` matches anywhere in a title
+ * and a section filter also finds the lettered sections behind it, so a federal hit can be another
+ * law ("PassG-DV" for "PassG") or another section ("§ 62a" for "§ 62"): those are never returned.
+ * A hit whose record leaves it open is a candidate, since most are right ("EmRegV-OW" for
+ * "EmRegV"), and so is every hit of state law, which files a law under a prefix or a title the
+ * cite omits ("Stmk. BauG").
+ */
+interface NormPage {
+  /** The hits that may be the cited provision, in RIS order. */
+  readonly candidates: readonly RisHit[];
+  /** Whether RIS holds the cited law, though not the section: no other title can find it. */
+  readonly lawFound: boolean;
+  /** What each law that is not the cited one is filed under, once each. */
+  readonly otherLaws: readonly string[];
+  /** The other sections, each with its law ("ApoG § 62a"), once each. */
+  readonly otherSections: readonly string[];
+  /** The sentence a page cut short adds; empty when every match was read. */
+  readonly unread: string;
+}
+
+/** Read a norm search's page; a search the request builder rejected (`null`) reads as empty. */
+function readNormPage(page: RisSearchResult | null, parsed: NormParse): NormPage {
+  const candidates: RisHit[] = [];
+  const otherLaws = new Set<string>();
+  const otherSections = new Set<string>();
+  let lawFound = false;
+  for (const hit of page?.hits ?? []) {
+    const { metadata } = hit;
+    if (metadata.controller !== 'Bundesrecht') {
+      candidates.push(hit);
+      continue;
+    }
+    const standing = lawNameStanding(parsed.abbreviation, metadata);
+    if (standing === 'other-act') otherLaws.add(filedAs(hit));
+    else if (sectionFit(metadata.sectionLabel, parsed) === 'lettered') {
+      otherSections.add(`${filedAs(hit)} ${metadata.sectionLabel}`);
+      lawFound ||= standing === 'whole';
+    } else candidates.push(hit);
+  }
+  return {
+    candidates,
+    lawFound,
+    otherLaws: [...otherLaws],
+    otherSections: [...otherSections],
+    unread: page === null ? '' : unreadMatchesPhrase(page),
+  };
+}
+
+/** What RIS files a consolidated law under: its abbreviation, or its title when it has none. */
+function filedAs({ documentNumber, metadata }: RisHit): string {
+  if (metadata.controller !== 'Bundesrecht' && metadata.controller !== 'Landesrecht') {
+    return documentNumber;
+  }
+  return (metadata.abbreviation ?? metadata.shortTitle ?? documentNumber).trim();
 }
 
 /**
@@ -1621,7 +1689,7 @@ function sectionFit(label: string | undefined, parsed: NormParse): 'exact' | 'ot
  * omits ("Stmk. BauG").
  */
 function normRank(parsed: NormParse): (hit: RisHit) => number {
-  const cited = comparableAbbreviation(parsed.abbreviation);
+  const cited = comparableLawName(parsed.abbreviation);
   const dated = splitTrailingYear(cited);
   const unranked = 6;
   return ({ metadata }) => {
@@ -1629,7 +1697,7 @@ function normRank(parsed: NormParse): (hit: RisHit) => number {
       return unranked;
     }
     if (metadata.abbreviation === undefined) return unranked;
-    const abbreviation = comparableAbbreviation(metadata.abbreviation);
+    const abbreviation = comparableLawName(metadata.abbreviation);
     const tier =
       abbreviation === cited
         ? 0
@@ -1670,7 +1738,7 @@ function isYearlessMatch(hit: RisHit, cite: { base: string; year: number }): boo
   const { metadata } = hit;
   if (metadata.controller !== 'Bundesrecht' && metadata.controller !== 'Landesrecht') return false;
   if (metadata.abbreviation === undefined) return false;
-  if (comparableAbbreviation(metadata.abbreviation) !== comparableAbbreviation(cite.base)) {
+  if (comparableLawName(metadata.abbreviation) !== comparableLawName(cite.base)) {
     return false;
   }
   const original = originalGazetteYear(metadata.originalGazetteNumber);
@@ -1694,7 +1762,10 @@ function pickShortLaw(
     const { metadata } = hit;
     if (metadata.controller !== 'Bundesrecht' && metadata.controller !== 'Landesrecht') continue;
     const fit = sectionFit(metadata.sectionLabel, parsed);
-    const match = fit === 'other' ? undefined : matchShortLawName(name, metadata, asOf, state);
+    const match =
+      fit === 'exact' || fit === 'prefixed'
+        ? matchShortLawName(name, metadata, asOf, state)
+        : undefined;
     if (match === undefined) continue;
     const rank = match.yearRank * 2 + (fit === 'exact' ? 0 : 1);
     if (best === undefined || rank < best.rank) best = { hit, rank, readAs: match.readAs };
@@ -1715,19 +1786,26 @@ function decisionTextRank({ metadata }: RisHit): number {
  * never picked: RIS also returns decisions sharing one word with the cite ("W221", a BVwG
  * chamber), and the whole court for a cite it cannot read.
  */
-function caseNumberRank(match: ReturnType<typeof matchCaseNumber>): (hit: RisHit) => number {
+function caseNumberRank(match: CaseNumberPage['match']): (hit: RisHit) => number {
   return (hit) => match(hit)?.rank ?? Number.POSITIVE_INFINITY;
 }
 
 /**
  * Rank a case-law hit against a cited ECLI: the decision text carrying it (0), then a Rechtssatz
  * carrying it (1) — VfGH and LVwG Rechtssätze carry their decision's ECLI. A hit whose own ECLI
- * differs is never picked: a full-text search also matches a decision that quotes the cite.
+ * differs is never picked: a full-text search also matches a decision that quotes the cite. A
+ * closing full stop is no difference, since some LVwG, PVAB, and DSB records store one and RIS
+ * finds them by the ECLI without it (#147).
  */
 function ecliRank(cited: string): (hit: RisHit) => number {
-  const upper = cited.toUpperCase();
+  const comparable = (ecli: string) => dropClosingMarks(ecli).toUpperCase();
+  const wanted = comparable(cited);
   return ({ metadata }) => {
-    if (metadata.controller !== 'Judikatur' || metadata.ecli?.toUpperCase() !== upper) {
+    if (
+      metadata.controller !== 'Judikatur' ||
+      metadata.ecli === undefined ||
+      comparable(metadata.ecli) !== wanted
+    ) {
       return Number.POSITIVE_INFINITY;
     }
     return metadata.decisionDocumentType === 'Text' ? 0 : 1;
@@ -1937,11 +2015,15 @@ function vwghKindMismatchGuidance(
  * After a spelled-out search (#141) the guidance says what that search read and both recipes take
  * either form of the name: RIS files a repealed law under its full title ("TelekommunikationsG
  * 2003") or, when the cite was its abbreviation all along, under the cited one ("BVergG 2006").
+ *
+ * `passedOver` are the pages that held only other laws or sections (#144): the guidance names
+ * them, since one of them can be what the caller meant.
  */
 function normGuidance(
   parsed: NormParse,
   date: string,
   stateHint: RisStateCode | undefined,
+  passedOver: readonly NormPage[],
   spelledOut?: SpelledOutMiss,
 ): string {
   const { abbreviation, section, sectionType } = parsed;
@@ -1950,6 +2032,14 @@ function normGuidance(
     section !== undefined
       ? `No document for ${abbreviation} ${sectionMarker(sectionType)} ${section} in force on ${date}.`
       : `No document for ${abbreviation} in force on ${date}.`;
+  const others = otherMatches(
+    new Set(passedOver.flatMap(({ otherLaws }) => otherLaws)),
+    new Set(passedOver.flatMap(({ otherSections }) => otherSections)),
+  );
+  const matched =
+    others === undefined
+      ? ''
+      : ` RIS matched ${others}, not the ${section === undefined ? 'law' : 'provision'} cited.${passedOver.map(({ unread }) => unread).join('')}`;
   let alsoSearched = '';
   let title = abbreviation;
   let wildcard = `${abbreviation}*`;
@@ -1968,7 +2058,48 @@ function normGuidance(
       : `retry ris_search_legislation with title: '${title}'${scope}, include_all_versions: true.`;
   const stateNote =
     state === undefined ? ' State law resolves only with an explicit state hint.' : '';
-  return `${head}${alsoSearched} If the provision existed at another time, ${retry} If the abbreviation is uncertain, search ris_search_legislation title: '${wildcard}'${scope}.${stateNote}`;
+  return `${head}${matched}${alsoSearched} If the provision existed at another time, ${retry} If the abbreviation is uncertain, search ris_search_legislation title: '${wildcard}'${scope}.${stateNote}`;
+}
+
+/**
+ * What a norm search matched in place of the cited provision, as a clause ("another law
+ * (PassG-DV)"); undefined when it matched neither another law nor another section.
+ */
+function otherMatches(
+  otherLaws: Iterable<string>,
+  otherSections: Iterable<string>,
+): string | undefined {
+  const named = (one: string, many: string, names: readonly string[]) =>
+    names.length === 0 ? [] : [`${names.length === 1 ? one : many} (${joinCites(names)})`];
+  const parts = [
+    ...named('another law', 'other laws', [...otherLaws]),
+    ...named('another section', 'other sections', [...otherSections]),
+  ];
+  return parts.length === 0 ? undefined : parts.join(' and ');
+}
+
+/** What a title search that resolved nothing matched, as a clause: "nothing" for an empty page. */
+function matchedClause({ otherLaws, otherSections }: NormPage): string {
+  return `matched ${otherMatches(otherLaws, otherSections) ?? 'nothing'}`;
+}
+
+/**
+ * The sentence naming what RIS files a federal law under when its record carries the cited name
+ * only in part ("GVG-B 2005" for "GVG") or not at all: the likeliest law, which the record does
+ * not confirm. Empty when the name stands whole in its abbreviation or title, when the cite gives
+ * that abbreviation beside the name ("Führerscheingesetz (FSG)"), and for state law.
+ */
+function filedAsPhrase(hit: RisHit, { abbreviation }: NormParse): string {
+  const { metadata } = hit;
+  if (
+    metadata.controller !== 'Bundesrecht' ||
+    lawNameStanding(abbreviation, metadata) === 'whole' ||
+    (metadata.abbreviation !== undefined &&
+      lawNameStanding(metadata.abbreviation, { shortTitle: abbreviation }) === 'whole')
+  ) {
+    return '';
+  }
+  return ` RIS files the law returned under "${filedAs(hit)}", not "${abbreviation}": check that it is the law cited.`;
 }
 
 /** A spelled-out search that found no document, with the page it compared. */
@@ -2254,8 +2385,91 @@ function gazetteAmbiguityGuidance(number: string, parts: readonly string[]): str
   return `BGBl. Nr. ${number} names more than one gazette entry — number "${number}" matched ${joinCites(cites)}. From 1997 the federal gazette runs three parts that reuse numbers (I laws, II ordinances, III treaties), so the part is what picks one — retry with it, e.g. '${cites[0]}'. All matches: ris_search_gazette number: "${number}".`;
 }
 
-function caseGuidance(gz: string, candidates: readonly RisCourtCode[]): string {
-  return `No decision for '${gz}' in ${candidates.map(courtApplication).join(', ')}. Pass court explicitly if known — Geschäftszahl format examples per court: ris_list_reference topic courts. Note Justiz carries selected decisions only. Keyword fallback: ris_search_case_law with query.`;
+/**
+ * Guidance for a case number no searched decision carries. `retry` is the second search, without
+ * the sheet number, when one ran: the number it searched, or its failure as a sentence.
+ */
+function caseGuidance(gz: string, candidates: readonly RisCourtCode[], retry = '.'): string {
+  return `No decision for '${gz}' in ${candidates.map(courtApplication).join(', ')}${retry} Pass court explicitly if known — Geschäftszahl format examples per court: ris_list_reference topic courts. Note Justiz carries selected decisions only. Keyword fallback: ris_search_case_law with query.`;
+}
+
+/** The sheet numbers left off a case number, named: `the sheet number "-5"`. */
+function sheetNumberPhrase(sheets: readonly string[]): string {
+  return `the sheet number${sheets.length === 1 ? '' : 's'} ${joinCites(sheets.map((sheet) => `"${sheet}"`))}`;
+}
+
+/** The sentence an answer read without a cited sheet number gains, and what that leaves open. */
+function sheetlessPhrase(asWritten: string, sheets: readonly string[]): string {
+  if (sheets.length === 0) return '';
+  const [verb, unchecked] = sheets.length === 1 ? ['was', 'It was'] : ['were', 'They were'];
+  return ` No decision was found under "${asWritten}", so ${sheetNumberPhrase(sheets)} ${verb} left off. ${unchecked} not checked: several decisions can share one case number.`;
+}
+
+/** A case-number search that found decisions carrying the number. */
+interface CaseNumberPage {
+  /** The hits that carry the number; RIS also answers with decisions that share a word of it. */
+  readonly carried: readonly RisHit[];
+  /** The number as searched. */
+  readonly caseNumber: string;
+  readonly court: RisCourtCode;
+  readonly match: (hit: RisHit) => CaseNumberMatch | undefined;
+  readonly result: RisSearchResult;
+  /** The sheet numbers left off the cite for this search; empty when it ran as written. */
+  readonly sheets: readonly string[];
+}
+
+/**
+ * Find the decisions that carry a cited number: every candidate court searched for it as written,
+ * then, since some courts store a sheet number and most do not (#145), every one without the sheet
+ * numbers it carries. The string returned in their place is the miss's guidance. The second round
+ * only corrects a miss, so RIS failing it leaves the miss standing with the failure named. A
+ * search the request builder rejected (`null`) is not retried.
+ */
+async function findCaseNumber(
+  caseNumber: string,
+  candidates: readonly RisCourtCode[],
+  search: (court: RisCourtCode, caseNumber: string) => Promise<RisSearchResult | null>,
+  signal: AbortSignal,
+): Promise<CaseNumberPage | string> {
+  const pageOf = (
+    result: RisSearchResult | null,
+    court: RisCourtCode,
+    { number, sheets }: SheetlessNumber,
+  ): CaseNumberPage | undefined => {
+    const match = matchCaseNumber(number);
+    const carried = result?.hits.filter((hit) => match(hit) !== undefined) ?? [];
+    return result === null || carried.length === 0
+      ? undefined
+      : { carried, caseNumber: number, court, match, result, sheets };
+  };
+
+  const retries: { readonly court: RisCourtCode; readonly sheetless: SheetlessNumber }[] = [];
+  for (const court of candidates) {
+    const stored = storedCaseNumber(court, caseNumber);
+    const result = await search(court, stored);
+    const page = pageOf(result, court, { number: stored, sheets: [] });
+    if (page !== undefined) return page;
+    const sheetless = result === null ? undefined : withoutSheetNumbers(stored);
+    if (sheetless !== undefined) retries.push({ court, sheetless });
+  }
+  const [first] = retries;
+  if (first === undefined) return caseGuidance(caseNumber, candidates);
+  const { number, sheets } = first.sheetless;
+  try {
+    for (const { court, sheetless } of retries) {
+      const page = pageOf(await search(court, sheetless.number), court, sheetless);
+      if (page !== undefined) return page;
+    }
+  } catch (err: unknown) {
+    if (!isRisFailure(err, signal)) throw err;
+    const second = `The second search, for "${number}" without ${sheetNumberPhrase(sheets)},`;
+    return caseGuidance(caseNumber, candidates, `.${failurePhrase(second, err)}`);
+  }
+  return caseGuidance(
+    caseNumber,
+    candidates,
+    `, nor for '${number}' without ${sheetNumberPhrase(sheets)}.`,
+  );
 }
 
 /**
@@ -2388,17 +2602,40 @@ function collectionFallbackAmbiguityGuidance(
 }
 
 /**
- * The sentence a miss gains when RIS failed the second search, which might have found the cite;
- * `error` is its `Timeout` or `ServiceUnavailable` failure.
+ * Why RIS failed a search, per error code: out of the lookup's one budget, unavailable, or an HTTP
+ * status refusing it. A code missing here is this server's own failure, or a cancellation.
  */
-function fallbackFailurePhrase(fallback: CollectionFallback, error: McpError): string {
-  const search = ` The second search for the other shapes VwGH stores old cites in, Sammlungsnummer "${fallback.filter}" decided ${fallback.from} to ${fallback.to}, failed`;
-  if (isUnretryableUpstream(error)) {
-    return `${search} — RIS answers it the same way every time — so retrying will not help.`;
-  }
-  const why =
-    error.code === JsonRpcErrorCode.Timeout ? 'RIS did not answer in time' : 'RIS was unavailable';
-  return `${search} — ${why} — so retry the same citation shortly.`;
+const RIS_FAILURES: ReadonlyMap<JsonRpcErrorCode, string> = new Map([
+  [JsonRpcErrorCode.Timeout, 'RIS did not answer in time'],
+  [JsonRpcErrorCode.ServiceUnavailable, 'RIS was unavailable'],
+  [JsonRpcErrorCode.RateLimited, 'RIS was limiting requests'],
+  ...[
+    JsonRpcErrorCode.Conflict,
+    JsonRpcErrorCode.Forbidden,
+    JsonRpcErrorCode.InvalidParams,
+    JsonRpcErrorCode.InvalidRequest,
+    JsonRpcErrorCode.NotFound,
+    JsonRpcErrorCode.Unauthorized,
+  ].map((code) => [code, 'RIS refused it'] as const),
+]);
+
+/**
+ * True when RIS failed a search that only corrects a miss, so the miss stands with the failure
+ * named rather than failing a lookup that already has an answer. False once the caller cancelled,
+ * whose cancellation stays one.
+ */
+function isRisFailure(err: unknown, signal: AbortSignal): err is McpError {
+  return !signal.aborted && err instanceof McpError && RIS_FAILURES.has(err.code);
+}
+
+/**
+ * The sentence a miss gains when RIS failed a second search (`search`, the sentence's subject),
+ * which might have found the cite; `error` is its {@link isRisFailure} failure.
+ */
+function failurePhrase(search: string, error: McpError): string {
+  return isUnretryableUpstream(error)
+    ? ` ${search} failed — RIS answers it the same way every time — so retrying will not help.`
+    : ` ${search} failed — ${RIS_FAILURES.get(error.code)} — so retry the same citation shortly.`;
 }
 
 /**
@@ -2726,7 +2963,7 @@ function todayInAustria(): string {
 export const risLookupCitation = tool('ris_lookup_citation', {
   title: 'Resolve Austrian Legal Citation',
   description:
-    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG"), abbreviation-first ("DSG §1", "EMRK Art8", the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24", or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions (Abs, Z, lit, "(1)"), the version a law is cited in ("ABGB idF 2. ErwSchG §254", "ABGB aF §140"), and a terminal ";" dropped, and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law, or a Bundesland with a state hint, as in force today or on in_force_as_of, while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search; a gazette citation ("BGBl. I Nr. 165/1999", year-first "BGBl I 2018/24", year-before-Nr. "BGBl. I 1999 Nr. 165" / "RGBl. 1916 Nr. 427", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a VwGH Geschäftszahl may carry a trailing E or B decision kind (optional VS) plus German or numeric date ("2006/08/0319 E 19. Dezember 2007", "Ra 2021/03/0328 E VS 27. Juni 2022 RS 3", "Ra 2023/21/0101 B 09.02.2026") — impossible calendar dates return found: false offline without a search, while valid dates search the bare Geschäftszahl in one request and filter by decision_date and E/B kind (Erkenntnis/ErkenntnisVS, Beschluss/BeschlussVS) before ranking or RS-ordinal selection, returning found: false naming RIS’s actual date(s) and kind(s) on mismatch — and/or a trailing Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7", "Ra 2022/08/0132, Rechtssatz 3") that resolves to that decision’s headnote whose rechtssatz_ordinal it names, not the one whose ECLI ends in that number (a separate sequence), or a paragraph number ("Ra 2022/04/0049, Rz 31", "Rn 99") that is not searched, the decision text resolving; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a law name the courts shorten that still matches nothing ("PrivatstiftungsG §17", "NotariatsO", "SchwerarbeitsV") is searched once more under its full title (Privatstiftungsgesetz), taking only the cited provision of the law that title or, in state law, that abbreviation names, its year agreeing with a cited one, and a state marker before or after the name ("Krnt JagdG 2000", "RaumOG Tir") makes that search one of the named state’s law; a case number resolves only to a document that carries it — the decision text, then a Rechtssatz that decision leads, then one that lists it — in any letter case and with or without the spaces around its letters ("4 Ob 28/01y"; RIS finds nothing for a space beside a dash), with a trailing "ua" or "u.a." set aside, a number cited without its register word ("2026/03/0027" for Ra 2026/03/0027) matching behind one stored as cited, and a cite joining several numbers ("V56/2024, G99/2024") needing all of them, while a case number without a digit or a law name without a Latin letter returns found: false without a search; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
+    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. A mark closing the sentence a citation was copied from ("§ 6 DSG.", "RS0022961;") is dropped. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG"), abbreviation-first ("DSG §1", "EMRK Art8", the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24", or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions (Abs, Z, lit, "(1)") and the version a law is cited in ("ABGB idF 2. ErwSchG §254", "ABGB aF §140") dropped, and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law, or a Bundesland with a state hint, as in force today or on in_force_as_of, while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search; a gazette citation ("BGBl. I Nr. 165/1999", year-first "BGBl I 2018/24", year-before-Nr. "BGBl. I 1999 Nr. 165" / "RGBl. 1916 Nr. 427", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a VwGH Geschäftszahl may carry a trailing E or B decision kind (optional VS) plus German or numeric date ("2006/08/0319 E 19. Dezember 2007", "Ra 2021/03/0328 E VS 27. Juni 2022 RS 3", "Ra 2023/21/0101 B 09.02.2026") — impossible calendar dates return found: false offline without a search, while valid dates search the bare Geschäftszahl in one request and filter by decision_date and E/B kind (Erkenntnis/ErkenntnisVS, Beschluss/BeschlussVS) before ranking or RS-ordinal selection, returning found: false naming RIS’s actual date(s) and kind(s) on mismatch — and/or a trailing Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7", "Ra 2022/08/0132, Rechtssatz 3") that resolves to that decision’s headnote whose rechtssatz_ordinal it names, not the one whose ECLI ends in that number (a separate sequence), or a paragraph number ("Ra 2022/04/0049, Rz 31", "Rn 99") that is not searched, the decision text resolving; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a law name the courts shorten that still matches nothing ("PrivatstiftungsG §17", "NotariatsO", "SchwerarbeitsV") is searched once more under its full title (Privatstiftungsgesetz), taking only the cited provision of the law that title or, in state law, that abbreviation names, its year agreeing with a cited one, and a state marker before or after the name ("Krnt JagdG 2000", "RaumOG Tir") makes that search one of the named state’s law; a federal hit whose record names another act ("PassG-DV" for "PassG §14") or a lettered section beside the cited one ("§ 62a" for "ApoG §62") is never returned — past another law the two searches above still run — and a miss names what RIS matched, while a looser federal match is returned with the name RIS files it under in resolution_note ("GVG-B 2005" for "GVG"); a case number resolves only to a document that carries it — the decision text, then a Rechtssatz that decision leads, then one that lists it — in any letter case and with or without the spaces around its letters ("4 Ob 28/01y"; RIS finds nothing for a space beside a dash), with a trailing "ua" or "u.a." set aside, a number cited without its register word ("2026/03/0027" for Ra 2026/03/0027) matching behind one stored as cited, and a cite joining several numbers ("V56/2024, G99/2024") needing all of them, and when no decision carries the number as written, the sheet number after it ("Ra 2026/03/0027-5", "W221 1436056-1/5E") is left off for one more search per court, unchecked and named in resolution_note, while a case number without a digit or a law name without a Latin letter returns found: false without a search; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     citation: z
@@ -2785,16 +3022,16 @@ export const risLookupCitation = tool('ris_lookup_citation', {
 
   async handler(input, ctx): Promise<LookupResult> {
     /*
-     * Under kind auto or norm, a terminal ";" is dropped and a leading CELEX is stripped before
-     * classification and kept; a forced case-number, gazette, or collection route takes the
-     * citation as given. An EU case-law CELEX names a court decision, not an act, and is
+     * Every route reads the citation without the marks closing it: the full stop of the sentence
+     * it was copied from (#147), or the ";" ending the VwGH's `norms_cited` entries of the 1990s
+     * and 2000s ("AbgEO §53;"). Under kind auto or norm, a leading CELEX is stripped before
+     * classification and kept. An EU case-law CELEX names a court decision, not an act, and is
      * answered here. A post-Lisbon TFEU/TEU CELEX leaves the rest to resolve as usual, since RIS
      * consolidates both treaties; any other names an EU act RIS does not hold, so the cite is an
      * EU miss carrying that CELEX.
      */
     const readsNorm = input.kind === 'auto' || input.kind === 'norm';
-    const given = input.citation.replace(LINE_BREAKS, ' ').trim();
-    const raw = readsNorm ? dropTerminalSemicolon(given) : given;
+    const raw = dropClosingMarks(input.citation.replace(LINE_BREAKS, ' ').trim());
     const lead = readsNorm ? splitLeadingCelex(raw) : null;
     if (lead?.celex.startsWith(CASE_LAW_SECTOR)) {
       return {
@@ -2848,12 +3085,12 @@ export const risLookupCitation = tool('ris_lookup_citation', {
      * An ELI on an RIS host names one document, so under kind auto it is read before the
      * citation is classified (#110): its path carries gazette-shaped segments
      * ("/eli/bgbl/1974/60/P75/NOR12029618") the gazette classifier would take for a cite. It is
-     * read from the citation as given, which the URL parser trims itself, or as the https link
-     * when it was copied without its scheme. A refused path that spells a gazette cite is
+     * read from the citation with its line breaks, which the URL parser drops itself, or as the
+     * https link when it was copied without its scheme. A refused path that spells a gazette cite is
      * classified as that cite, as before; a forced kind parses the link as a citation, and a
      * Dokument.wxe web view, which is no ELI, is classified as before.
      */
-    const eli = input.kind === 'auto' ? readEliCitation(input.citation) : null;
+    const eli = input.kind === 'auto' ? readEliCitation(dropClosingMarks(input.citation)) : null;
     if (eli !== null && 'error' in eli) {
       return { found: false, kind: 'unknown', guidance: eliLinkGuidance(eli.error) };
     }
@@ -2964,11 +3201,6 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             guidance: missed ?? collectionGuidance(parsed),
           };
         }
-        /*
-         * The second search only corrects a miss, so RIS failing it — unavailable, or out of the
-         * lookup's one budget — leaves the first search's answer standing with the failure named,
-         * rather than failing a lookup that already has one. A caller cancellation stays one.
-         */
         let second: RisSearchResult | null;
         try {
           second = await runSearch(() =>
@@ -2985,15 +3217,11 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             ),
           );
         } catch (err: unknown) {
-          if (
-            ctx.signal.aborted ||
-            !(err instanceof McpError) ||
-            (err.code !== JsonRpcErrorCode.Timeout &&
-              err.code !== JsonRpcErrorCode.ServiceUnavailable)
-          ) {
-            throw err;
-          }
-          const failure = fallbackFailurePhrase(fallback, err);
+          if (!isRisFailure(err, ctx.signal)) throw err;
+          const failure = failurePhrase(
+            `The second search for the other shapes VwGH stores old cites in, Sammlungsnummer "${fallback.filter}" decided ${fallback.from} to ${fallback.to},`,
+            err,
+          );
           return {
             found: false,
             kind: 'collection_number',
@@ -3134,43 +3362,59 @@ export const risLookupCitation = tool('ris_lookup_citation', {
         ...(stateHint !== undefined && { state: stateHint }),
       };
       let result = await runSearch(() => getRisService().searchLegislation(params, ctx, budget));
-      let hit = result ? pickRanked(result.hits, normRank(parsed)) : undefined;
+      const firstPage = readNormPage(result, parsed);
+      let hit = pickRanked(firstPage.candidates, normRank(parsed));
       // The search that resolved the cite, and what it searched in place of the title cited.
       let search = params;
       let retitledPhrase = '';
       /*
-       * A cite ending in a year RIS's title omits ("VwGVG 2014") matches nothing, so it is
-       * searched once more without the year, taking only a hit that is the cited law (#80). A
-       * search the request builder rejected (`null`) is not retried.
+       * The pages that held no candidate. Another title is searched only after one, and only
+       * while RIS has not shown the cited law itself without the section: a search the request
+       * builder rejected (`null`) is not retried.
        */
-      let lastPage = result;
-      const yearless = result?.hits.length === 0 ? yearlessCite(parsed, asOf) : undefined;
+      const passedOver: NormPage[] = [];
+      const searchOn = (page: RisSearchResult | null, read: NormPage) => {
+        if (page === null || read.candidates.length > 0) return false;
+        passedOver.push(read);
+        return !read.lawFound;
+      };
+      /*
+       * A cite ending in a year RIS's title omits ("VwGVG 2014") matches nothing, or only other
+       * laws, so it is searched once more without the year, taking only a hit that is the cited
+       * law (#80).
+       */
+      let unresolved = searchOn(result, firstPage);
+      const yearless = unresolved ? yearlessCite(parsed, asOf) : undefined;
+      let searchedClause = `Title "${parsed.abbreviation}" ${matchedClause(firstPage)}`;
       if (yearless !== undefined) {
+        const yearlessParse = { ...parsed, abbreviation: yearless.base };
         const yearlessSearch = { ...params, title: yearless.base };
         const retried = await runSearch(() =>
           getRisService().searchLegislation(yearlessSearch, ctx, budget),
         );
-        lastPage = retried;
+        const retriedPage = readNormPage(retried, yearlessParse);
+        unresolved = searchOn(retried, retriedPage);
         const retriedHit = pickRanked(
-          retried?.hits.filter((candidate) => isYearlessMatch(candidate, yearless)) ?? [],
-          normRank({ ...parsed, abbreviation: yearless.base }),
+          retriedPage.candidates.filter((candidate) => isYearlessMatch(candidate, yearless)),
+          normRank(yearlessParse),
         );
         if (retried !== null && retriedHit !== undefined) {
           result = retried;
           hit = retriedHit;
           search = yearlessSearch;
-          retitledPhrase = ` Title "${parsed.abbreviation}" matched nothing, so the year was dropped.`;
+          retitledPhrase = ` ${searchedClause}, so the year was dropped.`;
+        } else if (retriedPage.otherLaws.length + retriedPage.otherSections.length > 0) {
+          searchedClause += ` and "${yearless.base}" ${matchedClause(retriedPage)}`;
         }
       }
       /*
        * Nor does a name the courts shorten ("PrivatstiftungsG §17"): RIS files the law under its
-       * full title, so a name no search above matched is searched once more spelled out, taking
-       * only a hit that is the cited law and provision (#141). A state marker on the name ("Krnt
-       * JagdG 2000") selects that state's law over the hint, and since some states file a law
-       * under its short form, a state search takes either.
+       * full title, so a name no search above found the law by is searched once more spelled out,
+       * taking only a hit that is the cited law and provision (#141). A state marker on the name
+       * ("Krnt JagdG 2000") selects that state's law over the hint, and since some states file a
+       * law under its short form, a state search takes either.
        */
-      const shortName =
-        lastPage?.hits.length === 0 ? readShortLawName(parsed.abbreviation) : undefined;
+      const shortName = unresolved ? readShortLawName(parsed.abbreviation) : undefined;
       let spelledOut: SpelledOutMiss | undefined;
       if (shortName !== undefined) {
         const state = shortName.state ?? stateHint;
@@ -3191,8 +3435,9 @@ export const risLookupCitation = tool('ris_lookup_citation', {
           result = page;
           hit = picked.hit;
           search = spelledSearch;
-          retitledPhrase = ` Title "${parsed.abbreviation}" matched nothing, so it was read as "${picked.readAs}"${markerPhrase(shortName, stateHint)}`;
+          retitledPhrase = ` ${searchedClause}, so it was read as "${picked.readAs}"${markerPhrase(shortName, stateHint)}`;
         } else if (page !== null) {
+          searchOn(page, readNormPage(page, { ...parsed, abbreviation: shortName.full }));
           spelledOut = { name: shortName, page };
         }
       }
@@ -3200,10 +3445,12 @@ export const risLookupCitation = tool('ris_lookup_citation', {
         return {
           found: false,
           kind: 'norm',
-          guidance: `${normGuidance(parsed, asOf, stateHint, spelledOut)}${othersPhrase(parsed.others)}`,
+          guidance: `${normGuidance(parsed, asOf, stateHint, passedOver, spelledOut)}${othersPhrase(parsed.others)}`,
         };
       }
       const alternatives = matchesBeyondFirst(result.total);
+      // A retry takes only the cited law, under the title its note names.
+      const lawPhrase = search === params ? filedAsPhrase(hit, parsed) : '';
       const sectionPhrase =
         parsed.section !== undefined
           ? `, ${sectionMarker(parsed.sectionType)} ${parsed.section}`
@@ -3233,7 +3480,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
         found: true,
         kind: 'norm',
         record: toLegislationRecord(hit, search.application),
-        resolution_note: `Resolved via ris_search_legislation (${search.application}) — title "${search.title}"${sectionPhrase}, in force ${asOf}.${retitledPhrase}${versionPhrase}${othersPhrase(parsed.others)}${alternativesRecipe(alternatives, 'ris_search_legislation', recipe)}`,
+        resolution_note: `Resolved via ris_search_legislation (${search.application}) — title "${search.title}"${sectionPhrase}, in force ${asOf}.${retitledPhrase}${versionPhrase}${othersPhrase(parsed.others)}${lawPhrase}${alternativesRecipe(alternatives, 'ris_search_legislation', recipe)}`,
         ...(alternatives !== undefined && { alternatives_count: alternatives }),
       };
     }
@@ -3448,48 +3695,52 @@ export const risLookupCitation = tool('ris_lookup_citation', {
       tail?.kind === 'paragraph'
         ? ` The paragraph number ${tail.paragraph} was not searched: it points inside the decision text, not to a document of its own.`
         : '';
+    const page = await findCaseNumber(
+      caseNumber,
+      candidates,
+      (court, number) =>
+        runSearch(() =>
+          getRisService().searchCaseLaw(
+            { caseNumber: number, court, pageSize: RANKED_PAGE_SIZE },
+            ctx,
+            budget,
+          ),
+        ),
+      ctx.signal,
+    );
+    if (typeof page === 'string') return { found: false, kind: 'case_number', guidance: page };
+    const { carried, match, result } = page;
+    const application = courtApplication(page.court);
+    const sheetNote = sheetlessPhrase(caseNumber, page.sheets);
     if (tail?.kind === 'ordinal' || decisionDate !== undefined) {
       /*
-       * Search the bare Geschäftszahl in one request (no upstream date filter). When a date and
+       * The bare Geschäftszahl is searched (no upstream date filter). When a date and
        * `E`/`B` kind were cited, narrow candidates by `decision_date` and `decision_kind` before
        * ranking or RS-ordinal selection so multi-decision Geschäftszahlen (`Ro 2019/22/0010`)
        * resolve the cited decision and headnote. For an ordinal, pick the Rechtssatz the decision
        * leads whose `Rechtssatznummer` is the ordinal (the ECLI runs a separate sequence and Vwgh
        * ignores a Rechtssatznummer parameter), returning one document with no alternatives_count.
        */
-      const result = await runSearch(() =>
-        getRisService().searchCaseLaw(
-          { caseNumber, court: 'vwgh', pageSize: RANKED_PAGE_SIZE },
-          ctx,
-          budget,
-        ),
-      );
-      const match = matchCaseNumber(caseNumber);
-      const pool = result?.hits.filter((hit) => match(hit) !== undefined) ?? [];
-      if (result === null || pool.length === 0) {
-        return {
-          found: false,
-          kind: 'case_number',
-          guidance: caseGuidance(caseNumber, candidates),
-        };
-      }
-      let eligible = pool;
+      const miss = (guidance: string): LookupResult => ({
+        found: false,
+        kind: 'case_number',
+        guidance: `${guidance}${sheetNote}`,
+      });
+      let eligible = carried;
       if (decisionDate !== undefined) {
-        const dateMatched = pool.filter(
+        const dateMatched = carried.filter(
           (hit) =>
             hit.metadata.controller === 'Judikatur' &&
             hit.metadata.decisionDate === decisionDate.date,
         );
         if (dateMatched.length === 0) {
-          return {
-            found: false,
-            kind: 'case_number',
-            guidance: vwghDateMismatchGuidance(
-              caseNumber,
+          return miss(
+            vwghDateMismatchGuidance(
+              page.caseNumber,
               decisionDate.date,
-              distinctVwghDecisions(pool),
+              distinctVwghDecisions(carried),
             ),
-          };
+          );
         }
         eligible = dateMatched.filter(
           (hit) =>
@@ -3497,19 +3748,16 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             matchesVwghKind(decisionDate.kind, hit.metadata.decisionKind),
         );
         if (eligible.length === 0) {
-          return {
-            found: false,
-            kind: 'case_number',
-            guidance: vwghKindMismatchGuidance(
-              caseNumber,
+          return miss(
+            vwghKindMismatchGuidance(
+              page.caseNumber,
               decisionDate.kind,
               decisionDate.date,
               distinctVwghKinds(dateMatched),
             ),
-          };
+          );
         }
       }
-      const application = courtApplication('vwgh');
       const decisionPhrase =
         decisionDate === undefined
           ? ''
@@ -3533,38 +3781,30 @@ export const risLookupCitation = tool('ris_lookup_citation', {
         const wanted = Number(tail.ordinal);
         const picked = headnotes.find(({ ordinal }) => Number(ordinal) === wanted);
         if (picked === undefined) {
-          return {
-            found: false,
-            kind: 'case_number',
-            guidance: ordinalGuidance(
-              caseNumber,
+          return miss(
+            ordinalGuidance(
+              page.caseNumber,
               tail.ordinal,
               headnotes.map(({ ordinal }) => ordinal),
               decisionDate?.date,
             ),
-          };
+          );
         }
         ctx.log.info('Citation resolved', { application, kind: route, total: result.total });
         return {
           found: true,
           kind: 'case_number',
           record: caseLawRecord(picked.hit, application),
-          resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${caseNumber}"${decisionPhrase}, then the Rechtssatz whose rechtssatz_ordinal is ${picked.ordinal}.`,
+          resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${page.caseNumber}"${decisionPhrase}, then the Rechtssatz whose rechtssatz_ordinal is ${picked.ordinal}.${sheetNote}`,
         };
       }
       const hit = pickRanked(eligible, caseNumberRank(match));
-      if (hit === undefined) {
-        return {
-          found: false,
-          kind: 'case_number',
-          guidance: caseGuidance(caseNumber, candidates),
-        };
-      }
+      if (hit === undefined) return miss(caseGuidance(page.caseNumber, candidates));
       const excludedHits = result.hits.length - eligible.length;
       const alternatives = matchesBeyondFirst(result.total - excludedHits);
       const recipe = [
         'court: vwgh',
-        `case_number: ${JSON.stringify(caseNumber)}`,
+        `case_number: ${JSON.stringify(page.caseNumber)}`,
         ...(decisionDate !== undefined
           ? [
               `decided_from: ${JSON.stringify(decisionDate.date)}`,
@@ -3577,44 +3817,24 @@ export const risLookupCitation = tool('ris_lookup_citation', {
         found: true,
         kind: 'case_number',
         record: caseLawRecord(hit, application),
-        resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${caseNumber}"${decisionPhrase}.${paragraphPhrase}${alternativesRecipe(alternatives, 'ris_search_case_law', recipe)}`,
+        resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${page.caseNumber}"${decisionPhrase}.${sheetNote}${paragraphPhrase}${alternativesRecipe(alternatives, 'ris_search_case_law', recipe)}`,
         ...(alternatives !== undefined && { alternatives_count: alternatives }),
       };
     }
-    let resolved:
-      | { caseNumber: string; court: RisCourtCode; hit: RisHit; total: number }
-      | undefined;
-    for (const court of candidates) {
-      const stored = storedCaseNumber(court, caseNumber);
-      const result = await runSearch(() =>
-        getRisService().searchCaseLaw(
-          { caseNumber: stored, court, pageSize: RANKED_PAGE_SIZE },
-          ctx,
-          budget,
-        ),
-      );
-      const hit = result
-        ? pickRanked(result.hits, caseNumberRank(matchCaseNumber(stored)))
-        : undefined;
-      if (result && hit !== undefined) {
-        resolved = { caseNumber: stored, court, hit, total: result.total };
-        break;
-      }
-    }
-    if (resolved === undefined) {
+    const hit = pickRanked(carried, caseNumberRank(match));
+    if (hit === undefined) {
       return { found: false, kind: 'case_number', guidance: caseGuidance(caseNumber, candidates) };
     }
-    const application = courtApplication(resolved.court);
-    const alternatives = matchesBeyondFirst(resolved.total);
-    ctx.log.info('Citation resolved', { application, kind: route, total: resolved.total });
+    const alternatives = matchesBeyondFirst(result.total);
+    ctx.log.info('Citation resolved', { application, kind: route, total: result.total });
     return {
       found: true,
       kind: 'case_number',
-      record: caseLawRecord(resolved.hit, application),
-      resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${resolved.caseNumber}".${paragraphPhrase}${alternativesRecipe(
+      record: caseLawRecord(hit, application),
+      resolution_note: `Resolved via ris_search_case_law (${application}) — Geschäftszahl "${page.caseNumber}".${sheetNote}${paragraphPhrase}${alternativesRecipe(
         alternatives,
         'ris_search_case_law',
-        [`court: ${resolved.court}`, `case_number: ${JSON.stringify(resolved.caseNumber)}`],
+        [`court: ${page.court}`, `case_number: ${JSON.stringify(page.caseNumber)}`],
       )}`,
       ...(alternatives !== undefined && { alternatives_count: alternatives }),
     };
