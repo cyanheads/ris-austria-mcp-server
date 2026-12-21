@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.8](changelog/0.6.x/0.6.8.md) — 2026-12-21
+
+ris_lookup_citation finds the same federal law for Immissionsschutzgesetz – Luft §1, IG L §1 and IG-L §1.
+
 ## [0.6.7](changelog/0.6.x/0.6.7.md) — 2026-12-16
 
 ris_lookup_citation returns the cited law and section instead of another one (PassG §14 no longer returns PassG-DV), finds joined case numbers by each number again, resolves a case number cited with its sheet number (Ra 2026/03/0027-5), and reads citations and links copied with a closing full stop.
