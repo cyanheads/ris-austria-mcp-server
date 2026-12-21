@@ -3255,6 +3255,106 @@ function documentNumberOf(result: { record?: object | undefined }): unknown {
   return (result.record as { document_number?: unknown } | undefined)?.document_number;
 }
 
+describe('risLookupCitation — federal title and abbreviation ranking (#150, #151)', () => {
+  const source = 'search-brkons-passg-section-14.json';
+  const law = (abbreviation: string | undefined, shortTitle: string, sectionLabel = '§ 1') =>
+    pageRefiled(source, { abbreviation, shortTitle, sectionLabel }).hits;
+
+  async function resolve(citation: string, ...groups: (readonly RisHit[])[]) {
+    const hits = groups.flat();
+    searchLegislation.mockResolvedValueOnce({ ...page(source), hits, total: hits.length });
+    const result = await runToolContract(risLookupCitation, {
+      citation,
+      in_force_as_of: '2026-12-16',
+    });
+    expectSameOnBothSurfaces(result);
+    return result.structuredContent;
+  }
+
+  it.each([
+    'Immissionsschutzgesetz-Luft',
+    'Immissionsschutzgesetz – Luft',
+    'Immissionsschutzgesetz - Luft',
+    'Immissionsschutzgesetz – LUFT',
+    'Weingesetz – Kontrollverordnung',
+    'Weingesetz – KONTROLLVERORDNUNG',
+  ])('searches and ranks the whole title %s', async (title) => {
+    const filed = title.startsWith('Wein') ? title : 'Immissionsschutzgesetz – Luft';
+    const result = await resolve(
+      `${title} §1`,
+      law(undefined, `Aktionsplan zum ${filed}`),
+      law(undefined, filed),
+    );
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title });
+    expect(result).toMatchObject({
+      record: { short_title: filed },
+      resolution_note: expect.stringContaining(`title "${title}"`),
+    });
+  });
+
+  it.each([
+    ['IG L', 'IG-L'],
+    ['B VG', 'B-VG'],
+    ['UVP G', 'UVP-G 2000'],
+    ['BFA VG 2014', 'BFA-VG'],
+  ])('recognizes %s with a filed hyphen', async (title, filed) => {
+    if (title.endsWith('2014')) searchLegislation.mockResolvedValueOnce(zeroHits());
+    const result = await resolve(
+      `${title} §1`,
+      law('Other', 'Another law'),
+      law(filed, 'Target', '§ 1a'),
+      law(filed, 'Target'),
+    );
+    expect(result).toMatchObject({
+      record: { short_title: 'Target', section_label: '§ 1' },
+      resolution_note: expect.not.stringContaining('RIS files'),
+    });
+    if (title.endsWith('2014'))
+      expect(result).toMatchObject({
+        resolution_note: expect.stringContaining('the year was dropped'),
+      });
+  });
+
+  it.each(['stag', 'Stag'])('reads a recased short form %s in one search', async (tail) => {
+    await resolve(
+      `StaatsanwaltschaftsG - ${tail} §35`,
+      law('StAG', 'Staatsanwaltschaftsgesetz', '§ 35'),
+    );
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title: tail });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['Allg bürgerliches Gesetzbuch', 'abgb'],
+    ['Österreichisches Strafgesetzbuch', 'stgb'],
+    ['Erneuerbaren-Ausbau-Gesetz', 'eag'],
+    ['Umweltverträglichkeitsprüfungsgesetz', 'uvp-g'],
+  ])('reads the recased abbreviation in %s - %s', async (title, tail) => {
+    await resolve(`${title} - ${tail} §1`, law(tail.toUpperCase(), title));
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title: tail });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains a hyphenated subject after a spaced dash', async () => {
+    const title = 'IG-L – Abgasklassen-Kennzeichnungsverordnung';
+    await resolve(`${title} §1`, law('AbgKlassV', title));
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title });
+  });
+
+  it('keeps the gazette date guard on a spaced yearless retry', async () => {
+    searchLegislation.mockResolvedValueOnce(zeroHits());
+    const result = await resolve('BFA VG 2005 §1', law('BFA-VG', 'Target'));
+    expect(result).toMatchObject({ found: false });
+  });
+
+  it.each([true, false])('literal spelling wins with the literal first: %s', async (first) => {
+    const literal = law('IG L', 'Literal');
+    const dashed = law('IG-L', 'Immissionsschutzgesetz – Luft');
+    const result = await resolve('IG L §1', ...(first ? [literal, dashed] : [dashed, literal]));
+    expect(result).toMatchObject({ record: { short_title: 'Literal' } });
+  });
+});
+
 describe('risLookupCitation — citations that already resolve keep resolving (#48)', () => {
   /*
    * Each row is a real RIS page captured 2026-10-17 for that citation's routed search. RIS
@@ -10337,6 +10437,11 @@ describe('risLookupCitation — a long title’s " - <short form> §N" is read a
     ['Übk über die zivilrechtlichen Aspekte int Kindesentführung - HKÜ Art12', 'HKÜ Art12', []],
     // A four-digit year after the short form, as RIS titles carry one ("Jagdgesetz 2004 - TJG 2004").
     ['Tiroler Jagdgesetz 2004 - TJG 2004 §5', 'TJG 2004 §5', []],
+    ['Jagdgesetz 2004 - TJG 2004 §5', 'TJG 2004 §5', []],
+    ['Jagdgesetz 2004 - tjg 2004 §5', 'tjg 2004 §5', []],
+    ['Konvention zum Schutze der Menschenrechte und Grundfreiheiten - EMRK Art8', 'EMRK Art8', []],
+    ['Strafgesetz - StGB §1', 'StGB §1', []],
+    ['Verfahrensgesetz - BFA-VG §1', 'BFA-VG §1', []],
     // An en dash, as one entry writes the same title.
     ['Verfahrensordnung für parlamentarische Untersuchungsausschüsse – VO-UA §27', 'VO-UA §27', []],
     // The first norm of a ". "-joined entry; a later one is named as written.
@@ -11559,6 +11664,10 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
     [
       'repeated short forms after a whole cite',
       (n: number) => `ASVG §1${' - B §1'.repeat(Math.floor(n / 7))}`,
+    ],
+    [
+      'repeated unmatched subjects after a dash',
+      (n: number) => `A${' - LUFT §1'.repeat(Math.floor(n / 10))}`,
     ],
     [
       'a whitespace run between a short form and its provision',

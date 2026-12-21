@@ -207,6 +207,19 @@ function compact(name: string, spacedDash = '-'): string {
     .replaceAll('ß', 'ss');
 }
 
+/**
+ * Compare two already normalized abbreviations. RIS also finds a filed hyphen under a space
+ * in a federal cite ("BFA VG"). A filed space must still be a space, including before a year.
+ */
+export function matchesFederalAbbreviation(cited: string, filed: string): boolean {
+  if (filed === cited) return true;
+  if (filed.length !== cited.length || !filed.includes('-')) return false;
+  for (let i = 0; i < filed.length; i++) {
+    if (filed[i] !== cited[i] && !(filed[i] === '-' && cited[i] === ' ')) return false;
+  }
+  return true;
+}
+
 /** A name of a state's law without the state's own name. */
 function withoutState(name: string, state: RisStateCode | undefined): string {
   const pattern = state === undefined ? undefined : STATE_IN_TITLE.get(state);
@@ -299,12 +312,24 @@ export function lawNameStanding(
   { abbreviation = '', shortTitle = '' }: LawFields,
 ): LawNameStanding {
   const { base } = nameAndYear(cited);
+  if (!base) return 'open';
+  const spaced = base.includes(' ');
+  if (spaced && matchesFederalAbbreviation(base, nameAndYear(abbreviation).base)) return 'whole';
   // A title's spaced dash is kept apart from a hyphen as "–".
   const fields = [compact(abbreviation), compact(shortTitle, '–')];
   let standing: LawNameStanding = 'open';
   let endsCompound = false;
   for (const field of fields) {
     const compared = field.toLowerCase().replaceAll('–', '-');
+    // The same abbreviated prefix can identify a different act in either field, even when
+    // only the title names that act ("IG-L – Abgasklassen-Kennzeichnungsverordnung").
+    if (spaced && matchesFederalAbbreviation(base, compared.slice(0, base.length))) {
+      const front = field.slice(0, base.length);
+      JOINED.lastIndex = base.length;
+      const [, dash = '', joined = ''] = JOINED.exec(field) ?? [];
+      if (ACT_ABBREVIATED.test(front) && joinsFurtherAct(front, dash, joined))
+        standing = 'other-act';
+    }
     for (let at = compared.indexOf(base); at !== -1; at = compared.indexOf(base, at + 1)) {
       const end = at + base.length;
       if (/[\p{L}\p{N}]/u.test(field.charAt(at - 1) + field.charAt(end))) continue;

@@ -499,6 +499,19 @@ describe('lawNameStanding — whether a record is another law than the one cited
     });
 
   it.each([
+    ['IG L', 'IG-L', '-', 'whole'],
+    ['UVP G', 'UVP-G 2000', '-', 'whole'],
+    ['BFA VG', 'BFA-VG – DV', '-', 'other-act'],
+    ['IG L', 'AbgKlassV', 'IG-L – Abgasklassen-Kennzeichnungsverordnung', 'other-act'],
+    ['IG-L', 'IG L', '-', 'open'],
+    ['IG L', '-', 'IG-L', 'open'],
+    ['B VG', 'B-VG-B', '-', 'open'],
+    ['AB CD-EF', 'AB-CD EF', '-', 'open'],
+  ])('#151 reads %s against %s and %s', (cite, abbreviation, title, expected) => {
+    expect(standing(cite, abbreviation, title)).toBe(expected);
+  });
+
+  it.each([
     ['PassG', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
     ['PassG 1992', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
     ['passg.', 'PassG-DV', 'Passgesetz-Durchführungsverordnung'],
