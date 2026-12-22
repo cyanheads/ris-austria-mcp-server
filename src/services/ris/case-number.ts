@@ -8,6 +8,14 @@
 
 import type { RisHit } from './types.js';
 
+/** GZ labels a Geschäftszahl. Some courts keep the label even in the indexed value. */
+export function withoutCaseLabel(value: string): string {
+  const prefix = /^GZ(?:[:.]\s*|\s+)/i.exec(value);
+  if (!prefix) return value;
+  const number = value.slice(prefix[0].length);
+  return /\d/.test(number) ? number : value;
+}
+
 /**
  * "und andere" as courts print it after a number: `ua`, `u.a.`, `u. a.`, and `uva` ("und viele
  * andere"). Anchored on the number's last digit or check letter ("179/02f ua"), so the VfGH
@@ -220,7 +228,8 @@ const ROLE_RANK = { decision: 0, leads: 1, lists: 2 } as const satisfies Record<
  * by its words, wherever they stand, so a cite also matches when its words are those of whole
  * stored numbers, in any order and joint: "1436056-1 W221", "4Ob28/01y 6Ob16/01y".
  */
-export function matchCaseNumber(cited: string): (hit: RisHit) => CaseNumberMatch | undefined {
+export function matchCaseNumber(citation: string): (hit: RisHit) => CaseNumberMatch | undefined {
+  const cited = withoutCaseLabel(citation);
   // Each part of the cite as one number, with the numbers its spaces may join instead.
   const parts = [
     ...new Map(
@@ -237,7 +246,7 @@ export function matchCaseNumber(cited: string): (hit: RisHit) => CaseNumberMatch
   return ({ metadata }) => {
     if (parts.length === 0) return;
     if (metadata.controller !== 'Judikatur' && metadata.controller !== 'Sonstige') return;
-    const { caseNumbers } = metadata;
+    const caseNumbers = metadata.caseNumbers.map(withoutCaseLabel);
     const [lead = ''] = caseNumbers;
     const matched = (registerless: boolean, leads: boolean): CaseNumberMatch => {
       const role =
@@ -251,6 +260,10 @@ export function matchCaseNumber(cited: string): (hit: RisHit) => CaseNumberMatch
     const inLead = (forms: readonly string[]) => forms.some((form) => citedForms.has(form));
 
     const forms = new Set(caseNumbers.flatMap(fullForms));
+    // A copy with whitespace removed can also carry the label joined to the number.
+    for (const [index, raw] of metadata.caseNumbers.entries()) {
+      if (raw !== caseNumbers[index]) forms.add(comparable(raw));
+    }
     if (carriedIn(forms)) return matched(false, inLead(fullForms(lead)));
     for (const form of caseNumbers.flatMap(registerlessForms)) forms.add(form);
     if (carriedIn(forms)) {

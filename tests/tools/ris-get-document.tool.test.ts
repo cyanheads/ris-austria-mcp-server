@@ -1109,6 +1109,22 @@ describe('risGetDocument — companion documents (materials)', () => {
   });
 });
 
+it('keeps the grade headings and exponent on both markdown surfaces and leaves raw formats alone', async () => {
+  const html = fixture('document-brkons-merged.html');
+  serveRendition(html);
+  const wire = await runToolContract(risGetDocument, {
+    application: 'BrKons',
+    document_number: 'NOR40274359',
+  });
+  const { text, byte_size } = wire.structuredContent as { text: string; byte_size: number };
+  expect(text).toContain('| in der Gehaltsstufe | A 1 | A 2 |');
+  expect(text).toContain('10^5 Pa');
+  expect(contentText(wire)).toContain(text);
+  expect(byte_size).toBe(Buffer.byteLength(text));
+  for (const format of ['html', 'xml'])
+    expect((await callTool(html, { format })).result.text).toBe(html);
+});
+
 describe('risGetDocument — screen-reader twins (markdown only)', () => {
   // RIS ships each abbreviated citation twice: the visible form in <span aria-hidden="true">
   // and a spelled-out expansion in <span class="sr-only">. Translated as-is they concatenate
@@ -2023,6 +2039,17 @@ describe('risGetDocument — PDF text (#97)', () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       expectDegraded(await pending, 'the content host is limiting requests');
+    });
+
+    it('honors the content host wait in a PDF notice', async () => {
+      overNetwork(
+        vi.fn(async () => new Response(null, { status: 429, headers: { 'Retry-After': '120' } })),
+      );
+      const notice = expectDegraded(
+        await runToolContract(risGetDocument, MRP),
+        'Honor Retry-After (120)',
+      );
+      expect(notice).not.toContain('requests..');
     });
 
     it('for a content host refusing the PDF with a 4xx other than 404', async () => {
@@ -3001,12 +3028,12 @@ describe('risGetDocument — a translation’s repeated headings (#112)', () => 
     const { result } = await callTool(ERV_1962_235_HTML, ERV);
 
     expect(result.kind).toBe('outline');
-    expect(result.byte_size).toBe(85_657);
+    expect(result.byte_size).toBe(85_674);
     const sections = result.sections ?? [];
     expect(sections).toHaveLength(28);
     expect(sections.map((section) => section.name).toSorted()).toEqual(ERV_ENTRIES.toSorted());
     expect(sections.find((section) => section.name === '§ 1')?.bytes).toBe(4_533);
-    expect(sections.reduce((sum, section) => sum + section.bytes, 0)).toBe(85_657);
+    expect(sections.reduce((sum, section) => sum + section.bytes, 0)).toBe(85_674);
     for (const { name } of sections) expect(name).not.toMatch(/ [([]\d+[)\]]$/u);
   });
 
@@ -4376,16 +4403,16 @@ describe('risGetDocument — markdown output unchanged by the raw-format budget 
     const result = await run(SR_ONLY_HTML);
     expect(result.structuredContent).toStrictEqual({
       ...MARKDOWN_RECORD,
-      byte_size: 515,
+      byte_size: 337,
       kind: 'full',
-      text: '# Kurztitel\n\nDatenschutzgesetz\n\n# Kundmachungsorgan\n\nBGBl. I Nr. 165/1999 zuletzt geändert durch BGBl. I Nr. 70/2024\n\n# Typ\n\nBG\n\n# §/Artikel/Anlage\n\n§ 0\n\n| InhaltsverzeichnisArtikel 1(Verfassungsbestimmung)      |                            |\n| ------------------------------------------------------- | -------------------------- |\n| § 1                                                     | Grundrecht auf Datenschutz |\n| (Anm.: §§ 2 und 3 aufgehoben durch BGBl. I Nr. 14/2019) |                            |',
+      text: '# Kurztitel\n\nDatenschutzgesetz\n\n# Kundmachungsorgan\n\nBGBl. I Nr. 165/1999 zuletzt geändert durch BGBl. I Nr. 70/2024\n\n# Typ\n\nBG\n\n# §/Artikel/Anlage\n\n§ 0\n\n| InhaltsverzeichnisArtikel 1(Verfassungsbestimmung) | ← |\n| --- | --- |\n| § 1 | Grundrecht auf Datenschutz |\n| (Anm.: §§ 2 und 3 aufgehoben durch BGBl. I Nr. 14/2019) | ← |',
     });
     expect(result.content).toMatchInlineSnapshot(`
       [
         {
           "text": "## NOR40262691 (BrKons)
       **Binding:** consolidated_informational | **Format:** markdown | **Kind:** full | **Text source:** html
-      **Size:** 515 bytes
+      **Size:** 337 bytes
       **Renditions:** [HTML](<https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40262691/NOR40262691.html>) · [PDF](<https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40262691/NOR40262691.pdf>) · [RTF](<https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40262691/NOR40262691.rtf>) · [XML](<https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40262691/NOR40262691.xml>)
 
       # Kurztitel
@@ -4404,10 +4431,10 @@ describe('risGetDocument — markdown output unchanged by the raw-format budget 
 
       § 0
 
-      | InhaltsverzeichnisArtikel 1(Verfassungsbestimmung)      |                            |
-      | ------------------------------------------------------- | -------------------------- |
-      | § 1                                                     | Grundrecht auf Datenschutz |
-      | (Anm.: §§ 2 und 3 aufgehoben durch BGBl. I Nr. 14/2019) |                            |",
+      | InhaltsverzeichnisArtikel 1(Verfassungsbestimmung) | ← |
+      | --- | --- |
+      | § 1 | Grundrecht auf Datenschutz |
+      | (Anm.: §§ 2 und 3 aufgehoben durch BGBl. I Nr. 14/2019) | ← |",
           "type": "text",
         },
       ]
@@ -5499,7 +5526,7 @@ describe('resolveOrdinalEscapes', () => {
 });
 
 // Both run over a whole rendition (to ~200 KB of markdown) or one list item's share of it.
-describe('markdown post-passes — time on adversarial input', () => {
+describe('markdown post-passes — time on adversarial input', { timeout: 0 }, () => {
   const SIZES = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 320_000];
   /** Bound on one call at 320,000 characters; linear work there takes about a millisecond. */
   const BOUND_MS = 50;

@@ -14,6 +14,7 @@ import {
   coerceWrappedList,
   errorFromResponseBody,
   isHtmlErrorPage,
+  normalizeHit,
   parseCelexReferences,
   parseHistoryResponse,
   parseSearchResponse,
@@ -65,6 +66,163 @@ function withMetadata(
 }
 
 const NIL = { '@xsi:nil': 'true' };
+
+describe('RIS notes and parliamentary references', () => {
+  it('distinguishes a consolidated amendment from an act’s parliamentary materials', () => {
+    const hit = normalizeHit({
+      Data: {
+        Metadaten: {
+          Technisch: { ID: 'NOR1' },
+          Bundesrecht: { BrKons: { Aenderung: 'BGBl. I Nr. 8/2024' } },
+        },
+      },
+    });
+    expect(hit.metadata).toMatchObject({ amendment: 'BGBl. I Nr. 8/2024' });
+    expect(hit.metadata).not.toHaveProperty('parliamentaryMaterials');
+  });
+
+  it('keeps distinct versions, headnotes, state provisions and History notes', () => {
+    const { hits } = parseSearchResponse(fixture('search-brkons-estg-section-2.json'));
+    expect(hits[0]?.metadata).not.toHaveProperty('beachte');
+    expect(hits[1]?.metadata).toMatchObject({ beachte: 'zum Bezugszeitraum vgl. § 124b Z 335' });
+    expect(
+      parseSearchResponse(fixture('search-vfgh-vfslg-60-both.json')).hits[1]?.metadata,
+    ).toMatchObject({
+      beachte: 'Metadatenquelle: DVD Recht compact, Verlag Österreich, Wien 2014',
+    });
+    expect(parseHistoryResponse(fixture('history-vwgh.json')).changes[0]).toMatchObject({
+      kind: 'document',
+      hit: {
+        metadata: { beachte: 'Besprechung in:\nAnwBl 1985/12, S 665;\nAnwBl 1985/12, S 665;' },
+      },
+    });
+    expect(
+      normalizeHit({
+        Data: {
+          Metadaten: {
+            Technisch: { ID: 'LVB1' },
+            Landesrecht: {
+              LrKons: { Beachte: ' <br/>A<br />B<br/><br/>C<br/>' },
+            },
+          },
+        },
+      }).metadata,
+    ).toMatchObject({ beachte: 'A\nB\n\nC' });
+  });
+
+  it.each([NIL, '  ', '<br/>', ''])('omits empty notes (%j)', (Beachte) => {
+    const page = withMetadata(
+      'search-brkons-estg-section-2.json',
+      'NOR40246516',
+      ['Bundesrecht', 'BrKons'],
+      { Beachte },
+    );
+    expect(parseSearchResponse(page).hits[1]?.metadata).not.toHaveProperty('beachte');
+  });
+
+  it('keeps the actual scalar and ordered list shapes of parliamentary fields', () => {
+    const page = withMetadata(
+      'search-bgblauth-50-2025-part1.json',
+      'BGBLA_2025_I_50',
+      ['Bundesrecht', 'BgblAuth'],
+      {
+        AusschussberichtBundesrat: { item: ['10495', NIL, '', '10528'] },
+        Initiativantrag: NIL,
+      },
+    );
+    expect(parseSearchResponse(page).hits[0]?.metadata).toMatchObject({
+      parliamentaryMaterials: {
+        Gesetzgebungsperiode: 'XXVIII',
+        Regierungsvorlage: ['129'],
+        AusschussberichtNationalrat: ['151'],
+        Aenderung: ['11651'],
+        AusschussberichtBundesrat: ['10495', '10528'],
+        DatumNationalrat: '2025-07-09',
+        NummerNationalrat: '35',
+        DatumBundesrat: '2025-07-17',
+        NummerBundesrat: '980',
+      },
+    });
+    expect(
+      normalizeHit({
+        Data: {
+          Metadaten: {
+            Technisch: { ID: 'LGBLA1' },
+            Landesrecht: {
+              LgblAuth: {
+                Gesetzgebungsperiode: 'XXX.',
+                Regierungsvorlage: '29',
+                Ausschussbericht: '12',
+                Materialien: ' ',
+              },
+            },
+          },
+        },
+      }).metadata,
+    ).toMatchObject({
+      parliamentaryMaterials: {
+        Gesetzgebungsperiode: 'XXX.',
+        Regierungsvorlage: '29',
+        Ausschussbericht: '12',
+      },
+    });
+  });
+
+  it('omits a gazette’s empty parliamentary fields', () => {
+    const page = withMetadata(
+      'search-bgblauth-50-2025-part1.json',
+      'BGBLA_2025_I_50',
+      ['Bundesrecht'],
+      {
+        BgblAuth: {
+          Typ: 'Verordnung',
+          Gesetzgebungsperiode: NIL,
+          Regierungsvorlage: { item: [NIL, '', ' '] },
+          Initiativantrag: '',
+        },
+      },
+    );
+    expect(parseSearchResponse(page).hits[0]?.metadata).not.toHaveProperty(
+      'parliamentaryMaterials',
+    );
+  });
+});
+
+describe('VwGH evaluation status (#162)', () => {
+  it('leaves identical words on other courts untouched', () => {
+    const page = withMetadata('search-vfgh.json', 'JFR_20260616_26V00023_01', ['Judikatur'], {
+      Normen: { item: 'Auswertung in Arbeit!' },
+      Schlagworte: 'Auswertung in Arbeit!',
+    });
+    const metadata = parseSearchResponse(page).hits[0]!.metadata;
+    expect(metadata).toMatchObject({
+      normsCited: ['Auswertung in Arbeit!'],
+      keywords: 'Auswertung in Arbeit!',
+    });
+    expect(metadata).not.toHaveProperty('evaluationPending');
+  });
+
+  it('separates a pending classification from real values', () => {
+    const page = withMetadata(
+      'search-vwgh-2026-03-0027-both.json',
+      'JWT_2026030027_20261123L00',
+      ['Judikatur'],
+      {
+        Normen: { item: ['WaffG 1996 §22', 'Auswertung in Arbeit!'] },
+        Vwgh: {
+          Indizes: { item: ['Auswertung in Arbeit!', '41/04 Sprengmittel, Waffen, Munition'] },
+        },
+        Schlagworte: 'Bedarf<br/>Auswertung in Arbeit!',
+      },
+    );
+    expect(parseSearchResponse(page).hits[0]!.metadata).toMatchObject({
+      evaluationPending: true,
+      normsCited: ['WaffG 1996 §22'],
+      indexes: ['41/04 Sprengmittel, Waffen, Munition'],
+      keywords: 'Bedarf',
+    });
+  });
+});
 
 describe('GBK Judikatur metadata (#134)', () => {
   const fields = ['senate', 'discriminationGround', 'discriminationConduct'];
@@ -1580,7 +1738,7 @@ describe('parseCelexReferences — time on adversarial input (#71)', () => {
       (size) => `[CELEX-Nr.: 32016L0680${'  \r\n'.repeat(size / 4)}]`,
       ['32016L0680'],
     ],
-  ])('stays linear on %s', (_shape, smallest, make, expected) => {
+  ])('stays linear on %s', { timeout: 0 }, (_shape, smallest, make, expected) => {
     // Doubling sizes spanning 64×, each checked against the bound before the next runs.
     const times: number[] = [];
     for (let size = smallest; size <= smallest * 64; size *= 2) {

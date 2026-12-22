@@ -12,7 +12,7 @@ import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import type { RisPagingParams } from '@/services/ris/request-builder.js';
 import type { RisSearchResult } from '@/services/ris/types.js';
 
-import { inputFieldOf, localRejectionRecovery } from './_shared.js';
+import { inputFieldOf, localRejectionRecovery, searchRefusalAdvice } from './_shared.js';
 
 /**
  * A character RIS never drops. Only a value holding none of them is checked, so a filter with a
@@ -94,12 +94,15 @@ export async function rejectDroppedFilters<P extends RisPagingParams>(
   );
   if (suspects.length === 0) return;
 
+  const refusals = new Set<string>();
   /** The total of one check search; undefined when RIS did not answer it. */
   const totalOf = async (request: P): Promise<number | undefined> => {
     try {
       return (await search({ ...request, ...TOTAL_ONLY })).total;
     } catch (error) {
       if (ctx.signal.aborted || !(error instanceof McpError)) throw error;
+      const advice = searchRefusalAdvice(error);
+      if (advice) refusals.add(advice);
       return;
     }
   };
@@ -150,5 +153,8 @@ export async function rejectDroppedFilters<P extends RisPagingParams>(
   const unknown = judged.flatMap(({ field, verdict }) => (verdict === 'unknown' ? [field] : []));
   if (unknown.length === 0) return;
   const fields = FIELD_LIST.format(unknown);
-  return `RIS may have dropped ${fields}, so these results may be unfiltered: RIS ignores some values that hold no Latin letter or digit 0–9, and the request that checks for it failed. Repeat the call to check again, or omit ${fields}.`;
+  const recovery = refusals.size
+    ? [...refusals].sort().join(' ')
+    : `Repeat the call to check again, or omit ${fields}.`;
+  return `RIS may have dropped ${fields}, so these results may be unfiltered: RIS ignores some values that hold no Latin letter or digit 0–9, and the request that checks for it failed. ${recovery}`;
 }

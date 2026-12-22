@@ -34,6 +34,38 @@ export function renditionLinks(
   });
 }
 
+/** A record value that is a web URL, rendered as a link rather than as text. */
+export const WEB_URL = /^https?:\/\/\S+$/;
+
+/** Render a record's nested fields in order, retaining each list item and link destination. */
+export function renderFields(value: object): string {
+  return Object.entries(value)
+    .flatMap(([key, field]) => {
+      if (Array.isArray(field)) {
+        return [
+          `${key} ${field.map((item: string) => (WEB_URL.test(item) ? markdownLink(item, item) : escapeMarkdownInline(item))).join(', ')}`,
+        ];
+      }
+      if (typeof field !== 'string') return [];
+      return [
+        WEB_URL.test(field) ? markdownLink(key, field) : `${key} ${escapeMarkdownInline(field)}`,
+      ];
+    })
+    .join(' · ');
+}
+
+const VIENNA_DATE = new Intl.DateTimeFormat('en-CA', {
+  day: '2-digit',
+  month: '2-digit',
+  timeZone: 'Europe/Vienna',
+  year: 'numeric',
+});
+
+/** Today's date in Austria (Europe/Vienna), ISO `YYYY-MM-DD`. */
+export function todayInAustria(): string {
+  return VIENNA_DATE.format(new Date());
+}
+
 /** Months with 30 days — the only non-February lengths a day of 31 can overshoot. */
 const THIRTY_DAY_MONTHS = new Set([4, 6, 9, 11]);
 
@@ -84,6 +116,75 @@ export const filterText = z
     /\S/u,
     'Blank or whitespace-only — send a value, or omit the field to leave it unfiltered.',
   );
+
+/** A possible German spelling, never a substitute for a literal first attempt. */
+export function umlautSpelling(value: string): string | undefined {
+  if (/[äöü]/iu.test(value)) return;
+  const spelling = value.replace(/(?:[ao]|(?<![aeq])u)e/giu, (pair) =>
+    `${pair.charAt(0)}\u0308`.normalize('NFC'),
+  );
+  return spelling === value ? undefined : spelling;
+}
+
+const UMLAUT_HINT =
+  'RIS matches umlauts as written. If these letters stand for umlauts, retry with';
+
+/** Suggest changes to applied fields on a miss, before any query or norm rewrites. */
+export function umlautHint(fields: {
+  title?: string | undefined;
+  query?: string | undefined;
+  norm?: string | undefined;
+}): string | undefined {
+  const changes: string[] = [];
+  for (const [field, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    const spelling = umlautSpelling(value);
+    if (spelling !== undefined) changes.push(`${field}: ${JSON.stringify(spelling)}`);
+  }
+  return changes.length > 0 ? `${UMLAUT_HINT} ${changes.join(', ')}.` : undefined;
+}
+
+/** The other notices on these tools contain authored Markdown, including wildcard examples. */
+export const spellingNoticeTrailer = {
+  render: (notice: string) =>
+    notice.includes(UMLAUT_HINT) ? escapedNoticeTrailer.render(notice) : `> ${notice}`,
+};
+
+const PHRASE_PAIRS = new Set(['„“', '“”', '„”', '»«', '«»', '‚‘']);
+
+/** Fold complete full-text phrases only. Never cross an existing straight quote or edit its contents. */
+export function foldQuery(query: string | undefined): {
+  query: string | undefined;
+  notice?: string;
+} {
+  if (query === undefined) return { query };
+  let quoted = false;
+  let opener = -1;
+  let start = 0;
+  const parts: string[] = [];
+  for (const mark of query.matchAll(/["„“”»«‚‘]/gu)) {
+    const i = mark.index;
+    if (mark[0] === '"') {
+      quoted = !quoted;
+      opener = -1;
+    } else if (!quoted) {
+      if (opener >= 0 && i > opener + 1 && PHRASE_PAIRS.has(`${query[opener]}${mark[0]}`)) {
+        parts.push(query.slice(start, opener), '"', query.slice(opener + 1, i), '"');
+        start = i + 1;
+        opener = -1;
+      } else {
+        opener = i;
+      }
+    }
+  }
+  if (start === 0) return { query };
+  parts.push(query.slice(start));
+  return {
+    query: parts.join(''),
+    notice:
+      'Searched typographic phrases in query with straight double quotes so RIS matches each phrase exactly.',
+  };
+}
 
 const PAGE_SIZE_REJECTION =
   'Expected a whole number 1–100 (default 20) — it is served as a page of 10 or 20; raise page to read further results.';
@@ -453,16 +554,74 @@ export function foldStateNames<T extends z.ZodDefault<z.ZodEnum> | z.ZodOptional
 }
 
 /**
- * The three reasons every search-family tool declares for a failure raised below the
+ * The reasons every search-family tool declares for a failure raised below the
  * handler — in the request builder or in `RisService`. Each tool still declares its own
  * full `errors[]` inline (the contract is part of its public surface); this union is only
  * the subset {@link failSearchError} resolves against.
  */
-type SearchFailureReason = 'invalid_query' | 'upstream_error' | 'upstream_timeout';
+type AccessFailure = 'access_denied' | 'rate_limited';
+type SearchFailureReason =
+  AccessFailure | 'endpoint_not_found' | 'invalid_query' | 'upstream_error' | 'upstream_timeout';
 
 /** The slice of a handler `ctx` the search-failure mappers need. */
 interface SearchFailureContext<R extends string = SearchFailureReason> {
   readonly fail: TypedFail<R>;
+}
+
+/** The wait a throttle imposes on an optional read, including RIS's own delay when supplied. */
+export function throttleAdvice(error: McpError): string {
+  const wait = error.data?.retryAfter;
+  const delay =
+    typeof wait === 'string' &&
+    (/^\d+$/u.test(wait) || /^\w{3}, \d{2} \w{3} \d{4} \d\d:\d\d:\d\d GMT$/u.test(wait));
+  return delay
+    ? `Honor Retry-After (${wait}) before retrying with fewer concurrent requests.`
+    : 'Wait before retrying with fewer concurrent requests.';
+}
+
+/** Replace generic retry advice when a secondary search failed for a known HTTP reason. */
+export function searchRefusalAdvice(error: McpError): string | undefined {
+  switch (error.code) {
+    case JsonRpcErrorCode.Forbidden:
+      return 'RIS refused access. Ask the operator to check access before retrying.';
+    case JsonRpcErrorCode.NotFound:
+      return 'RIS did not find the API endpoint. Ask the operator to check RIS_API_BASE_URL.';
+    case JsonRpcErrorCode.RateLimited:
+      return `RIS was limiting requests. ${throttleAdvice(error)}`;
+    default:
+      return undefined;
+  }
+}
+
+/** Keep HTTP diagnostics and the wait, never the response body captured for service use. */
+function refusedRequest(error: McpError) {
+  const { status, statusCode, statusText, errorSource, operation, retryAttempts, retryAfter } =
+    error.data ?? {};
+  return { status, statusCode, statusText, errorSource, operation, retryAttempts, retryAfter };
+}
+
+/** Both hosts can throttle or deny a request. Document 404s have a separate recovery. */
+export function failAccessError(
+  error: McpError,
+  ctx: SearchFailureContext<AccessFailure>,
+): McpError {
+  if (error.code === JsonRpcErrorCode.Forbidden) {
+    return ctx.fail('access_denied', error.message, refusedRequest(error));
+  }
+  if (error.code === JsonRpcErrorCode.RateLimited) {
+    return ctx.fail('rate_limited', error.message, refusedRequest(error));
+  }
+  return error;
+}
+
+/** A 404 on an API route cannot establish whether any records match. */
+export function failApiError(
+  error: McpError,
+  ctx: SearchFailureContext<AccessFailure | 'endpoint_not_found'>,
+): McpError {
+  return error.code === JsonRpcErrorCode.NotFound
+    ? ctx.fail('endpoint_not_found', error.message, refusedRequest(error))
+    : failAccessError(error, ctx);
 }
 
 /**
@@ -559,7 +718,7 @@ export function failSearchError(
 ): unknown {
   if (!(error instanceof McpError)) return error;
   const reason = REASON_BY_CODE.get(error.code);
-  if (reason === undefined) return error;
+  if (reason === undefined) return failApiError(error, ctx);
   const param = error.data?.param;
   if (reason !== 'invalid_query' || typeof param !== 'string') {
     return ctx.fail(reason, error.message, unretryableUpstreamData(error));

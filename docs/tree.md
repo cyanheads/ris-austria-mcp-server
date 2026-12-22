@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-12-16 07:33:31
+Generated on: 2026-12-22 14:31:35
 
 ```text
 ris-austria-mcp-server/
@@ -154,6 +154,7 @@ ris-austria-mcp-server/
 │   │   └── tools/
 │   │       └── definitions/
 │   │           ├── _dropped-filters.ts
+│   │           ├── _merged-tables.ts
 │   │           ├── _shared.ts
 │   │           ├── ris-get-document.tool.ts
 │   │           ├── ris-list-reference.tool.ts
@@ -191,6 +192,7 @@ ris-austria-mcp-server/
 │   │       ├── document-link.ts
 │   │       ├── law-title.ts
 │   │       ├── normalizer.ts
+│   │       ├── parliamentary-materials.ts
 │   │       ├── request-builder.ts
 │   │       ├── ris-service.ts
 │   │       └── types.ts
@@ -209,6 +211,7 @@ ris-austria-mcp-server/
 │   │       ├── document-bgblauth-2018-i-24.html
 │   │       ├── document-bgblauth-ordinals.html
 │   │       ├── document-brkons-absatz-lists.html
+│   │       ├── document-brkons-merged.html
 │   │       ├── document-brkons-sr-only.html
 │   │       ├── document-erv-1962-235.html
 │   │       ├── document-erv-1979-140-indented.html
@@ -255,6 +258,7 @@ ris-austria-mcp-server/
 │   │       ├── search-bgblpdf-267-1967.json
 │   │       ├── search-bgblpdf-50-1999.json
 │   │       ├── search-bgblpdf-celex.json
+│   │       ├── search-brkons-aerztegesetz-1998-section-3.json
 │   │       ├── search-brkons-alvg-1977.json
 │   │       ├── search-brkons-apog-section-62.json
 │   │       ├── search-brkons-asylg-section-1.json
@@ -395,12 +399,15 @@ ris-austria-mcp-server/
 │       ├── _shared-input-folds.test.ts
 │       ├── _shared.test.ts
 │       ├── _wire.ts
+│       ├── document-markdown.test.ts
 │       ├── framework-contract.test.ts
 │       ├── issuer-and-recency-filters.test.ts
 │       ├── paging.test.ts
 │       ├── ris-get-document.tool.test.ts
+│       ├── ris-http-errors.test.ts
 │       ├── ris-list-reference.tool.test.ts
 │       ├── ris-lookup-citation.tool.test.ts
+│       ├── ris-record-metadata.test.ts
 │       ├── ris-search-announcements.tool.test.ts
 │       ├── ris-search-case-law.tool.test.ts
 │       ├── ris-search-drafts.tool.test.ts

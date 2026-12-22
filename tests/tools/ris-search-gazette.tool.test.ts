@@ -67,6 +67,54 @@ beforeEach(() => {
   searchGazette.mockReset();
 });
 
+it('suggests an umlaut spelling on a miss without changing the request (#164)', async () => {
+  searchGazette.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchGazette, { query: 'Aerzte*' });
+  expect(searchGazette).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(searchGazette.mock.calls[0]![0])).toContain('Aerzte*');
+  expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining('Ärzte*') });
+  expect(readCommonMark(contentText(result))).toContain('Ärzte*');
+});
+
+it('searches a typographic phrase with straight quotes and reports it once (#157)', async () => {
+  searchGazette.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchGazette, {
+    scope: 'federal',
+    query: '„höhere Gewalt“ UND "mehr Geld"',
+  });
+  expect(searchGazette).toHaveBeenCalledTimes(1);
+  expect(searchGazette.mock.calls[0]![0]).toMatchObject({
+    query: '"höhere Gewalt" UND "mehr Geld"',
+  });
+  expect(result.structuredContent).toMatchObject({
+    notice: expect.stringContaining('straight double quotes'),
+  });
+  expect(contentText(result).match(/straight double quotes/g)).toHaveLength(1);
+});
+
+it('offers a spelling hint only for the field actually applied to BgblAlt (#164)', async () => {
+  searchGazette.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const args = { query: 'Aerzte', published_from: '1930-01-01', published_to: '1930-12-31' };
+  const routed = await runToolContract(risSearchGazette, args);
+  expect(contentText(routed)).toContain('Ärzte');
+  const ignored = await runToolContract(risSearchGazette, { ...args, title: 'Gesetz' });
+  expect(contentText(ignored)).not.toContain('Ärzte');
+});
+
+it('leaves quote syntax intact on the BgblAlt title route (#157)', async () => {
+  searchGazette.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchGazette, {
+    query: '„höhere Gewalt“',
+    published_from: '1930-01-01',
+    published_to: '1930-12-31',
+  });
+  expect(searchGazette.mock.calls[0]![0]).toMatchObject({
+    application: 'BgblAlt',
+    title: '„höhere Gewalt“',
+  });
+  expect(contentText(result)).not.toContain('straight double quotes');
+});
+
 describe('risSearchGazette — local guards (no service call)', () => {
   it('rejects part combined with a non-federal scope', async () => {
     const ctx = createMockContext({ errors: risSearchGazette.errors });

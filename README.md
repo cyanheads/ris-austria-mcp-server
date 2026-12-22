@@ -60,7 +60,9 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 - Search by `query` (full text) or `title` (title, short title, or abbreviation such as "DSG"). `scope` is `federal` (default) or a Bundesland, `municipality` switches a state scope to municipal law (`Gr`, selected norms across 7 Bundesländer — none from Burgenland or Tirol), and `language: english` searches the ~138 English translations. `query` takes `UND`/`ODER`/`NICHT`, and on the English translations `AND`/`OR`/`NOT` instead
 - For German searches, including municipal law, `in_force_as_of` defaults to today in Austria and is echoed as `appliedInForceAsOf`. Setting `include_all_versions: true` overrides an explicit date and names it in a notice. When filtering by an `entered_force_*` or `left_force_*` window, omit both `in_force_as_of` and `include_all_versions: true`. English translation searches reject `in_force_as_of` and ignore `include_all_versions`. Consolidated federal/state searches (`BrKons`/`LrKons`) also filter by `gazette_number` and `gazette_organ` (original or latest-change gazette within the active version filter)
 - `section_type` applies only with `section_from` or `section_to`; without one it is ignored, with a notice (`Alle` excepted)
+- A reversed numeric range (`section_from: "5a"`, `section_to: "5"`) returns zero hits without a RIS request. The notice gives the bounds in order
 - Records carry `law_id` (filter on it for every section of a law), `section_label`, `abbreviation`, `keywords`, in-force dates, `eli`, `celex_references`, and `content_urls`. Consolidated records carry the cites that make up `promulgation` as `original_gazette`, `latest_change_gazette`, and `latest_change_relation`
+- Read `beachte` before treating a provision as current. For example, ABGB § 11 has no end date, but RIS says the provision no longer has effect
 
 ---
 
@@ -68,8 +70,10 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 
 - `court` is required, one code per call. Filter by `query`, cited `norm` ("DSG §1"), `case_number`, `decided_from`/`decided_to`, and `decision_type` (`headnote`, `full_text`, or `all`, the default). Court-specific filters include `court_name` (justiz), `state` (lvwg/uvs), and `collection_number` (vfgh/vwgh/uvs); one sent to the wrong court fails as `court_filter_mismatch`
 - `include_decisions: true` adds `decisions[]` to justiz, vfgh, and verg headnotes: each decision's date, case number, link, and annotation. Off by default, since a long-standing justiz headnote can list over 200
+- On `vfgh`, `vwgh`, `uvs` and `normenliste`, copy a phrase from `indexes` into `index`. Labels vary by court, so start with a number such as `10/10` or a word such as `Datenschutz`
 - `norm` searches an article in any spelling ("Art. 6 DSGVO", "DSGVO Art6", "Artikel 6 MRK") under all three spellings RIS indexes, and the notice names the expression sent
 - Records carry `case_numbers` (a headnote lists every decision it covers), `decision_date`, `ecli`, `norms_cited`, and `guiding_principle` on headnotes; justiz records add `legal_areas`, justiz decision texts `subject_areas` (Fachgebiete) and `reported_in` (the journals reporting the decision), justiz headnotes `rechtssatz_numbers`, and vwgh headnotes `rechtssatz_ordinal`. GBK opinions include the senate, discrimination ground, and conduct described by RIS when available
+- `beachte` carries RIS source notes, including joined cases and commentary. VwGH decisions awaiting classification carry `evaluation_pending: true`. A `norm` search can miss them. The first page reports the court-wide count for recent windows when available
 - `court: normenliste` returns indexed laws under `norm_index` instead of decisions
 
 ---
@@ -79,6 +83,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 - `scope` is `federal` (default), a Bundesland, `district`, or `municipal`. Filter by `number`, `part`, `type`, `published_from`/`published_to`, `issuer`, `district_authority`, or `municipality`; state scopes also take `series` and `state_era`. For district or municipal entries, pass the Bundesland as `state`. Searching municipal Oberösterreich by state requires the municipality’s exact RIS spelling. In Niederösterreich’s `legacy` series, use `systematic_number` for a Gliederungszahl such as `0001/1-62`, optionally with `in_force_as_of`
 - Federal queries are served from one era (BgblAuth 2004+, BgblPdf 1945–2003, BgblAlt 1848–1940), echoed as `servedApplication`; a date range spanning two eras fails as `cross_tier_range` with the dates to split at. `BgblAlt` (1848–1940) is metadata-only with no full text: narrow it with `title`, `number`, and `published_from`/`published_to` — passing `query` searches `Titel` (German operators `UND`/`ODER`/`NICHT`) when `title` is omitted, or is not applied when `title` is also set, with a notice
 - Records carry `application` (the code `ris_get_document` takes with `document_number`, equal to `servedApplication`), `binding` (`authentic`, `historical_record`, `consolidated_informational`), `authentic_pdf_url` where one exists, `alex_url` (ÖNB scan) for 1848–1940, `celex_references` where applicable, and `promulgation` on federal entries from 1848–2003 and on district entries. District and municipal records carry the state when available. Municipal records can also identify the district and municipality. A municipal association is identified by `issuer`
+- Where filed, `parliamentary_materials` links an act to its legislative history. BGBl. I Nr. 98/2025 pairs `Gesetzgebungsperiode: "XXVIII"` with `Regierungsvorlage: ["310"]`. Older federal gazettes carry chamber references as prose. State gazettes can include direct links
 
 ---
 
@@ -107,7 +112,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
   - a space can stand for a hyphen in a federal abbreviation ("IG L" → IG-L). Literal abbreviations rank first. An exact federal title ("Immissionsschutzgesetz – Luft") outranks a longer title containing it
   - sub-provisions are set aside ("Art. 6 (1) B-VG" → B-VG Art 6), and an ordinal-led abbreviation reads like any other ("1. COVID-19-JuBG §1")
   - a cited version is set aside ("ABGB idF BGBl I 2010/28 §988" → ABGB § 988 as in force on the requested date, never the amending act's gazette entry), with a note saying the cited version was not applied
-  - an entry citing several provisions ("DSG §1, §24", "ZPO §179. ZPO §275 Abs2") resolves the first and names the rest
+  - a list or range resolves its first provision and names the rest. `§§ 2 f AVRAG` starts at § 2. With a single `§`, `§ 2 f AVRAG` tries § 2f first. An attached suffix stays attached
   - federal law whose record names another act ("PassG-DV" for "PassG §14"), or a lettered section beside the cited one ("§ 62a" for "ApoG §62"), is never returned; a miss names it. A law RIS files under a longer name ("GVG-B 2005" for "GVG §5") is returned with a note naming it
 - A law name the courts shorten to -G, -O, -OG, -V, or -VO ("PrivatstiftungsG §17"), when nothing else matched, is searched once more spelled out, and a hit counts only when title, cited year, and section all agree. A state marker before or after the name ("Krnt JagdG 2000") selects that state's law over a `state` hint. A law name with no Latin letter returns `found: false` without a RIS request
 - An EU act RIS does not consolidate ("DSGVO Art32", "RL 2006/123/EG", "VO (EG) 178/2002 Art3") returns `found: false` with its EUR-Lex link, without a RIS request
@@ -115,6 +120,8 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 - A string of several gazette cites, as a consolidated record's `promulgation` joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite and names the others; a first cite in a gazette the lookup does not read returns `found: false` without a search. A state organ carrying its Bundesland ("LGBlNÖ Nr. 72/2016") needs no `state` hint, and a disagreeing hint is reported as not applied
 - An RIS ELI link (a consolidated-law or authentic-gazette record's `eli` or `document_url`, over `https` or `http`, with or without the scheme) resolves to the provision or entry it names, whatever version is in force; `in_force_as_of` and `state` don't apply. A path that spells a gazette cite (`/eli/bgbl/{I|II|III}/{year}/{number}`, `/eli/lgbl/{state}/{year}/{number}`, or `/eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number}` with no part, as before 1997) followed by nothing but date, language, or format segments resolves as that cite (`/eli/bgbl/II/2026/317`, `/eli/bgbl/1974/60`). Other `/eli/` layouts, including a provision's path cut before its document number (`/eli/bgbl/i/1999/165/A2P4`), return `found: false`, `kind: unknown`, without a request
 - A Rechtssatz number ("RS0022961", "RIS-Justiz RS0022961 [T3]", "RW0001127") resolves to that headnote through Justiz whatever the `court` hint; a bracketed T number is not searched
+- Include the decision date to distinguish cases that share a number (`VwGH 27.6.2022, Ra 2021/03/0328`, `6 Ob 56/21k (22.1.2022)`). On a headnote the lookup checks the linked decision for that number. The note says when RIS supplies no date to check
+- Older privacy and equal-treatment file numbers such as `K121.246/0008-DSK/2007` and `GBK I/722/16` identify their courts. A leading `GZ` label can appear on either side of a court prefix
 - A VwGH Geschäftszahl may carry `E|B [VS] <date>` ("2006/08/0319 E 19. Dezember 2007 RS 2", "Ra 2021/03/0328 E VS 27. Juni 2022 RS 3", "Ra 2023/21/0101 B 09.02.2026") — validated offline for calendar validity and filtered by `decision_date` and `E`/`B` kind (`Erkenntnis`/`ErkenntnisVS`, `Beschluss`/`BeschlussVS`) before ranking or RS-ordinal selection — and/or a Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7") resolving to that decision's headnote with that `rechtssatz_ordinal`, not the one whose ECLI ends in that number; a paragraph number ("Ra 2022/04/0049, Rz 31") is not searched and the decision text resolves
 - A case number resolves only to a document that carries it: the decision text, then a Rechtssatz that decision leads, then one that lists it. Letter case and the spaces around a number's letters don't matter (RIS finds nothing for a number with a space on both sides of its dash), a trailing `ua` or `u.a.` is not searched, a number cited without its register word ("2026/03/0027" for "Ra 2026/03/0027") matches behind one stored as cited, and a cite joining several numbers needs all of them. A decision filed under several numbers ("LVwG-2025/49/1817-1 bis LVwG-2025/49/1828-1") resolves by each one it spells out. When no decision carries the number as written, its sheet number ("Ra 2026/03/0027-5", "W221 1436056-1/5E") is left off for one more search per court, and the note says so. A number with no digit returns `found: false` without a RIS request
 - `include_decisions: true` adds `decisions[]` to a resolved headnote, as on `ris_search_case_law`
@@ -127,6 +134,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 - Address by `document_number` + `application`, or by a `document_url`: a record's own `document_url` or `eli` (an ELI or `Dokument.wxe` web view, read for the document it names), a `content_urls` entry, or a draft's `materials[].url`, without the mark closing the sentence it was copied from; `format` is `markdown` (default), `html`, `xml`, or `urls_only`
 - Every result carries `binding_status` and `authentic_pdf_url` where one exists. Where a PDF is the only rendition (district and municipal promulgations, court rules, party-transparency decisions, council minutes, and draft companions filed without HTML), `markdown` returns the text extracted from it: plain text with a `--- Page N of M ---` line before each page, `text_source: pdf`, and a notice naming the PDF. A scanned PDF with no text layer, one over 16 MiB, or one that cannot be fetched in time returns a notice with the usable URL instead of failing, as do `html` and `xml` there and the 1848–1940 gazettes, which have no PDF to read
 - Markdown writes image references as absolute URLs on the content host. A rendition that is nothing but page images reads its PDF's text, and keeps the image URLs with a notice when the PDF has none
+- In Markdown, `10^5` marks a raised exponent. Merged rows repeat the shared value. A `←` marks a column covered by the cell to its left
 - Markdown over 40,000 bytes returns `kind: outline`; oversized §/Artikel/Anlage sections (> 40,000 B) split by inner headings (`<section> — <heading>`) or parts (`(Part n of N)`), while passing the unsplit parent name in `sections` still returns the whole section with a notice. `html` and `xml` over 40,000 bytes return `kind: link` with `byte_size` and `content_urls`, so read with `markdown`
 
 ---
@@ -135,6 +143,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 
 - `application` (any of the 39 codes) plus `changed_from`/`changed_to`; `include_deleted` adds removals, which no other tool reports
 - Non-deleted rows carry `imported` (`Technisch.ImportTimestamp`, the History filter timestamp), `binding_status`, and `changed`/`published` where RIS records them (gazette, promulgation, sectoral, and PDF applications omit `Allgemein.Geaendert`); deletions set `deleted: true` with `deleted_at` (no `imported`)
+- Changed consolidated-law and court records retain `beachte` when RIS provides it
 - Law rows carry `section_label`, `law_id`, and `in_force_from`/`in_force_until` (no end date is not the same as in force now); decision rows (`Judikatur` + `Upts`) carry `case_numbers` and `decision_date`, `Sonstige` decrees/announcements (`Erlaesse`, `Avn`, `KmGer`, `PruefGewO`) carry `case_numbers` (no `decision_date`), and `Mrp`, `Avsv`, `Spg`, `Gr` carry neither
 
 ---
@@ -163,6 +172,7 @@ RIS-specific:
 - Dates are `YYYY-MM-DD`; search tools page with `page` and `page_size` (1–100, served as pages of 10 or 20; default 20); omit a text filter rather than sending it blank
 - A text filter RIS ignores (`!!!`) fails the search as `invalid_query`, naming the field, instead of returning unfiltered results; symbols RIS indexes (`§`, `%`, `&`) work
 - `query` takes `UND`/`ODER`/`NICHT` on every German collection and `AND`/`OR`/`NOT` only on the English translations; neither set works in the other
+- Typographic double quotes around a full-text phrase work like straight quotes. Write umlauts as in the source. RIS matches `ss` and `ß`, but `Aerztegesetz` can miss `Ärztegesetz`. Zero-hit searches suggest a spelling, and a norm lookup tries it after literal matches fail
 - `sort_direction` without `sort_by` is ignored, with a notice naming the `sort_by` values
 - Court, application, state, and ministry codes come from `ris_list_reference`
 - Tool descriptions are English; titles, field values, and RIS error messages stay German
@@ -172,6 +182,7 @@ Agent-friendly output:
 - Every record carries a typed binding status (`authentic`, `consolidated_informational`, `historical_record`, `decision`, `preparatory`, `administrative_directive`, `translation`)
 - Paged results report `totalCount` and `truncated` and echo what the server applied, such as `appliedInForceAsOf` and `servedApplication`
 - Typed error reasons (`court_filter_mismatch`, `cross_tier_range`, `invalid_query`, `document_not_found`, …) and zero-hit notices name the next call
+- `rate_limited` carries `retryAfter` when supplied. Wait before retrying with fewer concurrent requests. `access_denied` and `endpoint_not_found` require an operator check
 
 ## Getting started
 

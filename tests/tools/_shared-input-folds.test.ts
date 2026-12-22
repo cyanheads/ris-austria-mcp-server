@@ -226,6 +226,31 @@ describe('RIS_FOLD_INPUT_SPELLINGS=false — strict validation for every fold', 
   });
 });
 
+describe('case-number labels (#163)', () => {
+  afterEach(() => vi.doUnmock('@/services/ris/ris-service.js'));
+  it.each(['true', 'false'])('respects RIS_FOLD_INPUT_SPELLINGS=%s', async (value) => {
+    vi.stubEnv('RIS_FOLD_INPUT_SPELLINGS', value);
+    vi.resetModules();
+    const searchCaseLaw = vi.fn().mockResolvedValue({ hits: [], page: 1, pageSize: 20, total: 0 });
+    vi.doMock('@/services/ris/ris-service.js', () => ({
+      getRisService: () => ({ searchCaseLaw }),
+    }));
+    const utils = await import('@cyanheads/mcp-ts-core/utils');
+    info = vi.spyOn(utils.logger, 'info');
+    const { risSearchCaseLaw: search } = await import(
+      '@/mcp-server/tools/definitions/ris-search-case-law.tool.js'
+    );
+    const result = await runToolContract(search, { court: 'dok', case_number: 'GZ 77/8-DOK/09' });
+    expect(result.isError).not.toBe(true);
+    const enabled = value === 'true';
+    expect(searchCaseLaw.mock.calls[0]?.[0].caseNumber).toBe(
+      enabled ? '77/8-DOK/09' : 'GZ 77/8-DOK/09',
+    );
+    expect(recorded).toEqual(enabled ? [countAt('ris_search_case_law', 'case_number')] : []);
+    expect(info).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  });
+});
+
 describe('section-prefix folding in ris_search_legislation (#125)', () => {
   async function loadLegislationWithMockService(foldEnv?: string) {
     if (foldEnv !== undefined) vi.stubEnv('RIS_FOLD_INPUT_SPELLINGS', foldEnv);

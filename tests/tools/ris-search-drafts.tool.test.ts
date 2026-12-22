@@ -35,6 +35,7 @@ import {
   expectUnansweredCheck,
   HOSTILE_TEXT,
   PAGE_ONE,
+  readCommonMark,
   readFormatBlock,
   successNotice,
   type TotalOf,
@@ -59,6 +60,34 @@ async function captureError(result: unknown | Promise<unknown>): Promise<McpErro
 
 beforeEach(() => {
   searchDrafts.mockReset();
+});
+
+it('suggests an umlaut spelling on a miss without changing the request (#164)', async () => {
+  searchDrafts.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchDrafts, {
+    stage: 'review_drafts',
+    title: 'Aerzte*',
+  });
+  expect(searchDrafts).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(searchDrafts.mock.calls[0]![0])).toContain('Aerzte*');
+  expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining('Ärzte*') });
+  expect(readCommonMark(contentText(result))).toContain('Ärzte*');
+});
+
+it('searches a typographic phrase with straight quotes and reports it once (#157)', async () => {
+  searchDrafts.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchDrafts, {
+    stage: 'review_drafts',
+    query: '„höhere Gewalt“ UND "mehr Geld"',
+  });
+  expect(searchDrafts).toHaveBeenCalledTimes(1);
+  expect(searchDrafts.mock.calls[0]![0]).toMatchObject({
+    query: '"höhere Gewalt" UND "mehr Geld"',
+  });
+  expect(result.structuredContent).toMatchObject({
+    notice: expect.stringContaining('straight double quotes'),
+  });
+  expect(contentText(result).match(/straight double quotes/g)).toHaveLength(1);
 });
 
 describe('risSearchDrafts — local guards (no service call)', () => {

@@ -63,7 +63,7 @@ function rawFixture(name: string): string {
   return readFileSync(new URL(`../fixtures/ris/${name}`, import.meta.url), 'utf8');
 }
 
-/** Mirrors the tool's own (unexported) `todayInAustria()` for asserting the defaulted date. */
+/** Compute the expected default independently of the shared date helper. */
 function todayInAustria(): string {
   return new Intl.DateTimeFormat('en-CA', {
     day: '2-digit',
@@ -82,6 +82,88 @@ async function captureError(result: unknown | Promise<unknown>): Promise<McpErro
 
 beforeEach(() => {
   searchLegislation.mockReset();
+});
+
+it('suggests an umlaut spelling on a miss without changing the request (#164)', async () => {
+  searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchLegislation, { title: 'Aerzte*' });
+  expect(searchLegislation).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(searchLegislation.mock.calls[0]![0])).toContain('Aerzte*');
+  expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining('Ärzte*') });
+  expect(readCommonMark(contentText(result))).toContain('Ärzte*');
+});
+
+it('searches a typographic phrase with straight quotes and reports it once (#157)', async () => {
+  searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchLegislation, {
+    language: 'english',
+    query: '„höhere Gewalt“ UND "mehr Geld"',
+  });
+  expect(searchLegislation).toHaveBeenCalledTimes(1);
+  expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+    query: '"höhere Gewalt" UND "mehr Geld"',
+  });
+  expect(result.structuredContent).toMatchObject({
+    notice: expect.stringContaining('straight double quotes'),
+  });
+  expect(contentText(result).match(/straight double quotes/g)).toHaveLength(1);
+});
+
+it('never suggests a spelling change on a hit (#164)', async () => {
+  searchLegislation.mockResolvedValue(
+    parseSearchResponse(fixture('search-brkons-dsg-section-1.json')),
+  );
+  const result = await runToolContract(risSearchLegislation, { query: 'Israel' });
+  expect(contentText(result)).not.toContain('Isräl');
+  expect(result.structuredContent).not.toHaveProperty('notice');
+});
+
+describe('reversed section ranges (#158)', () => {
+  it.each([
+    ['01300', '1293'],
+    ['5a', '5'],
+    ['5C', '5a'],
+    ['§ 10', '§ 5'],
+    ['9007199254740993', '9007199254740992'],
+  ])('answers %s to %s locally with swapped bounds', async (section_from, section_to) => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+    for (const scope of ['federal', 'wien'] as const) {
+      const result = await runToolContract(risSearchLegislation, {
+        scope,
+        section_from,
+        section_to,
+        page: 3,
+        page_size: 50,
+        include_all_versions: true,
+        in_force_as_of: '2026-01-01',
+      });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(result.structuredContent).toMatchObject({
+        totalCount: 0,
+        results: [],
+        page: 3,
+        pageSize: 20,
+      });
+      const notice = successNotice(result);
+      expect(notice).toMatch(/page_size.*in_force_as_of.*reversed/);
+      expect(notice).toContain(
+        `section_from ${section_to.replace('§ ', '')}, section_to ${section_from.replace('§ ', '')}`,
+      );
+      expect(notice).not.toMatch(/searched|repealed/);
+    }
+  });
+
+  it.each([
+    ['9', '10'],
+    ['005A', '5a'],
+    ['X', 'IV'],
+    ['12xy', '11'],
+    ['8', undefined],
+  ])('preserves %s to %s', async (section_from, section_to) => {
+    searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+    await runToolContract(risSearchLegislation, { section_from, section_to });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('risSearchLegislation — local guards (no service call)', () => {
@@ -495,16 +577,12 @@ describe('risSearchLegislation — error mapping', () => {
   });
 
   it('leaves an unmapped service code untouched rather than folding it into a neighbour', async () => {
-    // The shared mapper resolves only the four codes the contract covers. Anything else —
-    // a 429, a 403 — must reach the framework classifier with its own code intact rather
-    // than being collapsed into invalid_query or upstream_error.
-    searchLegislation.mockRejectedValue(
-      new McpError(JsonRpcErrorCode.RateLimited, 'RIS is throttling this client.', {}),
-    );
+    // A code outside the contract must reach the framework classifier intact.
+    searchLegislation.mockRejectedValue(new McpError(JsonRpcErrorCode.Conflict, 'Conflict.', {}));
     const ctx = createMockContext({ errors: risSearchLegislation.errors });
     const input = risSearchLegislation.input.parse({ query: 'Datenschutz' });
     const err = await captureError(risSearchLegislation.handler(input, ctx));
-    expect(err.code).toBe(JsonRpcErrorCode.RateLimited);
+    expect(err.code).toBe(JsonRpcErrorCode.Conflict);
     expect(err.data?.reason).toBeUndefined();
   });
 });

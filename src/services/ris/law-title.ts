@@ -131,7 +131,7 @@ export function splitTrailingYear(
 ): { base: string; year: string } | undefined {
   const year = abbreviation.slice(-4);
   return abbreviation.length > 5 &&
-    abbreviation.charAt(abbreviation.length - 5) === ' ' &&
+    /\s/.test(abbreviation.charAt(abbreviation.length - 5)) &&
     /^\d{4}$/.test(year)
     ? { base: abbreviation.slice(0, -5), year }
     : undefined;
@@ -145,6 +145,12 @@ export function splitTrailingYear(
  * {@link MAX_NAME_LENGTH}.
  */
 export function readShortLawName(name: string): ShortLawName | undefined {
+  const parsed = readLawName(name);
+  return parsed && parsed.short !== parsed.full ? parsed : undefined;
+}
+
+/** Read state and year even on full titles, so spelling retries can check the same identity. */
+export function readLawName(name: string): ShortLawName | undefined {
   if (name.length > MAX_NAME_LENGTH || ACT_NUMBER.test(name)) return;
   const bare = name
     .replace(/\s+/g, ' ')
@@ -168,7 +174,7 @@ export function readShortLawName(name: string): ShortLawName | undefined {
 
   const short = words.join(' ');
   const full = short.replace(SHORTENED_PART, (ending) => ENDINGS[ending as keyof typeof ENDINGS]);
-  if (full === short) return;
+  if (!short) return;
   return {
     full,
     short,

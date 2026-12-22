@@ -22,6 +22,7 @@ import {
   validationError,
 } from '@cyanheads/mcp-ts-core/errors';
 
+import { type ParliamentaryMaterials, parliamentaryMaterials } from './parliamentary-materials.js';
 import type {
   OneOrMany,
   RawBezirkeMeta,
@@ -38,6 +39,7 @@ import type {
   RawLandesrechtMeta,
   RawOgdResponse,
   RawOgdSearchResult,
+  RawParliamentaryFields,
   RawRisError,
   RawSonstigeMeta,
   RawWrappedList,
@@ -397,6 +399,28 @@ function gazetteCite(organ: string | undefined, number: string | undefined): str
   return parts.every(Boolean) ? parts.join(' ') : undefined;
 }
 
+/** Preserve internal blank lines and literal text in RIS's applicability and source notes. */
+function beachte(value: string | undefined): string | undefined {
+  return trimmedText(rawText(value)?.replace(/<br\s*\/?>/giu, '\n'));
+}
+
+/** Keep RIS labels and list order, excluding nil elements and unrelated application metadata. */
+function materials(node: RawParliamentaryFields | undefined): ParliamentaryMaterials | undefined {
+  if (!node) return;
+  const references: Record<string, string | string[]> = Object.create(null);
+  for (const [field, value] of Object.entries(node)) {
+    if (!Object.hasOwn(parliamentaryMaterials.shape, field)) continue;
+    if (typeof value === 'string') {
+      const scalar = trimmedText(value);
+      if (scalar) references[field] = scalar;
+    } else {
+      const items = coerceWrappedList(value).filter((item) => item.trim() !== '');
+      if (items.length) references[field] = items;
+    }
+  }
+  return Object.keys(references).length ? parliamentaryMaterials.parse(references) : undefined;
+}
+
 /** Map the shared consolidated-law node (BrKons / LrKons). */
 function mapConsolidated(kons: RawBundesrechtMeta['BrKons']): {
   [K in keyof RisConsolidatedFields]: RisConsolidatedFields[K] | undefined;
@@ -405,6 +429,7 @@ function mapConsolidated(kons: RawBundesrechtMeta['BrKons']): {
   return {
     abbreviation: cleanText(kons?.Abkuerzung),
     amendment: cleanText(kons?.Aenderung),
+    beachte: beachte(kons?.Beachte),
     inForceFrom: rawText(kons?.Inkrafttretensdatum),
     inForceUntil: rawText(kons?.Ausserkrafttretensdatum),
     indexes: coerceWrappedList(kons?.Indizes),
@@ -443,6 +468,7 @@ function mapBundesrecht(raw: RawBundesrechtMeta): RisBundesrechtMetadata {
       ]),
     ],
     controller: 'Bundesrecht',
+    parliamentaryMaterials: materials(BgblAuth ?? BgblPdf),
     decided: rawText(RegV?.Beschlussdatum),
     eli: rawText(raw.Eli),
     gazetteNumber:
@@ -491,6 +517,7 @@ function mapLandesrecht(raw: RawLandesrechtMeta): RisLandesrechtMetadata {
       ]),
     ],
     controller: 'Landesrecht',
+    parliamentaryMaterials: materials(LgblAuth),
     eli: rawText(LrKons?.Eli) ?? rawText(LgblAuth?.EuropeanLegislationIdentifier),
     gazetteNumber:
       rawText(LgblAuth?.Lgblnummer) ??
@@ -595,10 +622,28 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
   const gbk = appKey === 'Gbk' ? node : undefined;
   const rechtssatzNumbers = justiz ? coerceWrappedList(node.Rechtssatznummern) : [];
   const subjectAreas = justiz ? coerceWrappedList(node.Fachgebiete) : [];
+  let normsCited = coerceWrappedList(raw.Normen);
+  let indexes = coerceWrappedList(node.Indizes);
+  let keywords = keywordList(raw.Schlagworte);
+  let evaluationPending: true | undefined;
+  if (appKey === 'Vwgh') {
+    // The same placeholder can occur in any of the three classification fields.
+    const classified = (value: string) => {
+      if (value.trim() !== 'Auswertung in Arbeit!') return true;
+      evaluationPending = true;
+      return false;
+    };
+    normsCited = normsCited.filter(classified);
+    indexes = indexes.filter(classified);
+    if (keywords?.includes('Auswertung in Arbeit!')) {
+      keywords = keywords.split(', ').filter(classified).join(', ') || undefined;
+    }
+  }
   return prune<RisJudikaturMetadata>({
     // The VwGH short form is on every Normenliste record and is the form its citations use;
     // `Abkuerzung` is sparse and frequently repeats the full title instead.
     abbreviation: rawText(node.AbkuerzungDesVerwaltungsgerichtshofes) ?? rawText(node.Abkuerzung),
+    beachte: beachte(node.Beachte),
     caseNumbers: splitCaseNumbers(coerceWrappedList(raw.Geschaeftszahl), justiz),
     collectionNumber: rawText(node.Sammlungsnummer),
     controller: 'Judikatur',
@@ -612,16 +657,17 @@ function mapJudikatur(raw: RawJudikaturMeta): RisJudikaturMetadata {
     ecli: rawText(raw.EuropeanCaseLawIdentifier),
     guidingPrinciple: cleanText(node.Leitsatz),
     headnotesUrl: rawText(raw.RechtssaetzeUrl),
-    indexes: coerceWrappedList(node.Indizes),
+    evaluationPending,
+    indexes,
     issuingBody: rawText(node.EntscheidendeBehoerde),
-    keywords: keywordList(raw.Schlagworte),
+    keywords,
     // `Undefined` is RIS's no-value member of the Rechtsgebiet enum, not a legal area.
     legalAreas: justiz
       ? coerceWrappedList(node.Rechtsgebiete).filter((area) => area !== 'Undefined')
       : [],
     legalForceNote: cleanText(node.Anfechtung),
     normType: rawText(node.Typ),
-    normsCited: coerceWrappedList(raw.Normen),
+    normsCited,
     note: cleanText(node.Anmerkung),
     rechtssatzNumbers: rechtssatzNumbers.length > 0 ? rechtssatzNumbers : undefined,
     rechtssatzOrdinal: appKey === 'Vwgh' ? rawText(node.Rechtssatznummer) : undefined,

@@ -49,6 +49,18 @@ function expectValidationError(fn: () => unknown, messagePart?: string): void {
   if (messagePart !== undefined) expect(caught!.message).toContain(messagePart);
 }
 
+describe('case-law Index (#165)', () => {
+  it.each(RIS_COURTS)('only sends Index where $application honors it', ({ code: court }) => {
+    const build = () => buildCaseLawRequest({ court, index: '10/10' });
+    if (['vwgh', 'vfgh', 'uvs', 'normenliste'].includes(court)) {
+      expect(build().params).toMatchObject({ Index: '10/10' });
+    } else {
+      expectValidationError(build, 'index');
+    }
+    expect(buildCaseLawRequest({ court }).params).not.toHaveProperty('Index');
+  });
+});
+
 describe('buildLegislationRequest', () => {
   it('maps the full BrKons filter set to confirmed spellings', () => {
     const { controller, params } = buildLegislationRequest({

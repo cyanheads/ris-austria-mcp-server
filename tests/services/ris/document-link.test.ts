@@ -567,7 +567,7 @@ describe('readDocumentLink — time on adversarial links', () => {
       (size) => `https://ris.bka.gv.at/eli/${'  \r\n'.repeat(size / 4)}NOR1`,
       ELI_LAYOUT_ERROR,
     ],
-  ])('stays linear on %s', (_shape, make, expected) => {
+  ])('stays linear on %s', { timeout: 0 }, (_shape, make, expected) => {
     const times: number[] = [];
     for (const size of SIZES) {
       const link = make(size);

@@ -28,6 +28,7 @@ import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   failMinistrySearchError,
   filterText,
+  foldQuery,
   isoDateString,
   joinNotices,
   pageSizeParam,
@@ -35,6 +36,8 @@ import {
   reversedWindowNotice,
   SORT_DIRECTION_DESCRIPTION,
   servePageSize,
+  spellingNoticeTrailer,
+  umlautHint,
   unusedSortDirectionNotice,
 } from './_shared.js';
 
@@ -224,12 +227,12 @@ export const risSearchDrafts = tool('ris_search_drafts', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases; wildcard * is trailing-only. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected.',
+        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     ministry: filterText
       .optional()
@@ -288,6 +291,7 @@ export const risSearchDrafts = tool('ris_search_drafts', {
         'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (decided_from later than decided_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
+  enrichmentTrailer: { notice: spellingNoticeTrailer },
   errors: [
     {
       reason: 'stage_filter_mismatch',
@@ -310,6 +314,31 @@ export const risSearchDrafts = tool('ris_search_drafts', {
       when: 'A page past the last page of results; or RIS dropping a text filter whose value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it — the message names the field; or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message. Ministry codes: ris_list_reference topic ministries.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'endpoint_not_found',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The RIS API endpoint returned HTTP 404. The number of matches is unknown.',
+      retryable: false,
+      recovery: 'Ask the operator to check RIS_API_BASE_URL and the requested API path.',
       thrownBy: 'service',
     },
     {
@@ -367,9 +396,10 @@ export const risSearchDrafts = tool('ris_search_drafts', {
       return { results: [] };
     }
 
+    const phrase = foldQuery(query);
     const params: DraftsSearchParams = {
       stage,
-      ...(query !== undefined && { query }),
+      ...(phrase.query !== undefined && { query: phrase.query }),
       ...(title !== undefined && { title }),
       ...(ministry !== undefined && { ministry }),
       ...(inReviewOn !== undefined && { inReviewOn }),
@@ -430,6 +460,8 @@ export const risSearchDrafts = tool('ris_search_drafts', {
     const notice = joinNotices(
       served.notice,
       unusedSortDirectionNotice(input, SORT_VALUES),
+      phrase.notice,
+      result.total === 0 ? umlautHint({ query, title }) : undefined,
       zeroHit,
       uncheckedFilterNotice,
     );

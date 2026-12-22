@@ -21,6 +21,13 @@ export interface SearchSyntaxRule {
 /** The RIS search grammar. */
 export const RIS_SEARCH_SYNTAX = [
   {
+    element: 'German spelling',
+    appliesTo: 'title, query, norm',
+    description:
+      'RIS ignores letter case and treats ss and ß alike. Write ä, ö and ü as written in the source. The spellings ae, oe and ue can miss an umlaut.',
+    example: 'Ärztegesetz 1998',
+  },
+  {
     element: 'UND / AND',
     appliesTo: 'Full-text fields (query / Suchworte)',
     description:
@@ -50,7 +57,8 @@ export const RIS_SEARCH_SYNTAX = [
   {
     element: '"..."',
     appliesTo: 'Full-text fields (query / Suchworte)',
-    description: 'Quotes an exact phrase.',
+    description:
+      'Quotes an exact phrase. Full-text query converts paired „…“, “…”, „…”, »…«, «…» and ‚…‘ to straight double quotes with a notice. Title searches, including query on BgblAlt, are unchanged.',
     example: '"personenbezogene Daten"',
   },
   {

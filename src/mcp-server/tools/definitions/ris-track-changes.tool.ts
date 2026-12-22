@@ -79,6 +79,12 @@ const ChangeRecordSchema = z
       .describe(
         'RIS law number (Gesetzesnummer) the section belongs to — consolidated-law rows only. Group a feed by law with it, or pass it to ris_search_legislation law_id for the law’s versions.',
       ),
+    beachte: z
+      .string()
+      .optional()
+      .describe(
+        'RIS note on a changed record. Read it for limits on the effect of a consolidated provision or for court-specific source information on a decision.',
+      ),
     in_force_from: z
       .string()
       .optional()
@@ -183,6 +189,7 @@ function toRecord(change: RisChange, bindingStatus: RisBindingStatus): ChangeRec
   return {
     binding_status: bindingStatus,
     ...(caseNumbers.length > 0 && { case_numbers: [...caseNumbers] }),
+    ...('beachte' in md && { beachte: md.beachte }),
     ...(decisionDate !== undefined && { decision_date: decisionDate }),
     ...(inForceFrom !== undefined && { in_force_from: inForceFrom }),
     ...(inForceUntil !== undefined && { in_force_until: inForceUntil }),
@@ -276,6 +283,31 @@ export const risTrackChanges = tool('ris_track_changes', {
       when: 'RIS rejected a parameter value in-band — its Client error message is passed through verbatim and names the offending element (e.g. a page past the last page of the change window).',
       recovery:
         'Correct the parameter named in the message — for a page past the end, request a lower page, starting from 1.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'endpoint_not_found',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The RIS API endpoint returned HTTP 404. The number of matches is unknown.',
+      retryable: false,
+      recovery: 'Ask the operator to check RIS_API_BASE_URL and the requested API path.',
       thrownBy: 'service',
     },
     {
@@ -399,6 +431,7 @@ export const risTrackChanges = tool('ris_track_changes', {
         const until = r.in_force_until !== undefined ? esc(r.in_force_until) : 'no end date';
         lines.push(`**In force:** ${from} → ${until}`);
       }
+      field('Beachte', r.beachte);
       field('Decided', r.decision_date);
       field('Organ', r.organ);
       lines.push(`**Binding:** ${r.binding_status}`);

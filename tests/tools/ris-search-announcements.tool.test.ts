@@ -69,6 +69,34 @@ beforeEach(() => {
   searchAnnouncements.mockReset();
 });
 
+it('suggests an umlaut spelling on a miss without changing the request (#164)', async () => {
+  searchAnnouncements.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchAnnouncements, {
+    collection: 'ministerial_decrees',
+    norm: 'Aerzte*',
+  });
+  expect(searchAnnouncements).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(searchAnnouncements.mock.calls[0]![0])).toContain('Aerzte*');
+  expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining('Ärzte*') });
+  expect(readCommonMark(contentText(result))).toContain('Ärzte*');
+});
+
+it('searches a typographic phrase with straight quotes and reports it once (#157)', async () => {
+  searchAnnouncements.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchAnnouncements, {
+    collection: 'veterinary',
+    query: '„höhere Gewalt“ UND "mehr Geld"',
+  });
+  expect(searchAnnouncements).toHaveBeenCalledTimes(1);
+  expect(searchAnnouncements.mock.calls[0]![0]).toMatchObject({
+    query: '"höhere Gewalt" UND "mehr Geld"',
+  });
+  expect(result.structuredContent).toMatchObject({
+    notice: expect.stringContaining('straight double quotes'),
+  });
+  expect(contentText(result).match(/straight double quotes/g)).toHaveLength(1);
+});
+
 describe('risSearchAnnouncements — local guards (no service call)', () => {
   it('rejects number sent to court_rules (not in its param matrix)', async () => {
     const ctx = createMockContext({ errors: risSearchAnnouncements.errors });

@@ -49,6 +49,13 @@ const headnote = (...caseNumbers: string[]) =>
 
 const carries = (cited: string, hit: RisHit) => matchCaseNumber(cited)(hit) !== undefined;
 
+it.each(['GZ ', 'GZ: ', 'gz.', 'GZ. '])('ignores the label %s on either side (#163)', (label) => {
+  const number = '77/8-DOK/09';
+  expect(matchCaseNumber(number)(text(label + number))?.rank).toBe(0);
+  expect(matchCaseNumber(label + number)(text(number))?.rank).toBe(0);
+  expect(carries(label + number, text('78/8-DOK/09'))).toBe(false);
+});
+
 describe('matchCaseNumber — every form a citer writes a stored number in (#136)', () => {
   // [form, the cites it makes of one stored value — none when the form does not apply to it]
   const FORMS: ReadonlyArray<[string, (value: string) => string[]]> = [
@@ -111,17 +118,20 @@ describe('matchCaseNumber — every form a citer writes a stored number in (#136
     },
   );
 
-  it('matches two records only when they hold one number in common', () => {
-    const pairs = CORPUS.flatMap(({ caseNumbers: [cited = ''], documentNumber }) => {
+  it.each(CORPUS)(
+    'matches $documentNumber to another record only when they hold one number in common',
+    ({ caseNumbers: [cited = ''], documentNumber }) => {
       const match = matchCaseNumber(cited);
-      return CORPUS.filter(
+      const pairs = CORPUS.filter(
         (other) => other.documentNumber !== documentNumber && match(hitOf(other)) !== undefined,
       ).map(({ caseNumbers }) => ({ caseNumbers, cited }));
-    });
-    // A decision text and its Rechtssatz, both sampled.
-    expect(pairs).toContainEqual({ caseNumbers: ['Z18/19'], cited: 'Z18/19' });
-    expect(pairs.filter(({ caseNumbers, cited }) => !caseNumbers.includes(cited))).toEqual([]);
-  });
+      // A decision text and its Rechtssatz, both sampled.
+      if (cited === 'Z18/19') {
+        expect(pairs).toContainEqual({ caseNumbers: ['Z18/19'], cited: 'Z18/19' });
+      }
+      expect(pairs.filter(({ caseNumbers, cited }) => !caseNumbers.includes(cited))).toEqual([]);
+    },
+  );
 });
 
 describe('matchCaseNumber — each number a stored value joins (#148)', () => {

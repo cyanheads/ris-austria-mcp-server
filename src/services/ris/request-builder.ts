@@ -481,6 +481,7 @@ export interface CaseLawSearchParams extends RisPagingParams {
     | 'Religion'
     | 'SexuelleOrientierung'
     | 'Weltanschauung';
+  readonly index?: string;
   readonly issuingBody?: string;
   readonly legalArea?: 'civil' | 'criminal';
   readonly norm?: string;
@@ -500,6 +501,13 @@ export interface CaseLawSearchParams extends RisPagingParams {
 }
 
 const COLLECTION_NUMBER_COURTS = new Set<RisCourtCode>(['uvs', 'vfgh', 'vwgh']);
+/** Only these applications return verifiable subject matches for Index. */
+export const INDEX_COURTS: ReadonlySet<RisCourtCode> = new Set<RisCourtCode>([
+  'uvs',
+  'vfgh',
+  'vwgh',
+  'normenliste',
+]);
 const ISSUING_BODY_COURTS = new Set<RisCourtCode>(['dok', 'dsk', 'pvak', 'verg']);
 const STATE_COURTS = new Set<RisCourtCode>(['lvwg', 'uvs']);
 const NO_DECISION_TYPE_COURTS = new Set<RisCourtCode>(['gbk', 'normenliste', 'upts']);
@@ -514,6 +522,10 @@ export function buildCaseLawRequest(params: CaseLawSearchParams): RisRequest {
 
   bag.setIf('Suchworte', params.query);
   bag.setIf('Norm', params.norm);
+  if (params.index !== undefined) {
+    if (!INDEX_COURTS.has(code)) unsupported('index', court.application);
+    bag.set('Index', params.index);
+  }
   if (params.caseNumber !== undefined) {
     if (code === 'normenliste') unsupported('caseNumber', court.application);
     bag.set(upts ? 'GZ' : 'Geschaeftszahl', params.caseNumber);

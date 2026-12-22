@@ -33,6 +33,7 @@ import {
   escapedNoticeTrailer,
   failMinistrySearchError,
   filterText,
+  foldQuery,
   foldStateNames,
   isoDateString,
   joinNotices,
@@ -44,6 +45,7 @@ import {
   SORT_DIRECTION_DESCRIPTION,
   servePageSize,
   type UnsupportedParam,
+  umlautHint,
   unusedSortDirectionNotice,
 } from './_shared.js';
 
@@ -306,12 +308,12 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases; wildcard * is trailing-only. Valid for all collections. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. Valid for all collections. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — phrase field. Valid for all collections except council_minutes. Omit to leave unfiltered; a blank value is rejected.',
+        'Title search (Titel) — phrase field. Valid for all collections except council_minutes. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     number: filterText
       .optional()
@@ -349,7 +351,7 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     norm: filterText
       .optional()
       .describe(
-        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32" style. veterinary and ministerial_decrees only ("decrees citing the DSG"). An article in any spelling ("B-VG Art57", "Art. 57 B-VG") is searched under all three RIS indexes (Art57, Art 57, Artikel 57), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Omit to leave unfiltered; a blank value is rejected.',
+        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32" style. veterinary and ministerial_decrees only ("decrees citing the DSG"). An article in any spelling ("B-VG Art57", "Art. 57 B-VG") is searched under all three RIS indexes (Art57, Art 57, Artikel 57), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     case_number: filterText
       .optional()
@@ -455,6 +457,31 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
       thrownBy: 'service',
     },
     {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'endpoint_not_found',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The RIS API endpoint returned HTTP 404. The number of matches is unknown.',
+      retryable: false,
+      recovery: 'Ask the operator to check RIS_API_BASE_URL and the requested API path.',
+      thrownBy: 'service',
+    },
+    {
       reason: 'upstream_error',
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'RIS is unreachable, returned a server error, or served an HTML error page.',
@@ -550,9 +577,10 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
 
     // An article token is searched under every spelling RIS indexes it by.
     const normRewrite = norm === undefined ? undefined : rewriteNormArticles(norm);
+    const phrase = foldQuery(query);
     const params: AnnouncementsSearchParams = {
       collection,
-      ...(query !== undefined && { query }),
+      ...(phrase.query !== undefined && { query: phrase.query }),
       ...(title !== undefined && { title }),
       ...(number !== undefined && { number }),
       ...(publishedFrom !== undefined && { publishedFrom }),
@@ -655,6 +683,8 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
       federalPlansOnly,
       normRewrite?.notice,
       undated,
+      phrase.notice,
+      result.total === 0 ? umlautHint({ query, title, norm }) : undefined,
       zeroHit,
       uncheckedFilterNotice,
     );

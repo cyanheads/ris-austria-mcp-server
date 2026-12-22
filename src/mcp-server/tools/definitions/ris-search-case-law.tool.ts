@@ -10,9 +10,11 @@
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
-import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 
+import { getServerConfig } from '@/config/server-config.js';
+import { withoutCaseLabel } from '@/services/ris/case-number.js';
 import {
   COURTS_WITHOUT_DECISION_KIND,
   JUSTIZ_SUBJECT_AREA_HANDBOOK_SPELLINGS,
@@ -23,11 +25,12 @@ import {
   RIS_JUSTIZ_SUBJECT_AREAS,
   RIS_STATES,
 } from '@/services/ris/reference/index.js';
-import type {
-  CaseLawSearchParams,
-  ChangedSinceCode,
-  RisCourtCode,
-  RisStateCode,
+import {
+  type CaseLawSearchParams,
+  type ChangedSinceCode,
+  INDEX_COURTS,
+  type RisCourtCode,
+  type RisStateCode,
 } from '@/services/ris/request-builder.js';
 import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
 import type { RisHeadnoteDecision, RisHit, RisJudikaturMetadata } from '@/services/ris/types.js';
@@ -39,18 +42,23 @@ import {
   failSearchError,
   filterText,
   foldCodeCase,
+  foldQuery,
   foldStateNames,
   isoDateString,
   joinNotices,
   localRejectionRecovery,
   pageSizeParam,
+  recordInputFold,
   renditionLinks,
   reversedWindowNotice,
   rewriteNormArticles,
   rewriteUnsupportedParam,
   SORT_DIRECTION_DESCRIPTION,
+  searchRefusalAdvice,
   servePageSize,
+  todayInAustria,
   type UnsupportedParam,
+  umlautHint,
   unusedSortDirectionNotice,
 } from './_shared.js';
 
@@ -63,6 +71,12 @@ const CHANGED_SINCE_CODES = RIS_CHANGED_SINCE_INTERVALS.map((i) => i.code) as [
 
 /** Courts whose RIS search schema carries no Entscheidungsart (decision_kind) parameter. */
 const NO_DECISION_KIND = new Set<string>(COURTS_WITHOUT_DECISION_KIND);
+
+/** Compare calendar days in Vienna. A leap day in the prior year remains within the window. */
+function withinEvaluationWindow(end: string): boolean {
+  const today = todayInAustria();
+  return end >= `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
+}
 
 /** First 4-digit year in a court's documented coverage window, when one is stated. */
 function coverageStartYear(window: string | null): number | undefined {
@@ -219,10 +233,22 @@ export const CaseLawRecordSchema = z
       .describe(
         'Guiding legal principle / headnote (Leitsatz) — the abstracted rule the decision establishes. Present chiefly on Rechtssatz (headnote) documents, mostly VfGH.',
       ),
+    evaluation_pending: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Present when RIS marks this VwGH decision as awaiting classification. Its citations, subject indexes and keywords may be missing.',
+      ),
     norms_cited: z
       .array(z.string().describe('One cited norm in RIS format, e.g. "DSG §1".'))
       .describe(
         'Norms the decision cites — copy an entry verbatim into the norm filter to find sibling case law.',
+      ),
+    beachte: z
+      .string()
+      .optional()
+      .describe(
+        'RIS source note for this decision or headnote. Depending on the court it may cite joined cases, commentary or the source of the metadata.',
       ),
     keywords: z.string().optional().describe('Keywords (Schlagworte), where present.'),
     indexes: z
@@ -367,6 +393,7 @@ export function toRecord(
     return {
       ...base,
       case_numbers: [...md.caseNumbers],
+      ...(md.beachte !== undefined && { beachte: md.beachte }),
       ...(md.collectionNumber !== undefined && { collection_number: md.collectionNumber }),
       ...(md.decisionDate !== undefined && { decision_date: md.decisionDate }),
       ...(md.decisionKind !== undefined && { decision_kind: md.decisionKind }),
@@ -380,6 +407,7 @@ export function toRecord(
       }),
       ...(md.ecli !== undefined && { ecli: md.ecli }),
       ...(md.headnotesUrl !== undefined && { headnotes_url: md.headnotesUrl }),
+      ...(md.evaluationPending && { evaluation_pending: md.evaluationPending }),
       indexes: [...md.indexes],
       ...(md.keywords !== undefined && { keywords: md.keywords }),
       ...(md.legalAreas.length > 0 && { legal_areas: [...md.legalAreas] }),
@@ -418,7 +446,7 @@ export function toRecord(
 export const risSearchCaseLaw = tool('ris_search_case_law', {
   title: 'Search Austrian Case Law',
   description:
-    'Search Austrian case law (Judikatur) in ONE court or tribunal per call — court is required: vfgh (Constitutional Court), vwgh (Supreme Administrative Court), justiz (ordinary courts incl. OGH, selected decisions), bvwg (federal administrative), lvwg (state administrative), dsk (data protection authority), normenliste (VwGH norm index), dok, pvak, gbk, verg, upts (party transparency), and the historical uvs, asylgh, ubas, umse, bks. Cross-court research is one call per court (calls are cheap); historical bodies are closed windows with successors — codes, windows, and Geschäftszahl examples: ris_list_reference topic courts. Filter by full-text query, cited norm ("DSG §1", "DSGVO Art32" — the highest-value filter), exact case_number (Geschäftszahl), decision date range, decision_type (headnote vs full text), decision_kind, or the court-conditional filters: issuing_body (dsk/dok/pvak/verg), court_name/legal_area/subject_area (justiz), state (lvwg/uvs), party (upts), commission/senate/discrimination_ground (gbk), subject_law (bks), collection_number (vfgh/vwgh/uvs). For a known Geschäftszahl, ECLI, or VfSlg/VwSlg cite, ris_lookup_citation resolves it directly.',
+    'Search Austrian case law (Judikatur) in ONE court or tribunal per call — court is required: vfgh (Constitutional Court), vwgh (Supreme Administrative Court), justiz (ordinary courts incl. OGH, selected decisions), bvwg (federal administrative), lvwg (state administrative), dsk (data protection authority), normenliste (VwGH norm index), dok, pvak, gbk, verg, upts (party transparency), and the historical uvs, asylgh, ubas, umse, bks. Cross-court research is one call per court (calls are cheap); historical bodies are closed windows with successors — codes, windows, and Geschäftszahl examples: ris_list_reference topic courts. Filter by full-text query, cited norm ("DSG §1", "DSGVO Art32" — the highest-value filter), exact case_number (Geschäftszahl), decision date range, decision_type (headnote vs full text), decision_kind, or the court-conditional filters: issuing_body (dsk/dok/pvak/verg), court_name/legal_area/subject_area (justiz), state (lvwg/uvs), party (upts), commission/senate/discrimination_ground (gbk), subject_law (bks), collection_number (vfgh/vwgh/uvs), index (vfgh/vwgh/uvs/normenliste). For a known Geschäftszahl, ECLI, or VfSlg/VwSlg cite, ris_lookup_citation resolves it directly.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     court: foldCodeCase(z.enum(COURT_CODES), {
@@ -430,17 +458,22 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search over decisions (Suchworte). Boolean UND/ODER/NICHT (AND/OR/NOT are not operators here), quoted phrases, trailing-only * wildcard. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search over decisions (Suchworte). Boolean UND/ODER/NICHT (AND/OR/NOT are not operators here), quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice), trailing-only * wildcard. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     norm: filterText
       .optional()
       .describe(
-        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32", "GewO 1994 §129", matching the format returned in norms_cited; token order and periods do not matter. An article in any spelling ("DSGVO Art6", "Art. 6 DSGVO", "Artikel 6 MRK") is searched under all three RIS indexes (Art6, Art 6, Artikel 6), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Combine terms with UND/ODER/NICHT (AND and OR match as words here). The highest-value case-law filter. Omit to leave unfiltered; a blank value is rejected.',
+        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32", "GewO 1994 §129", matching the format returned in norms_cited; token order and periods do not matter. An article in any spelling ("DSGVO Art6", "Art. 6 DSGVO", "Artikel 6 MRK") is searched under all three RIS indexes (Art6, Art 6, Artikel 6), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Combine terms with UND/ODER/NICHT (AND and OR match as words here). VwGH decisions awaiting evaluation lack cited norms. The first page reports court-wide pending coverage for recent windows. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+      ),
+    index: filterText
+      .optional()
+      .describe(
+        'Subject index (Index), only on vfgh, vwgh, uvs and normenliste. Copy a phrase from indexes. Labels vary by court: "10/10 Datenschutz" on vwgh, "10/10 Grundrechte, Datenschutz, Auskunftspflicht" on vfgh. "10/10" or "Datenschutz" works on both. Decisions awaiting classification may be missing. Omit to leave unfiltered; a blank value is rejected.',
       ),
     case_number: filterText
       .optional()
       .describe(
-        'Exact Geschäftszahl — returns that decision’s documents. Formats differ per court (examples: ris_list_reference topic courts). Not available for normenliste. Omit to leave unfiltered; a blank value is rejected.',
+        'Exact Geschäftszahl — returns that decision’s documents. With spelling folds enabled, a leading GZ, GZ: or GZ. label is dropped and the notice names the number searched. Formats differ per court (examples: ris_list_reference topic courts). Not available for normenliste. Omit to leave unfiltered; a blank value is rejected.',
       ),
     decision_type: z
       .enum(['headnote', 'full_text', 'all'])
@@ -564,7 +597,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then, when norm names an article, the expression it was searched as; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (decided_from later than decided_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then, when norm names an article, the expression it was searched as; then phrase conversion and court-wide VwGH pending coverage on recent first-page norm searches; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (decided_from later than decided_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   // The notice quotes the caller's norm, which can carry Markdown-active characters (the *
@@ -576,7 +609,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       code: JsonRpcErrorCode.ValidationError,
       when: 'A court-conditional filter was sent with the wrong court, or case_number/dates/decision_type were sent with normenliste (a norm index, not decisions) — rejected locally before any upstream call; the message names the offending pair.',
       recovery:
-        'Drop the filter or switch court: issuing_body → dsk/dok/pvak/verg, court_name/legal_area/subject_area → justiz, state → lvwg/uvs, party → upts, commission/senate/discrimination_ground → gbk, subject_law → bks, collection_number → vfgh/vwgh/uvs. Court codes: ris_list_reference topic courts.',
+        'Drop the filter or switch court: issuing_body → dsk/dok/pvak/verg, court_name/legal_area/subject_area → justiz, state → lvwg/uvs, party → upts, commission/senate/discrimination_ground → gbk, subject_law → bks, collection_number → vfgh/vwgh/uvs, index → vfgh/vwgh/uvs/normenliste. Court codes: ris_list_reference topic courts.',
     },
     {
       reason: 'invalid_query',
@@ -584,6 +617,31 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       when: 'A page past the last page of results, or a parameter value that failed validation — decision_kind/subject_area checked locally against the reference tables, issuing_body checked locally against the dsk/pvak value lists, sort_by rejected locally because court normenliste indexes laws rather than decisions, a text filter RIS dropped because its value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it (the message names the field), or RIS rejected the value in-band (message passed through verbatim, in German, and it does not name the page).',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message, or drop it if the court does not support it. Valid court codes, decision types/kinds, and syntax: ris_list_reference (topic: courts, decision_types, decision_kinds, or search_syntax).',
+    },
+    {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'endpoint_not_found',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The RIS API endpoint returned HTTP 404. The number of matches is unknown.',
+      retryable: false,
+      recovery: 'Ask the operator to check RIS_API_BASE_URL and the requested API path.',
+      thrownBy: 'service',
     },
     {
       reason: 'upstream_error',
@@ -626,6 +684,12 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
         : (JUSTIZ_SUBJECT_AREA_HANDBOOK_SPELLINGS.get(input.subject_area) ?? input.subject_area);
 
     const mismatch = (message: string) => ctx.fail('court_filter_mismatch', message);
+
+    if (input.index !== undefined && !INDEX_COURTS.has(court)) {
+      throw mismatch(
+        `index cannot be used with court '${court}' — only vfgh, vwgh, uvs and normenliste support this filter.`,
+      );
+    }
 
     if (court === 'normenliste') {
       const rejected: readonly [name: string, value: unknown][] = [
@@ -732,11 +796,24 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
 
     // An article token is searched under every spelling RIS indexes it by.
     const normRewrite = norm === undefined ? undefined : rewriteNormArticles(norm);
+    const number =
+      caseNumber !== undefined && getServerConfig().foldInputSpellings
+        ? withoutCaseLabel(caseNumber)
+        : caseNumber;
+    if (number !== caseNumber) {
+      recordInputFold(
+        { definition: 'ris_search_case_law', field: 'case_number' },
+        number,
+        'in handler',
+      );
+    }
+    const phrase = foldQuery(query);
     const params: CaseLawSearchParams = {
       court,
-      ...(query !== undefined && { query }),
+      ...(phrase.query !== undefined && { query: phrase.query }),
       ...(norm !== undefined && { norm: normRewrite?.expression ?? norm }),
-      ...(caseNumber !== undefined && { caseNumber }),
+      ...(input.index !== undefined && { index: input.index }),
+      ...(number !== undefined && { caseNumber: number }),
       decisionType: input.decision_type,
       ...(decidedFrom !== undefined && { decidedFrom }),
       ...(decidedTo !== undefined && { decidedTo }),
@@ -785,6 +862,50 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       },
       ctx,
     );
+    let coverage: string | undefined;
+    const placeholder =
+      court === 'vwgh' &&
+      norm !== undefined &&
+      /^(?:"Auswertung in Arbeit!?"|Auswertung in Arbeit!?)$/iu.test(norm.trim());
+    if (
+      court === 'vwgh' &&
+      norm !== undefined &&
+      !placeholder &&
+      (input.page ?? 1) === 1 &&
+      (decidedTo === undefined || withinEvaluationWindow(decidedTo))
+    ) {
+      // No other filter can establish whether the pending decisions cite this norm.
+      try {
+        const { total } = await getRisService().searchCaseLaw(
+          {
+            court,
+            norm: '"Auswertung in Arbeit"',
+            pageSize: 10,
+            ...(decidedFrom !== undefined && { decidedFrom }),
+            ...(decidedTo !== undefined && { decidedTo }),
+          },
+          ctx,
+          budget,
+        );
+        coverage =
+          total === 0
+            ? 'RIS marks no VwGH decisions in this date window as awaiting evaluation.'
+            : `Across the court, RIS marks ${total} VwGH ${total === 1 ? 'decision' : 'decisions'} in this date window as awaiting evaluation. Pending citations are missing from norm searches. To search those texts, use norm: '"Auswertung in Arbeit"' with a full-text query.`;
+      } catch (error) {
+        // RIS can reject the fixed placeholder after accepting the caller's court and dates.
+        if (
+          ctx.signal.aborted ||
+          !(error instanceof McpError) ||
+          error.name === 'AbortError' ||
+          error.code === JsonRpcErrorCode.RequestCancelled
+        )
+          throw error;
+        coverage = joinNotices(
+          'The court-wide count of VwGH decisions awaiting evaluation is unavailable. A norm search may miss these decisions.',
+          searchRefusalAdvice(error),
+        );
+      }
+    }
     ctx.log.info('Case-law search completed', {
       court,
       hits: result.hits.length,
@@ -807,7 +928,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
           "Geschäftszahl formats differ per court ('Ro 2026/03/0016' = VwGH, 'G 287/2022' = VfGH, '14Os49/26a' = OGH/justiz) — ris_lookup_citation auto-detects the court from the format; examples per court: ris_list_reference topic courts.",
         );
       }
-      if (norm !== undefined) {
+      if (norm !== undefined && !placeholder) {
         fragments.push(
           normRewrite === undefined
             ? (delimitedArticleAdvice(norm) ??
@@ -852,6 +973,10 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
         `court ${court}`,
       ),
       normRewrite?.notice,
+      number !== caseNumber ? `case_number searched as ${number}.` : undefined,
+      phrase.notice,
+      result.total === 0 ? umlautHint({ query, norm }) : undefined,
+      coverage,
       zeroHit,
       uncheckedFilterNotice,
     );
@@ -933,8 +1058,10 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
       if (r.guiding_principle !== undefined) {
         lines.push(labeled('Guiding principle', r.guiding_principle));
       }
+      if (r.evaluation_pending) lines.push('**Evaluation pending:** true');
       if (r.norms_cited.length > 0) lines.push(`**Norms:** ${joined(r.norms_cited, '; ')}`);
       if (r.indexes.length > 0) lines.push(`**Index:** ${joined(r.indexes, '; ')}`);
+      if (r.beachte !== undefined) lines.push(labeled('Beachte', r.beachte));
       if (r.keywords !== undefined) lines.push(labeled('Keywords', r.keywords));
       if (r.reported_in !== undefined) lines.push(labeled('Reported in', r.reported_in));
       if (r.note !== undefined) lines.push(labeled('Note', r.note));

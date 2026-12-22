@@ -69,12 +69,15 @@ import {
 } from '@/services/ris/ris-service.js';
 import type { RisDocumentContent } from '@/services/ris/types.js';
 
+import { installMergedTables } from './_merged-tables.js';
 import {
   escapedNoticeTrailer,
+  failAccessError,
   foldCodeCase,
   isUnretryableUpstream,
   joinNotices,
   renditionLinks,
+  throttleAdvice,
   unretryableUpstreamData,
 } from './_shared.js';
 
@@ -194,8 +197,35 @@ function isCompanionStem(stem: string): boolean {
  */
 const translateSpan: TranslatorConfigFactory = ({ node }) => {
   if (node.classList.contains('sr-only')) return { ignore: true };
+  const lowered = node.classList.contains('Tief');
+  if (lowered || node.classList.contains('Hoch') || node.classList.contains('FNZeichen')) {
+    return {
+      postprocess: ({ content }) => {
+        const run = content.trim();
+        if (!run) return content;
+        const marker = lowered ? '\\_' : '^';
+        const marked = !lowered && run === '.' ? '·' : `${marker}\uD801${run}\uD802`;
+        return content.replace(run, () => marked);
+      },
+    };
+  }
   return node.classList.contains('Absatzzahl') ? { postfix: ' ' } : {};
 };
+
+/**
+ * Defer bracing until the next visible character is known (it may be in a sibling
+ * element). The delimiters follow the same lone-surrogate invariant as ORDINAL_ESCAPE_MARK.
+ */
+function resolveScripts(text: string): string {
+  if (!text.includes('\uD801')) return text;
+  return text.replace(
+    /\uD801([^\uD801\uD802]*)\uD802(?=([\p{L}\p{N}])?)|[\uD801\uD802]/gu,
+    (_match, run: string | undefined, next: string | undefined) => {
+      if (run === undefined) return '';
+      return next || /\s/u.test(run) ? `{${run}}` : run;
+    },
+  );
+}
 
 /**
  * The statutory label RIS prints on a list item: `span.Absatzzahl` on an Absatz (`(1a)`,
@@ -393,9 +423,9 @@ function withoutWhitespace(text: string): string {
  */
 export function toMarkdown(html: string, renditionUrl: string): RenditionMarkdown {
   const images: string[] = [];
-  const converted = resolveOrdinalEscapes(
-    markdownConverter(renditionUrl, images).translate(html.toWellFormed()),
-  );
+  const converter = markdownConverter(renditionUrl, images);
+  if (/(?:row|col)span/i.test(html)) installMergedTables(converter, html.length);
+  const converted = resolveOrdinalEscapes(resolveScripts(converter.translate(html.toWellFormed())));
   // Image references in document order with only whitespace between them: what is left once
   // whitespace is stripped from both sides is the same string.
   const imageOnly =
@@ -717,7 +747,7 @@ function pdfFetchFailure(error: unknown): string | undefined {
     return 'the content host failed to return it — retry after a short delay';
   }
   if (error.code === JsonRpcErrorCode.RateLimited) {
-    return 'the content host is limiting requests — retry after a short delay';
+    return `the content host is limiting requests. ${throttleAdvice(error).replace(/\.$/u, '')}`;
   }
   // The PDF is the only fetch a PDF-only application's markdown makes, and that answer was this
   // notice before the PDF was read at all: a host that challenges automated clients, or refuses
@@ -872,7 +902,7 @@ const MARKER =
   /^(?:§§?[ \t]*\d+[ \t]*[a-z]?|Art(?:ikel|\.)[ \t]*[\dIVXLC]+[ \t]*[a-z]?|Anlage(?:[ \t]+[\dA-Za-z]+)?)/i;
 
 /** The characters statutory text writes right after a § or Artikel marker, blanks aside. */
-const STATUTORY_FOLLOWERS = new Set(['.', '„', '“', '"']);
+const STATUTORY_FOLLOWERS = new Set(['.', '„', '“', '"', '^']);
 
 const SPACE = 0x20;
 const TAB = 0x09;
@@ -2425,7 +2455,7 @@ export const risGetDocument = tool('ris_get_document', {
       .enum(['markdown', 'html', 'xml', 'urls_only'])
       .default('markdown')
       .describe(
-        'markdown (default — the HTML rendition converted to markdown, or the text extracted from the PDF where a PDF is the document’s only rendition; the format for reading), html (raw HTML rendition), xml (RIS Nutzdaten schema), or urls_only (no fetch — all rendition URLs incl. the authentic PDF). html and xml over 40,000 bytes return kind: link with no text — nearly every html rendition does, since each carries a 40–70 KB stylesheet — so fetch content_urls.html or content_urls.xml for the whole artifact.',
+        'markdown (default) reads HTML or extracts text from a PDF-only document. Superscripts use ^ and subscripts use _ (braces delimit ambiguous runs). A raised dot reads ·. Merged rows repeat their value and ← marks a column covered by the cell to its left. html (raw HTML rendition), xml (RIS Nutzdaten schema), or urls_only (no fetch — all rendition URLs incl. the authentic PDF). html and xml over 40,000 bytes return kind: link with no text — nearly every html rendition does, since each carries a 40–70 KB stylesheet — so fetch content_urls.html or content_urls.xml for the whole artifact.',
       ),
     sections: z
       .array(z.string())
@@ -2524,6 +2554,23 @@ export const risGetDocument = tool('ris_get_document', {
       when: 'The constructed or passed content URL returned 404.',
       recovery:
         'The document_number/application pairing didn’t resolve — copy both verbatim from a fresh search result, or resolve the citation with ris_lookup_citation. Document numbers are application-specific.',
+    },
+    {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
     },
     {
       reason: 'upstream_error',
@@ -2637,6 +2684,7 @@ export const risGetDocument = tool('ris_get_document', {
         if (err.code === JsonRpcErrorCode.Timeout) {
           throw ctx.fail('upstream_timeout', err.message);
         }
+        throw failAccessError(err, ctx);
       }
       throw err;
     });

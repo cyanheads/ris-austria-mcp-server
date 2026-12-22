@@ -8,6 +8,7 @@
  * @module services/ris/types
  */
 
+import type { ParliamentaryMaterials } from './parliamentary-materials.js';
 import type { RisController } from './reference/index.js';
 
 /* ------------------------------------------------------------------------------------ */
@@ -135,6 +136,7 @@ export interface RawKonsNode {
   readonly Aenderung?: string;
   readonly ArtikelParagraphAnlage?: string;
   readonly Ausserkrafttretensdatum?: string;
+  readonly Beachte?: string;
   readonly Eli?: string;
   readonly GesamteRechtsvorschriftUrl?: string;
   readonly Gesetzesnummer?: string;
@@ -150,6 +152,11 @@ export interface RawKonsNode {
   readonly StammnormPublikationsorgan?: string;
   readonly Typ?: string;
 }
+
+/** A gazette may carry scalars and one-or-many references under the same labels. */
+export type RawParliamentaryFields = Partial<
+  Record<keyof ParliamentaryMaterials, string | RawWrappedList<string>>
+>;
 
 /** `Metadaten.Bundesrecht` — class fields plus one per-application node. */
 export interface RawBundesrechtMeta {
@@ -169,14 +176,14 @@ export interface RawBundesrechtMeta {
     readonly Stueck?: string;
     readonly Typ?: string;
   };
-  readonly BgblAuth?: {
+  readonly BgblAuth?: RawParliamentaryFields & {
     readonly Ausgabedatum?: string;
     readonly Bgblnummer?: string;
     readonly CelexNummer?: RawWrappedList<string>;
     readonly Teil?: string;
     readonly Typ?: string;
   };
-  readonly BgblPdf?: {
+  readonly BgblPdf?: RawParliamentaryFields & {
     readonly Bgblnummer?: string;
     /** Usually one comma-joined string; a wrapped list or nil on some records. */
     readonly CelexNummer?: RawWrappedList<string> | string;
@@ -205,7 +212,7 @@ export interface RawLandesrechtMeta {
   readonly Kundmachungsdatum?: string;
   readonly Kurztitel?: string;
   readonly Lgbl?: { readonly Fundstelle?: string; readonly Typ?: string };
-  readonly LgblAuth?: {
+  readonly LgblAuth?: RawParliamentaryFields & {
     readonly CelexNummer?: RawWrappedList<string>;
     readonly EuropeanLegislationIdentifier?: string;
     readonly Lgblnummer?: string;
@@ -270,6 +277,7 @@ export interface RawJudikaturAppNode {
   readonly AbkuerzungDesVerwaltungsgerichtshofes?: string;
   readonly Anfechtung?: string;
   readonly Anmerkung?: string;
+  readonly Beachte?: string;
   readonly Bundesland?: string;
   readonly Diskriminierungsgrund?: string;
   readonly Diskriminierungstatbestand?: string;
@@ -459,6 +467,8 @@ export interface RisConsolidatedFields {
   readonly abbreviation?: string;
   /** Amendment note (Aenderung), CELEX markers preserved in `celexReferences`. */
   readonly amendment?: string;
+  /** RIS applicability note for this version, retaining line breaks. */
+  readonly beachte?: string;
   /** Systematik index entries (Indizes). */
   readonly indexes: readonly string[];
   /** Entry-into-force date (Inkrafttretensdatum). */
@@ -520,6 +530,7 @@ export interface RisBundesrechtMetadata extends RisConsolidatedFields {
   readonly issue?: string;
   /** Submitting ministry (Begut/RegV EinbringendeStelle). */
   readonly ministry?: string;
+  readonly parliamentaryMaterials?: ParliamentaryMaterials;
   /** Gazette part (Teil — 1/2/3). */
   readonly part?: string;
   /** Gazette publication date (Ausgabedatum / Kundmachungsdatum). */
@@ -548,6 +559,7 @@ export interface RisLandesrechtMetadata extends RisConsolidatedFields {
   readonly gazetteNumber?: string;
   /** Gazette issue number (LgblNO StueckNummer). */
   readonly issue?: string;
+  readonly parliamentaryMaterials?: ParliamentaryMaterials;
   /** Gazette publication date (Kundmachungsdatum / LgblNO Ausgabedatum). */
   readonly publishedDate?: string;
   readonly shortTitle?: string;
@@ -574,7 +586,7 @@ export interface RisHeadnoteDecision {
   readonly documentUrl?: string;
 }
 
-/** Normalized `Metadaten.Judikatur` (all 16 Judikatur applications). */
+/** Normalized `Metadaten.Judikatur` across courts. */
 export interface RisJudikaturMetadata {
   /**
    * Abbreviation (Normenliste) — the VwGH's citable short form (`AbkuerzungDesVerwaltungs-
@@ -582,6 +594,8 @@ export interface RisJudikaturMetadata {
    * name and is carried by a minority of records.
    */
   readonly abbreviation?: string;
+  /** Court-specific source note, including joined cases and commentary. */
+  readonly beachte?: string;
   /** Geschäftszahlen — upstream object-or-array coerced. */
   readonly caseNumbers: readonly string[];
   /** Official collection number (Sammlungsnummer — VfSlg/VwSlg/UVS), where present. */
@@ -603,6 +617,8 @@ export interface RisJudikaturMetadata {
   readonly discriminationGround?: string;
   /** ECLI (EuropeanCaseLawIdentifier). */
   readonly ecli?: string;
+  /** RIS explicitly marks this VwGH decision as awaiting classification. */
+  readonly evaluationPending?: true;
   /** Vfgh guiding principle (Leitsatz). */
   readonly guidingPrinciple?: string;
   /** Headnotes web view (RechtssaetzeUrl). */

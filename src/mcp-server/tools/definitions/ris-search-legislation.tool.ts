@@ -34,6 +34,7 @@ import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   failSearchError,
   filterText,
+  foldQuery,
   foldSectionPrefix,
   foldStateNames,
   type InferredSectionType,
@@ -45,6 +46,9 @@ import {
   reversedWindowNotice,
   SORT_DIRECTION_DESCRIPTION,
   servePageSize,
+  spellingNoticeTrailer,
+  todayInAustria,
+  umlautHint,
   unusedSortDirectionNotice,
 } from './_shared.js';
 
@@ -82,14 +86,22 @@ function hitStateCode(hit: RisHit): RisStateCode | undefined {
 const CITATION_SHAPE =
   /§|\b(?:bgbl|lgbl|rgbl|stgbl|gbl[öo]|vfslg|vwslg)\b|\b\d{1,4}\/\d{2,4}\b|\b\d{4}-\d\.\d{3}\.\d{3}\b/iu;
 
-/** Today's date in Austria (Europe/Vienna), ISO `YYYY-MM-DD`. */
-function todayInAustria(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    day: '2-digit',
-    month: '2-digit',
-    timeZone: 'Europe/Vienna',
-    year: 'numeric',
-  }).format(new Date());
+/** RIS can answer reversed bounds with either endpoint or unrelated suffixes. */
+function reversedSectionNotice(
+  from: string | undefined,
+  to: string | undefined,
+): string | undefined {
+  if (from === undefined || to === undefined) return;
+  const section = /^(\d+)([A-Za-z]?)$/u;
+  const lower = section.exec(from.trim());
+  const upper = section.exec(to.trim());
+  if (!lower || !upper) return;
+  // Compare decimal strings by length, then lexically, without rounding large identifiers.
+  const a = lower[0].replace(/^0+|[A-Za-z]$/gu, '');
+  const b = upper[0].replace(/^0+|[A-Za-z]$/gu, '');
+  if (a.length < b.length || (a.length === b.length && a < b)) return;
+  if (a === b && lower[0].slice(-1).toLowerCase() <= upper[0].slice(-1).toLowerCase()) return;
+  return `section_from ${lower[0]} is after section_to ${upper[0]} — the section range is reversed, so RIS was not queried. Retry with section_from ${upper[0]}, section_to ${lower[0]}.`;
 }
 
 /** The `sort_by` values, named again by the notice for a `sort_direction` sent without one. */
@@ -167,6 +179,12 @@ export const LegislationRecordSchema = z
       .optional()
       .describe(
         'Last day this version is in force (Ausserkrafttretensdatum). Absent when RIS records no end date, which does not mean the version is in force now: it can start in the future. RIS writes 9000-01-01 for a date still awaiting an event. The version is in force on date D when in_force_from ≤ D and in_force_until is absent or ≥ D.',
+      ),
+    beachte: z
+      .string()
+      .optional()
+      .describe(
+        'RIS applicability note. It can limit the scope of this version or say it has no effect. Read it before quoting the provision as current law.',
       ),
     promulgation: z
       .string()
@@ -267,6 +285,7 @@ export function toRecord(
     return {
       ...base,
       ...(md.abbreviation !== undefined && { abbreviation: md.abbreviation }),
+      ...(md.beachte !== undefined && { beachte: md.beachte }),
       celex_references: [...md.celexReferences],
       ...(md.eli !== undefined && { eli: md.eli }),
       ...(md.inForceFrom !== undefined && { in_force_from: md.inForceFrom }),
@@ -351,12 +370,12 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT, or AND/OR/NOT with language: english (neither set works in the other language), parentheses, quoted phrases; wildcard * is trailing-only ("Datenschutz*", never "*schutz"). Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT, or AND/OR/NOT with language: english (neither set works in the other language), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only ("Datenschutz*", never "*schutz"). Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — matches title, short title, and official abbreviation ("ABGB", "DSG"). Phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected.',
+        'Title search (Titel) — matches title, short title, and official abbreviation ("ABGB", "DSG"). Phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     scope: foldStateNames(z.enum(SCOPE_VALUES).default('federal'), {
       definition: 'ris_search_legislation',
@@ -412,7 +431,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     section_to: filterText
       .optional()
       .describe(
-        'End of the section range. Equal to section_from for a single section; accepts the same leading prefixes as section_from. Omit to leave unfiltered; a blank value is rejected.',
+        'End of the section range. Reversed decimal ranges (including single-letter suffixes) return an empty page with the swapped bounds without querying RIS. Equal to section_from for a single section; accepts the same leading prefixes as section_from. Omit to leave unfiltered; a blank value is rejected.',
       ),
     section_type: z
       .enum(['Alle', 'Artikel', 'Paragraph', 'Anlage'])
@@ -487,9 +506,10 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then any in_force_as_of date ignored because include_all_versions is true; then, when section_type came without section_from or section_to, that it was ignored; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then any in_force_as_of date ignored because include_all_versions is true; then, when section_type came without section_from or section_to, that it was ignored; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed section range returns an empty page with the swapped bounds without a RIS request. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
+  enrichmentTrailer: { notice: spellingNoticeTrailer },
   errors: [
     {
       reason: 'scope_filter_mismatch',
@@ -504,6 +524,31 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       when: 'A page past the last page of results; or RIS dropping a text filter whose value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it — the message names the field; or RIS rejecting a parameter value in-band — the Client error message is passed through verbatim, in German. It names the invalid element and its valid values, except for a page past the end, which names no parameter at all. Unsupported filter combinations are caught earlier as scope_filter_mismatch.',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message. Ground valid codes with ris_list_reference (topic: states, section_types, changed_since_intervals, or search_syntax).',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'endpoint_not_found',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The RIS API endpoint returned HTTP 404. The number of matches is unknown.',
+      retryable: false,
+      recovery: 'Ask the operator to check RIS_API_BASE_URL and the requested API path.',
       thrownBy: 'service',
     },
     {
@@ -691,9 +736,18 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       }
     }
 
+    const reversed = reversedSectionNotice(effectiveSectionFrom, effectiveSectionTo);
+    if (reversed !== undefined) {
+      ctx.enrich.total(0);
+      ctx.enrich({ page: input.page ?? 1, pageSize: served.pageSize ?? 20 });
+      ctx.enrich.notice(joinNotices(served.notice, versionOverrideNotice, reversed));
+      return { results: [] };
+    }
+
+    const phrase = foldQuery(query);
     const params: LegislationSearchParams = {
       application,
-      ...(query !== undefined && { query }),
+      ...(phrase.query !== undefined && { query: phrase.query }),
       ...(title !== undefined && { title }),
       ...(scope !== 'federal' && { state: scope }),
       ...(municipality !== undefined && { municipality }),
@@ -851,6 +905,8 @@ export const risSearchLegislation = tool('ris_search_legislation', {
         ? openSideNotice(results, OPEN_SIDES.end)
         : undefined,
       crossStateNotice,
+      phrase.notice,
+      result.total === 0 ? umlautHint({ query, title }) : undefined,
       zeroHit,
       uncheckedFilterNotice,
     );
@@ -891,6 +947,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
         const until = r.in_force_until !== undefined ? esc(r.in_force_until) : 'no end date';
         lines.push(`**In force:** ${from} → ${until}`);
       }
+      if (r.beachte !== undefined) lines.push(`**Beachte:** ${esc(r.beachte)}`);
       if (r.promulgation !== undefined) lines.push(`**Promulgated:** ${esc(r.promulgation)}`);
       if (r.original_gazette !== undefined) {
         lines.push(`**Original gazette:** ${esc(r.original_gazette)}`);

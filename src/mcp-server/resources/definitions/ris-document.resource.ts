@@ -20,7 +20,11 @@
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 
-import { foldCodeCase, unretryableUpstreamData } from '@/mcp-server/tools/definitions/_shared.js';
+import {
+  failAccessError,
+  foldCodeCase,
+  unretryableUpstreamData,
+} from '@/mcp-server/tools/definitions/_shared.js';
 import {
   addressableSections,
   exampleSectionNames,
@@ -63,6 +67,23 @@ export const risDocumentResource = resource('ris://document/{application}/{docum
       when: 'The application/documentNumber pair is not a valid RIS document, or its content URL returned 404.',
       recovery:
         'Copy the application and document number verbatim from a fresh search result, or resolve the citation with ris_lookup_citation. Document numbers are application-specific.',
+    },
+    {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
     },
     {
       reason: 'upstream_error',
@@ -117,6 +138,7 @@ export const risDocumentResource = resource('ris://document/{application}/{docum
         if (err.code === JsonRpcErrorCode.Timeout) {
           throw ctx.fail('upstream_timeout', err.message);
         }
+        throw failAccessError(err, ctx);
       }
       throw err;
     });

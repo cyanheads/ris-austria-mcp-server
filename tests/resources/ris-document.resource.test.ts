@@ -181,6 +181,17 @@ describe('risDocumentResource — resolves via the shared renderDocument helper'
   // The resource renders through the same renderDocument helper, so the markdown-boundary
   // strip of RIS's screen-reader twins has to reach this surface too — it is markdown-only,
   // and a duplicated citation here would corrupt injected context the same way.
+  it('keeps merged headings and exponents in resource markdown', async () => {
+    const text = readFileSync(
+      new URL('../fixtures/ris/document-brkons-merged.html', import.meta.url),
+      'utf8',
+    );
+    fetchDocumentContent.mockResolvedValue({ text, byteSize: text.length, url: 'https://x' });
+    const body = await readDocument('BrKons', 'NOR40274359');
+    expect(body).toContain('| in der Gehaltsstufe | A 1 | A 2 |');
+    expect(body).toContain('10^5 Pa');
+  });
+
   it('drops the screen-reader expansions and keeps the visible citation', async () => {
     const html = readFileSync(
       new URL('../fixtures/ris/document-brkons-sr-only.html', import.meta.url),
@@ -543,6 +554,23 @@ describe('risDocumentResource — error mapping', () => {
     expect(err.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
     expect(err.data).toMatchObject({ reason: 'upstream_error', retryable: true });
   });
+
+  it.each([
+    [JsonRpcErrorCode.Forbidden, 'access_denied', false, undefined, /refused access/iu],
+    [JsonRpcErrorCode.RateLimited, 'rate_limited', true, undefined, /fewer concurrent requests/u],
+    [JsonRpcErrorCode.RateLimited, 'rate_limited', true, '120', /fewer concurrent requests/u],
+  ] as const)(
+    'maps a refusal (%i) through resources/read',
+    async (code, reason, retryable, retryAfter, hint) => {
+      fetchDocumentContent.mockRejectedValue(new McpError(code, 'HTTP failure', { retryAfter }));
+      const err = await readError('ris://document/BrKons/NOR40262691');
+      expect(err).toMatchObject({
+        code,
+        data: { reason, retryable, recovery: { hint: expect.stringMatching(hint) } },
+      });
+      expect(err.data?.retryAfter).toBe(retryAfter);
+    },
+  );
 
   it('maps a redirect RIS repeats on every fetch to upstream_error, not retryable', async () => {
     fetchDocumentContent.mockRejectedValue(

@@ -19,12 +19,13 @@ import {
 } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
+import { risLookupCitation } from '@/mcp-server/tools/definitions/ris-lookup-citation.tool.js';
 import {
   type CaseLawRecord,
   risSearchCaseLaw,
 } from '@/mcp-server/tools/definitions/ris-search-case-law.tool.js';
 import { parseSearchResponse } from '@/services/ris/normalizer.js';
+import { RIS_COURTS } from '@/services/ris/reference/index.js';
 import { buildCaseLawRequest, type CaseLawSearchParams } from '@/services/ris/request-builder.js';
 import type { RisHit, RisJudikaturMetadata, RisSearchResult } from '@/services/ris/types.js';
 
@@ -68,7 +69,70 @@ beforeEach(() => {
   searchCaseLaw.mockReset();
 });
 
+it('suggests an umlaut spelling on a miss without changing the request (#164)', async () => {
+  searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchCaseLaw, { court: 'vfgh', norm: 'Art. 6 Aerzte*' });
+  expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(searchCaseLaw.mock.calls[0]![0])).toContain('Aerzte*');
+  expect(result.structuredContent).toMatchObject({
+    notice: expect.stringContaining('Art. 6 Ärzte*'),
+  });
+  expect(readCommonMark(contentText(result))).toContain('Art. 6 Ärzte*');
+});
+
+it('searches a typographic phrase with straight quotes and reports it once (#157)', async () => {
+  searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const result = await runToolContract(risSearchCaseLaw, {
+    court: 'vfgh',
+    query: '„höhere Gewalt“ UND "mehr Geld"',
+  });
+  expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+  expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({
+    query: '"höhere Gewalt" UND "mehr Geld"',
+  });
+  expect(result.structuredContent).toMatchObject({
+    notice: expect.stringContaining('straight double quotes'),
+  });
+  expect(contentText(result).match(/straight double quotes/g)).toHaveLength(1);
+});
+
+it.each([
+  ['GZ: 2026-0.863.263', '2026-0.863.263'],
+  ['2026-0.863.263', '2026-0.863.263'],
+  ['GZ', 'GZ'],
+  ['GZette', 'GZette'],
+])('searches %s as %s (#163)', async (case_number, expected) => {
+  searchCaseLaw.mockResolvedValue({ hits: [], page: 1, pageSize: 20, total: 0 });
+  const result = await runToolContract(risSearchCaseLaw, { court: 'dsk', case_number });
+  expect(searchCaseLaw.mock.calls[0]?.[0].caseNumber).toBe(expected);
+  const notice = `case_number searched as ${expected}`;
+  expect(successNotice(result)?.includes(notice)).toBe(case_number !== expected);
+  expect(contentText(result).includes(notice)).toBe(case_number !== expected);
+});
+
 describe('risSearchCaseLaw — local guards (no service call)', () => {
+  it.each(RIS_COURTS)(
+    'restricts index to supported courts ($code) (#165)',
+    async ({ code: court }) => {
+      searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+      const result = await runToolContract(risSearchCaseLaw, { court, index: 'Datenschutz' });
+      if (['vwgh', 'vfgh', 'uvs', 'normenliste'].includes(court)) {
+        expect(result.structuredContent).toMatchObject({ totalCount: 0 });
+        expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({ court, index: 'Datenschutz' });
+      } else {
+        expect(searchCaseLaw).not.toHaveBeenCalled();
+        expect(result.structuredContent).toMatchObject({
+          error: {
+            data: {
+              reason: 'court_filter_mismatch',
+              recovery: { hint: expect.stringContaining('index') },
+            },
+          },
+        });
+        expect(contentText(result)).toContain('court_filter_mismatch');
+      }
+    },
+  );
   it('rejects issuing_body sent with a court outside dsk/dok/pvak/verg', async () => {
     const ctx = createMockContext({ errors: risSearchCaseLaw.errors });
     const input = risSearchCaseLaw.input.parse({
@@ -487,8 +551,126 @@ describe('risSearchCaseLaw — zero-hit notices', () => {
   });
 });
 
-// The spelling rules are tabled once in _shared.test.ts; these prove the tool's wiring: what
-// reaches the service, where the sentence sits in the notice, and how content[] renders it.
+describe('VwGH pending decisions (#162)', () => {
+  const empty = parseSearchResponse(fixture('search-zero-hits.json'));
+  const pending = parseSearchResponse(fixture('search-vwgh-2026-03-0027-both.json'));
+
+  it('shows the pending flag on a decision and its citation without inventing citations', async () => {
+    searchCaseLaw.mockResolvedValue(pending);
+    const search = await runToolContract(risSearchCaseLaw, { court: 'vwgh', query: 'WaffG' });
+    const lookup = await runToolContract(risLookupCitation, { citation: 'Ra 2026/03/0027' });
+    const record = { evaluation_pending: true, indexes: [], norms_cited: [] };
+    expect(search.structuredContent).toMatchObject({ results: [record] });
+    expect(lookup.structuredContent).toMatchObject({ record });
+    for (const result of [search, lookup]) {
+      expect(contentText(result)).toMatch(/evaluation[_ ]pending.*true/i);
+      expect(JSON.stringify(result)).not.toContain('Auswertung in Arbeit!');
+    }
+  });
+
+  it('counts across the court and the same dates, independently of narrower filters', async () => {
+    searchCaseLaw
+      .mockResolvedValueOnce({ ...empty, pageSize: 20 })
+      .mockResolvedValueOnce({ ...pending, total: 54 });
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'vwgh',
+      norm: 'WaffG 1996 §22',
+      query: 'WaffG',
+      decided_from: '2026-10-01',
+      page_size: 50,
+    });
+    expect(result.structuredContent).toMatchObject({ totalCount: 0, results: [], pageSize: 20 });
+    expect(searchCaseLaw).toHaveBeenCalledTimes(2);
+    expectSharedBudget(searchCaseLaw);
+    expect(searchCaseLaw.mock.calls[1]![0]).toEqual({
+      court: 'vwgh',
+      norm: '"Auswertung in Arbeit"',
+      decidedFrom: '2026-10-01',
+      pageSize: 10,
+    });
+    const text = readCommonMark(contentText(result));
+    expect(text).toContain('54');
+    expect(text).toContain('Auswertung in Arbeit');
+    expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining('54') });
+  });
+
+  it.each([
+    [JsonRpcErrorCode.Forbidden, 'refused access'],
+    [JsonRpcErrorCode.NotFound, 'RIS_API_BASE_URL'],
+    [JsonRpcErrorCode.RateLimited, 'Wait before retrying'],
+  ] as const)('discloses a count refusal %i', async (code, advice) => {
+    searchCaseLaw.mockResolvedValueOnce(empty).mockRejectedValueOnce(new McpError(code, 'refused'));
+    const result = await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'DSG §1' });
+    expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(advice) });
+    expect(readCommonMark(contentText(result))).toContain(advice);
+  });
+
+  it.each([
+    ['Thu, 07 Jan 2027 12:00:00 GMT', 'Honor Retry-After (Thu, 07 Jan 2027 12:00:00 GMT)'],
+    ['120 seconds', 'Wait before retrying'],
+    ['[retry](https://example.org)', 'Wait before retrying'],
+  ])('handles a Retry-After value of %s on the optional read', async (retryAfter, advice) => {
+    const error = new McpError(JsonRpcErrorCode.RateLimited, 'refused', { retryAfter });
+    searchCaseLaw.mockResolvedValueOnce(empty).mockRejectedValueOnce(error);
+    const result = await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'DSG §1' });
+    expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(advice) });
+    expect(readCommonMark(contentText(result))).toContain(advice);
+    if (advice.startsWith('Wait')) expect(JSON.stringify(result)).not.toContain(retryAfter);
+  });
+
+  it('propagates cancellation of the optional count', async () => {
+    const cancelled = new McpError(JsonRpcErrorCode.RequestCancelled, 'cancelled');
+    searchCaseLaw.mockResolvedValueOnce(empty).mockRejectedValueOnce(cancelled);
+    const input = risSearchCaseLaw.input.parse({ court: 'vwgh', norm: 'DSG §1' });
+    const ctx = createMockContext({ errors: risSearchCaseLaw.errors });
+    await expect(risSearchCaseLaw.handler(input, ctx)).rejects.toBe(cancelled);
+  });
+
+  it('retains hits and reports an unavailable count', async () => {
+    searchCaseLaw.mockResolvedValueOnce(pending).mockRejectedValueOnce(timeout('failed'));
+    const result = await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'DSG §1' });
+    expect(result.structuredContent).toMatchObject({
+      totalCount: 1,
+      notice: expect.stringContaining('unavailable'),
+    });
+    expect(contentText(result)).toContain('unavailable');
+  });
+
+  it.each([
+    'Auswertung in Arbeit!',
+    'Auswertung in Arbeit',
+    '"Auswertung in Arbeit"',
+    '"Auswertung in Arbeit!"',
+  ])('skips an explicit %s search', async (norm) => {
+    searchCaseLaw.mockResolvedValue(pending);
+    await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm });
+    expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a calendar year in Vienna and never counts on later pages', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-21T23:15:00Z'));
+      searchCaseLaw.mockResolvedValue(empty);
+      for (const options of [
+        { decided_to: '2025-12-21' },
+        { page: 2 },
+        { decided_to: '2025-12-22' },
+      ]) {
+        await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'DSG §1', ...options });
+      }
+      expect(searchCaseLaw).toHaveBeenCalledTimes(4);
+      expect(searchCaseLaw.mock.calls[3]![0]).toMatchObject({
+        decidedTo: '2025-12-22',
+        norm: '"Auswertung in Arbeit"',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// Use a closed historical window to isolate spelling guidance from the recent VwGH count.
 describe('risSearchCaseLaw — a norm article searched under every spelling (#108)', () => {
   const EXPRESSION = '(Art6 DSGVO) ODER (Art 6 DSGVO) ODER (Artikel 6 DSGVO)';
   const REWRITE = `norm searched as ${EXPRESSION} — RIS indexes an article as Art6, Art 6, or Artikel 6, and each spelling matches only entries indexed that way.`;
@@ -508,7 +690,11 @@ describe('risSearchCaseLaw — a norm article searched under every spelling (#10
 
   it('sends a spaced article as the three-spelling expression and names it in the notice', async () => {
     searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-vfgh.json')));
-    const result = await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'Art. 6 DSGVO' });
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'vwgh',
+      norm: 'Art. 6 DSGVO',
+      decided_to: '2020-12-31',
+    });
 
     expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({ norm: EXPRESSION });
     expect(expectNoticeReadBack(result)).toBe(REWRITE);
@@ -516,7 +702,11 @@ describe('risSearchCaseLaw — a norm article searched under every spelling (#10
 
   it('sends a joined article as the three-spelling expression too', async () => {
     searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-vfgh.json')));
-    const result = await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'DSGVO Art32' });
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'vwgh',
+      norm: 'DSGVO Art32',
+      decided_to: '2020-12-31',
+    });
     const expression = '(DSGVO Art32) ODER (DSGVO Art 32) ODER (DSGVO Artikel 32)';
 
     expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({ norm: expression });
@@ -530,6 +720,7 @@ describe('risSearchCaseLaw — a norm article searched under every spelling (#10
     const result = await runToolContract(risSearchCaseLaw, {
       court: 'vwgh',
       norm: 'Art6 DSGVO UND Art. 7 DSGVO',
+      decided_to: '2020-12-31',
     });
     const expression =
       '(Art6 DSGVO UND Art7 DSGVO) ODER (Art 6 DSGVO UND Art 7 DSGVO) ODER (Artikel 6 DSGVO UND Artikel 7 DSGVO) ODER (Art6 DSGVO UND Art. 7 DSGVO)';
@@ -542,7 +733,11 @@ describe('risSearchCaseLaw — a norm article searched under every spelling (#10
 
   it('sends a value with no article as written, and adds no notice', async () => {
     searchCaseLaw.mockResolvedValue(parseSearchResponse(fixture('search-vfgh.json')));
-    const result = await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'DSG §1' });
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'vwgh',
+      norm: 'DSG §1',
+      decided_to: '2020-12-31',
+    });
 
     expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({ norm: 'DSG §1' });
     expect(result.structuredContent).not.toHaveProperty('notice');
@@ -560,6 +755,7 @@ describe('risSearchCaseLaw — a norm article searched under every spelling (#10
       [
         'page_size 50 served as 20 — this server serves pages of 10 or 20 documents, so page steps through pages of 20.',
         REWRITE,
+        'RIS marks no VwGH decisions in this date window as awaiting evaluation.',
         '0 decisions in vwgh. Other courts are separate calls — repeat per court.',
         "norm matched no norms_cited entry under any of the three spellings — run a broader search first and copy the exact string from a result's norms_cited.",
       ].join(' '),
@@ -712,6 +908,7 @@ describe('risSearchCaseLaw — text filters: blank rejected, non-blank passed th
   const TEXT_FILTERS = [
     ['query', { court: 'vfgh' }, ' Datenschutz ', 'query'],
     ['norm', { court: 'vfgh' }, 'DSG §1', 'norm'],
+    ['index', { court: 'vfgh' }, '10/10', 'index'],
     ['case_number', { court: 'vfgh' }, 'G 287/2022', 'caseNumber'],
     ['decision_kind', { court: 'vfgh' }, 'Erkenntnis', 'decisionKind'],
     ['collection_number', { court: 'vfgh' }, '19.632', 'collectionNumber'],
@@ -852,6 +1049,7 @@ describe('risSearchCaseLaw — a filter RIS drops fails, one it honors answers (
 
   it.each([
     ['norm', 'vwgh'],
+    ['index', 'vwgh'],
     ['case_number', 'upts'],
     ['collection_number', 'vfgh'],
     ['court_name', 'justiz'],

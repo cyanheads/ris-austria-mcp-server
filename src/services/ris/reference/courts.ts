@@ -98,7 +98,7 @@ export const RIS_COURTS = [
     window: 'Decisions 1990 and later, selected',
     successor: null,
     gzExample: '2026-0.092.118',
-    note: 'The issuing_body filter splits the Datenschutzbehörde (2014+), the historical Datenschutzkommission (up to 2013), and the Parlamentarisches Datenschutzkomitee (2025+).',
+    note: 'The issuing_body filter splits the Datenschutzbehörde (2014+), the historical Datenschutzkommission (up to 2013), and the Parlamentarisches Datenschutzkomitee (2025+). Older numbers include DSB-D123.768/0004-DSB/2019, 120.667/8-DSK/99 and K600.074/0002-DVR/2010.',
   },
   {
     code: 'normenliste',
@@ -142,7 +142,7 @@ export const RIS_COURTS = [
     window: null,
     successor: null,
     gzExample: 'B-GBK II/307/26',
-    note: 'The commission, senate, and discrimination_ground filters apply only here.',
+    note: 'The commission, senate, and discrimination_ground filters apply only here. The Gleichbehandlungskommission uses GBK without the B- prefix, e.g. GBK I/722/16.',
   },
   {
     code: 'uvs',

@@ -20,6 +20,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 
+import { parliamentaryMaterials } from '@/services/ris/parliamentary-materials.js';
 import { MUNICIPAL_GAZETTE_NAMES } from '@/services/ris/reference/municipal-gazette-names.js';
 import { foldStateName, RIS_STATES } from '@/services/ris/reference/states.js';
 import {
@@ -35,16 +36,20 @@ import { rejectDroppedFilters } from './_dropped-filters.js';
 import {
   failMinistrySearchError,
   filterText,
+  foldQuery,
   foldStateNames,
   isoDateString,
   joinNotices,
   pageSizeParam,
+  renderFields,
   renditionLinks,
   reversedWindowNotice,
   rewriteUnsupportedParam,
   SORT_DIRECTION_DESCRIPTION,
   servePageSize,
+  spellingNoticeTrailer,
   type UnsupportedParam,
+  umlautHint,
   unusedSortDirectionNotice,
 } from './_shared.js';
 
@@ -449,6 +454,11 @@ export const GazetteRecordSchema = z
       .describe(
         'CELEX numbers of the EU acts this entry transposes — RIS CelexNummer metadata (BgblAuth, BgblPdf, LgblAuth; LgblNO CelexNummern) plus [CELEX-Nr.: …] title markers. LgblNO keeps the older form with a two-digit year (383L0189) and corrigendum suffixes (394L0010R(01)). Empty when none.',
       ),
+    parliamentary_materials: parliamentaryMaterials
+      .optional()
+      .describe(
+        'Parliamentary references as filed on a federal or state act. Federal bill, motion and committee numbers are lists, including singletons. Older entries carry chamber references as prose.',
+      ),
     systematic_number: z
       .string()
       .optional()
@@ -516,6 +526,9 @@ export function toRecord(hit: RisHit, application: GazetteApplication): GazetteR
     celex_references: [],
     content_urls: pickContentUrls(hit),
     document_number: hit.documentNumber,
+    ...('parliamentaryMaterials' in hit.metadata && {
+      parliamentary_materials: hit.metadata.parliamentaryMaterials,
+    }),
     ...(hit.contentUrls.authentic !== undefined && {
       authentic_pdf_url: hit.contentUrls.authentic,
     }),
@@ -623,12 +636,12 @@ export const risSearchGazette = tool('ris_search_gazette', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases; wildcard * is trailing-only. BgblAlt (1848–1940) has no full text: query searches titles (Titel, the same operators) when title is omitted and is not applied when title is also set — narrow BgblAlt with title, number, and published_from/published_to. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. BgblAlt (1848–1940) has no full text: query searches titles (Titel, the same operators) when title is omitted and is not applied when title is also set — narrow BgblAlt with title, number, and published_from/published_to. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected.',
+        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     number: filterText
       .optional()
@@ -727,6 +740,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
         'The served page size when it differs from page_size; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then a BgblAlt query-handling note when query is passed on the metadata-only 1848–1940 tier (routed to titles, or not applied when title is also set), then municipal Oberösterreich filtering and how to interpret totalCount, then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed window (published_from later than published_to) is answered without a RIS request: 0 entries, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
+  enrichmentTrailer: { notice: spellingNoticeTrailer },
   errors: [
     {
       reason: 'scope_filter_mismatch',
@@ -756,6 +770,31 @@ export const risSearchGazette = tool('ris_search_gazette', {
       when: 'A page past the last page of results; or a parameter the resolved gazette does not carry — sort_by, number, type, part, issuer, or a state absent from the historical Lgbl series — rejected locally before any upstream call, naming the field and the gazette that rejected it (by scope/series/state_era, or for a federal era tier by its window and the input that routed there); or RIS dropping a text filter whose value holds no Latin letter or digit 0–9, such as "!!!", which leaves the search unfiltered by it — the message names the field; or RIS rejecting a value in-band (the Client error message is passed through verbatim, in German, and it does not name the page).',
       recovery:
         'For a page past the end, request a lower page, starting from 1. Otherwise correct the parameter named in the message, or drop it if this gazette does not carry it. Part and type semantics: ris_list_reference topic gazette_parts or law_types.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'access_denied',
+      code: JsonRpcErrorCode.Forbidden,
+      when: 'RIS refused access (HTTP 403).',
+      retryable: false,
+      recovery: 'RIS refused access. Ask the operator to check access before retrying.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'RIS throttled the request (HTTP 429).',
+      retryable: true,
+      recovery:
+        'Wait before retrying with fewer concurrent requests. Honor Retry-After when supplied.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'endpoint_not_found',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The RIS API endpoint returned HTTP 404. The number of matches is unknown.',
+      retryable: false,
+      recovery: 'Ask the operator to check RIS_API_BASE_URL and the requested API path.',
       thrownBy: 'service',
     },
     {
@@ -915,9 +954,10 @@ export const risSearchGazette = tool('ris_search_gazette', {
       }
     }
 
+    const phrase = foldQuery(effectiveQuery);
     const params: GazetteSearchParams = {
       application,
-      ...(effectiveQuery !== undefined && { query: effectiveQuery }),
+      ...(phrase.query !== undefined && { query: phrase.query }),
       ...(effectiveTitle !== undefined && { title: effectiveTitle }),
       ...(number !== undefined && { number }),
       ...(systematicNumber !== undefined && { systematicNumber }),
@@ -1047,6 +1087,13 @@ export const risSearchGazette = tool('ris_search_gazette', {
       unusedSortDirectionNotice(input, gazetteSortValues(application)),
       bgblAltQueryNotice,
       filtered?.notice,
+      phrase.notice,
+      result.total === 0
+        ? umlautHint({
+            query: application === 'BgblAlt' && title !== undefined ? undefined : query,
+            title,
+          })
+        : undefined,
       zeroHit,
       uncheckedFilterNotice,
     );
@@ -1092,6 +1139,8 @@ export const risSearchGazette = tool('ris_search_gazette', {
       if (origin.length > 0) lines.push(origin.join(' | '));
       if (r.short_title !== undefined) lines.push(`**Short title:** ${esc(r.short_title)}`);
       lines.push(`**Binding:** ${r.binding}`);
+      if (r.parliamentary_materials)
+        lines.push(`**Parliamentary materials:** ${renderFields(r.parliamentary_materials)}`);
       if (r.eli !== undefined) lines.push(`**ELI:** ${markdownLink(r.eli, r.eli)}`);
       if (r.celex_references.length > 0) {
         lines.push(`**CELEX:** ${r.celex_references.map(esc).join(', ')}`);

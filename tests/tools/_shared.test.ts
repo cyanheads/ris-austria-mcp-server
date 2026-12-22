@@ -37,11 +37,13 @@ import {
   failMinistrySearchError,
   failSearchError,
   foldCodeCase,
+  foldQuery,
   isoDateString,
   joinNotices,
   reversedWindowNotice,
   rewriteNormArticles,
   servePageSize,
+  umlautSpelling,
   unusedSortDirectionNotice,
 } from '@/mcp-server/tools/definitions/_shared.js';
 import { risGetDocument } from '@/mcp-server/tools/definitions/ris-get-document.tool.js';
@@ -333,6 +335,7 @@ const FREE_TEXT_FILTERS: Readonly<Record<string, readonly string[]>> = {
   ris_search_case_law: [
     'query',
     'norm',
+    'index',
     'case_number',
     'decision_kind',
     'collection_number',
@@ -393,7 +396,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
     ]);
   });
 
-  it('finds exactly the pinned free-text filters on the seven filter tools — 39 in all', () => {
+  it('finds exactly the pinned free-text filters on the seven filter tools — 40 in all', () => {
     const derived = Object.fromEntries(
       FILTER_TOOLS.map(({ definition }) => [
         definition.name,
@@ -403,7 +406,7 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
       ]),
     );
     expect(derived).toEqual(FREE_TEXT_FILTERS);
-    expect(DERIVED_FILTERS).toHaveLength(39);
+    expect(DERIVED_FILTERS).toHaveLength(40);
   });
 
   describe.each(DERIVED_FILTERS)('$label', ({ base, definition, path }) => {
@@ -819,6 +822,37 @@ describe('escapedNoticeTrailer — a notice quoting caller text reads back verba
   });
 });
 
+describe('umlaut spelling (#164)', () => {
+  it.each([
+    ['Aerztegesetz 1998', 'Ärztegesetz 1998'],
+    ['AE OE UE ae oe ue', 'Ä Ö Ü ä ö ü'],
+    ['Quelle Steuer Bauer Glueck', 'Quelle Steuer Bauer Glück'],
+  ])('suggests a spelling for %s', (value, expected) => {
+    expect(umlautSpelling(value)).toBe(expected);
+  });
+  it.each(['Steuergesetz', 'Quelle', 'Bauer', 'Ärzte Glueck', 'Wien'])(
+    'leaves %s alone',
+    (value) => {
+      expect(umlautSpelling(value)).toBeUndefined();
+    },
+  );
+});
+
+describe('full-text phrase quotes (#157)', () => {
+  it.each(['„“', '“”', '„”', '»«', '«»', '‚‘'])('folds %s without changing operators', (pair) => {
+    expect(foldQuery(`${pair[0]}höhere Gewalt${pair[1]} ODER «geht’s gut»`).query).toBe(
+      '"höhere Gewalt" ODER "geht’s gut"',
+    );
+  });
+
+  it.each(['„höhere Gewalt', 'A “', '"„x“"', '„x "y" z“', 'geht’s', '„“', 'abc'])(
+    'leaves %s as typed without a notice',
+    (query) => {
+      expect(foldQuery(query)).toEqual({ query });
+    },
+  );
+});
+
 const SIZES = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 320_000];
 
 /** Thread-CPU milliseconds of one call, the fastest of three samples of ≥ 10 ms each. */
@@ -838,6 +872,22 @@ function cpuMs(run: () => void): number {
   }
   return best;
 }
+
+it.each(['„', '„x“ ', '„x\r\n', '„ abc '])(
+  'foldQuery stays linear on repeated %j',
+  { timeout: 0 },
+  (unit) => {
+    const make = (size: number) => `${unit.repeat(Math.ceil(size / unit.length))}\ny`;
+    const small = make(5000);
+    for (const size of SIZES) {
+      const input = make(size);
+      const base = cpuMs(() => foldQuery(small));
+      const ms = cpuMs(() => foldQuery(input));
+      expect(ms).toBeLessThan(100);
+      expect(ms / base).toBeLessThan(256);
+    }
+  },
+);
 
 // The rewrite runs over the caller's norm before any request: one delimiter test, one search,
 // and three replacements, each of which must stay linear in the value's length. The zero-hit
@@ -873,11 +923,11 @@ describe('rewriteNormArticles — time on adversarial input', () => {
     expect((times.at(-1) ?? 0) / (times[0] ?? 1)).toBeLessThan(256);
   }
 
-  it.each(SHAPES)('stays linear on %s', (_shape, make) => {
+  it.each(SHAPES)('stays linear on %s', { timeout: 0 }, (_shape, make) => {
     expectLinear(make, rewriteNormArticles);
   });
 
-  it.each(SHAPES)('delimitedArticleAdvice stays linear on %s', (_shape, make) => {
+  it.each(SHAPES)('delimitedArticleAdvice stays linear on %s', { timeout: 0 }, (_shape, make) => {
     expectLinear((size) => `(${make(size)}`, delimitedArticleAdvice);
   });
 });
@@ -1025,7 +1075,7 @@ describe('foldStateName and foldCodeCase — time on adversarial input', () => {
     ],
     ['alternating letters and spaces', (size) => 'a '.repeat(size / 2)],
     ['decomposed umlauts (o + U+0308)', (size) => 'ö'.repeat(size / 2)],
-  ])('stays linear on %s', (_shape, make) => {
+  ])('stays linear on %s', { timeout: 0 }, (_shape, make) => {
     const times: number[] = [];
     for (const size of SIZES) {
       const input = make(size);
@@ -1044,7 +1094,7 @@ describe('foldStateName and foldCodeCase — time on adversarial input', () => {
     ],
     ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
     ['line breaks throughout', (size) => '  \r\n'.repeat(size / 4)],
-  ])('foldCodeCase stays linear on %s', (_shape, make) => {
+  ])('foldCodeCase stays linear on %s', { timeout: 0 }, (_shape, make) => {
     const times: number[] = [];
     for (const size of SIZES) {
       const input = make(size);

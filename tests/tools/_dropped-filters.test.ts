@@ -279,10 +279,21 @@ describe('rejectDroppedFilters — a check RIS did not answer (#137)', () => {
     `RIS may have dropped ${fields}, so these results may be unfiltered: RIS ignores some values that hold no Latin letter or digit 0–9, and the request that checks for it failed. Repeat the call to check again, or omit ${fields}.`;
 
   it.each([
+    [JsonRpcErrorCode.Forbidden, 'RIS refused access'],
+    [JsonRpcErrorCode.NotFound, 'RIS_API_BASE_URL'],
+    [JsonRpcErrorCode.RateLimited, 'Honor Retry-After (120)'],
+  ] as const)('does not recommend repeating a refused filter check (%i)', async (code, hint) => {
+    search.mockRejectedValue(new McpError(code, 'Refused', { retryAfter: '120' }));
+    const notice = await check({ query: '%', caseNumber: '!!!' });
+    expect(notice).toContain('RIS may have dropped query and case_number');
+    expect(notice).toContain(hint);
+    expect(notice).not.toContain('Repeat the call');
+  });
+
+  it.each([
     ['a deadline', timeout('fetch GET https://data.bka.gv.at timed out.', {})],
     ['an outage', serviceUnavailable('RIS returned an HTML error page.', {})],
     ['a rejected probe', validationError('Die Suchabfrage ist ungültig.', {})],
-    ['a throttle', new McpError(JsonRpcErrorCode.RateLimited, 'Too many requests.')],
   ])('reports the filter as not known after %s', async (_label, failure) => {
     search.mockRejectedValue(failure);
     await expect(check({ query: '!!!' })).resolves.toBe(NOT_KNOWN('query'));
