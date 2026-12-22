@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.9](changelog/0.6.x/0.6.9.md) — 2026-12-22
+
+Citation lookup distinguishes section suffixes from lists and checks dates against the cited decision.
+
 ## [0.6.8](changelog/0.6.x/0.6.8.md) — 2026-12-21
 
 ris_lookup_citation finds the same federal law for Immissionsschutzgesetz – Luft §1, IG L §1 and IG-L §1.
