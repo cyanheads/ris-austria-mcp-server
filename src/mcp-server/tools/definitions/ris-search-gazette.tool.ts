@@ -709,6 +709,7 @@ export const risSearchGazette = tool('ris_search_gazette', {
     page: z.number().int().min(1).optional().describe('1-based result page. Default 1.'),
     page_size: pageSizeParam,
   }),
+  inputAliases: { limit: 'page_size' },
   output: z.object({
     results: z
       .array(GazetteRecordSchema)

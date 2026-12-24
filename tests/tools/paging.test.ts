@@ -608,3 +608,156 @@ describe('date windows — a reversed _from/_to pair is answered without RIS (#9
     },
   );
 });
+
+describe('limit alias of page_size across the six paginated tools (#171)', () => {
+  it('advertises page_size and omits limit from tools/list inputSchema on all six tools', () => {
+    for (const { definition } of PAGINATED) {
+      const schema = z.toJSONSchema(definition.input, { io: 'input' }) as {
+        properties?: Record<string, { description?: string }>;
+      };
+      expect(schema.properties).toHaveProperty('page_size');
+      expect(schema.properties).not.toHaveProperty('limit');
+      expect(schema.properties?.page_size?.description ?? '').not.toMatch(/\blimit\b/iu);
+    }
+  });
+
+  describe.each(PAGINATED)('$definition.name', ({ base, definition, method, page }) => {
+    it.each([10, 20])('accepts limit: %d with no served-size notice', async (size) => {
+      method.mockResolvedValue(page(3, 3, 1, size));
+      const result = await runToolContract(definition, { ...base, limit: size } as never);
+      expect(result.isError).not.toBe(true);
+      expect(method).toHaveBeenCalledTimes(1);
+      expect(method.mock.calls[0]![0]).toMatchObject({ pageSize: size });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(contentText(result)).not.toContain('served as');
+    });
+
+    it.each([
+      [5, 10],
+      [50, 20],
+    ] as const)(
+      'serves limit: %d as %d with the served-size notice on both surfaces',
+      async (requested, served) => {
+        method.mockResolvedValue(page(served, served, 1, served));
+        const result = await runToolContract(definition, { ...base, limit: requested } as never);
+        expect(result.isError).not.toBe(true);
+        expect(method).toHaveBeenCalledTimes(1);
+        expect(method.mock.calls[0]![0]).toMatchObject({ pageSize: served });
+        expectNotice(result, servedNotice(requested, served));
+      },
+    );
+
+    it('repairs limit: "5" to 5 and serves 10 with the served-size notice', async () => {
+      method.mockResolvedValue(page(3, 3, 1, 10));
+      const result = await runToolContract(definition, { ...base, limit: '5' } as never);
+      expect(result.isError).not.toBe(true);
+      expect(method).toHaveBeenCalledTimes(1);
+      expect(method.mock.calls[0]![0]).toMatchObject({ pageSize: 10 });
+      expectNotice(result, servedNotice(5, 10));
+    });
+
+    it.each([0, 101])(
+      'rejects limit: %d before any RIS call with InvalidParams and alias hint',
+      async (size) => {
+        const result = await runToolContract(definition, { ...base, limit: size } as never);
+        expectArgumentRejection(result, ['page_size: ', '1–100', 'raise page']);
+        const { error } = result.structuredContent as {
+          error: {
+            data?: {
+              input?: { aliased?: readonly { alias: string; target: string }[] };
+              recovery?: { hint?: string };
+            };
+          };
+        };
+        expect(error.data?.input?.aliased).toEqual([{ alias: 'limit', target: 'page_size' }]);
+        expect(error.data?.recovery?.hint).toContain('Validated limit as page_size.');
+        expect(contentText(result)).toContain('Validated limit as page_size.');
+        expect(method).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects sending both limit and page_size before any RIS call', async () => {
+      const result = await runToolContract(definition, {
+        ...base,
+        limit: 10,
+        page_size: 20,
+      } as never);
+      expectArgumentRejection(result, ['Unrecognized key: "limit"']);
+      const { error } = result.structuredContent as {
+        error: { data?: { recovery?: { hint?: string } } };
+      };
+      const conflict = 'limit is an alias of page_size; send one of them, not both.';
+      expect(error.data?.recovery?.hint).toContain(conflict);
+      expect(contentText(result)).toContain(conflict);
+      expect(method).not.toHaveBeenCalled();
+    });
+
+    it('keeps Limit: 10 rejected as an unrecognized key (exact alias key only)', async () => {
+      const result = await runToolContract(definition, { ...base, Limit: 10 } as never);
+      expectArgumentRejection(result, ['Unrecognized key: "Limit"']);
+      expect(method).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('ris_search_gazette short-circuits with limit', () => {
+    const VBL =
+      "0 gazette entries matched. Verordnungsblätter in RIS currently cover Tirol (2022+) — other states' ordinance gazettes are not yet published here.";
+
+    it.each([
+      [10, 10, VBL],
+      [20, 20, VBL],
+      [5, 10, `${servedNotice(5, 10)} ${VBL}`],
+      [50, 20, `${servedNotice(50, 20)} ${VBL}`],
+    ] as const)(
+      'Vbl short-circuit with limit: %d echoes pageSize %d',
+      async (size, served, notice) => {
+        const result = await runToolContract(risSearchGazette, {
+          scope: 'wien',
+          series: 'ordinance_gazette',
+          limit: size,
+        } as never);
+        expect(result.isError).not.toBe(true);
+        expect(service.searchGazette).not.toHaveBeenCalled();
+        expect(result.structuredContent).toMatchObject({
+          page: 1,
+          pageSize: served,
+          servedApplication: 'Vbl',
+          totalCount: 0,
+        });
+        expect(contentText(result).split('\n')).toContain(`**pageSize:** ${served}`);
+        expectNotice(result, notice);
+      },
+    );
+
+    it.each([
+      [5, 10],
+      [50, 20],
+    ] as const)(
+      'reversed-window short-circuit with limit: %d echoes pageSize %d and composed notice',
+      async (size, served) => {
+        const reversed = reversedNotice(
+          'published_from',
+          '1990-06-01',
+          'published_to',
+          '1990-01-01',
+        );
+        const result = await runToolContract(risSearchGazette, {
+          scope: 'federal',
+          published_from: '1990-06-01',
+          published_to: '1990-01-01',
+          limit: size,
+        } as never);
+        expect(result.isError).not.toBe(true);
+        expect(service.searchGazette).not.toHaveBeenCalled();
+        expect(result.structuredContent).toMatchObject({
+          page: 1,
+          pageSize: served,
+          servedApplication: 'BgblPdf',
+          totalCount: 0,
+        });
+        expect(contentText(result).split('\n')).toContain(`**pageSize:** ${served}`);
+        expectNotice(result, `${servedNotice(size, served)} ${reversed}`);
+      },
+    );
+  });
+});
