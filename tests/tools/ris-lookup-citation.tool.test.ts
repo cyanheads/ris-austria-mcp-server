@@ -3526,6 +3526,304 @@ describe('joined provisions (#156)', () => {
   });
 });
 
+describe('spaced letters, trailing ff, and dotted joiners (#168)', () => {
+  it.each([
+    ['§§ 5 und 6 a KSchG', 'und 6 a'],
+    ['§ 5 iVm § 6 a KSchG', 'iVm § 6 a'],
+    ['§ 5 i.V.m. § 6 a KSchG', 'i.V.m. § 6 a'],
+  ])(
+    'resolves %s to § 5 (NOR12031487) rather than § 5a (NOR40279527)',
+    async (citation, omitted) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-kschg-section-5.json'));
+      const result = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: '2026-12-22',
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'KSchG',
+        sectionFrom: '5',
+        sectionTo: '5',
+        sectionType: 'Paragraph',
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'NOR12031487' },
+        resolution_note: expect.stringContaining(omitted),
+      });
+      expect(contentText(result)).toContain('NOR12031487');
+      expect(contentText(result)).toContain(omitted);
+    },
+  );
+
+  it('returns found: false when the page only holds § 5a for §§ 5 und 6 a KSchG', async () => {
+    const base = page('search-brkons-kschg-section-5.json');
+    const only5a = base.hits.filter((h) => h.documentNumber === 'NOR40279527');
+    searchLegislation.mockResolvedValue({ ...base, hits: only5a, total: only5a.length });
+    const result = await runToolContract(risLookupCitation, {
+      citation: '§§ 5 und 6 a KSchG',
+      in_force_as_of: '2026-12-22',
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('und 6 a'),
+    });
+    expect(contentText(result)).toContain('und 6 a');
+  });
+
+  it.each([
+    ['§§ 5 a und 6 KSchG', 'NOR40279527', '5a', 'und 6'],
+    ['§ 5 a iVm § 6 KSchG', 'NOR40279527', '5a', 'iVm § 6'],
+    ['§§ 5 a, 6 b u. 7 c ff KSchG', 'NOR40279527', '5a', ', 6 b u. 7 c ff'],
+  ])('resolves spaced first provision %s to %s', async (citation, docNumber, section, omitted) => {
+    searchLegislation.mockResolvedValue(page('search-brkons-kschg-section-5.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation,
+      in_force_as_of: '2026-12-22',
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'KSchG',
+      sectionFrom: section,
+      sectionTo: section,
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: docNumber },
+      resolution_note: expect.stringContaining(omitted),
+    });
+    expect(contentText(result)).toContain(docNumber);
+    expect(contentText(result)).toContain(omitted);
+  });
+
+  it.each([
+    ['§ 1 Abs 2 ff DSG', 'search-brkons-dsg-section-1.json', 'NOR40139563', 'DSG', '1', 'Abs 2 ff'],
+    ['§§ 6 bzw. 7 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902', 'DSG', '6', 'bzw. 7'],
+  ])(
+    'resolves %s against live capture %s',
+    async (citation, fixtureName, docNumber, title, section, omitted) => {
+      searchLegislation.mockResolvedValue(page(fixtureName));
+      const result = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: '2026-12-22',
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        record: { document_number: docNumber },
+        resolution_note: expect.stringContaining(omitted),
+      });
+      expect(contentText(result)).toContain(docNumber);
+      expect(contentText(result)).toContain(omitted);
+    },
+  );
+
+  it.each<[string, string, string, 'Paragraph' | 'Artikel', string]>([
+    ['§§ 2 und 3 f AVRAG', 'AVRAG', '2', 'Paragraph', 'und 3 f'],
+    ['§§ 24 und 25 f GTelG 2012', 'GTelG 2012', '24', 'Paragraph', 'und 25 f'],
+    ['§§ 5 und 6 a KSchG', 'KSchG', '5', 'Paragraph', 'und 6 a'],
+    ['§§ 5 und 6 A KSchG', 'KSchG', '5', 'Paragraph', 'und 6 A'],
+    ['§ 5 iVm § 6 a KSchG', 'KSchG', '5', 'Paragraph', 'iVm § 6 a'],
+    ['§§ 1293, 1295 ff ABGB', 'ABGB', '1293', 'Paragraph', ', 1295 ff'],
+    ['§§ 1293, 1295 ff. ABGB', 'ABGB', '1293', 'Paragraph', ', 1295 ff.'],
+    ['§§ 1293, 1295 f ABGB', 'ABGB', '1293', 'Paragraph', ', 1295 f'],
+    ['§§ 1293, 1295 f. ABGB', 'ABGB', '1293', 'Paragraph', ', 1295 f.'],
+    ['§ 1295 iVm §§ 1323 ff ABGB', 'ABGB', '1295', 'Paragraph', 'iVm §§ 1323 ff'],
+    ['§ 1 Abs 2 ff DSG', 'DSG', '1', 'Paragraph', 'Abs 2 ff'],
+    ['§ 1 Abs 2 ff. DSG', 'DSG', '1', 'Paragraph', 'Abs 2 ff.'],
+    ['§ 1 Abs 2 f DSG', 'DSG', '1', 'Paragraph', 'Abs 2 f'],
+    ['§ 1 Abs 2 f. DSG', 'DSG', '1', 'Paragraph', 'Abs 2 f.'],
+    ['§ 1 (2) ff DSG', 'DSG', '1', 'Paragraph', '(2) ff'],
+    ['§ 1 (2)(3) ff DSG', 'DSG', '1', 'Paragraph', '(2)(3) ff'],
+    ['§ 1295 i.V.m. § 1311 ABGB', 'ABGB', '1295', 'Paragraph', 'i.V.m. § 1311'],
+    ['§ 1295 i. V. m. § 1311 ABGB', 'ABGB', '1295', 'Paragraph', 'i. V. m. § 1311'],
+    ['§ 1295 iVm. § 1311 ABGB', 'ABGB', '1295', 'Paragraph', 'iVm. § 1311'],
+    ['§§ 6 bzw. 7 DSG', 'DSG', '6', 'Paragraph', 'bzw. 7'],
+    ['§§ 6 bzw 7 DSG', 'DSG', '6', 'Paragraph', 'bzw 7'],
+    ['§§ 6 u. 7 DSG', 'DSG', '6', 'Paragraph', 'u. 7'],
+    ['§ 6 u. § 7 DSG', 'DSG', '6', 'Paragraph', 'u. § 7'],
+    ['§§ 5, 6 u. 7 DSG', 'DSG', '5', 'Paragraph', ', 6 u. 7'],
+    ['§§ 5 a und 6 KSchG', 'KSchG', '5a', 'Paragraph', 'und 6'],
+    ['§ 5 a iVm § 6 KSchG', 'KSchG', '5a', 'Paragraph', 'iVm § 6'],
+    ['Art 15 A und Art 15 B B-VG', 'B-VG', '15A', 'Artikel', 'und Art 15 B'],
+    ['§ 879 Abs 3 ABGB i.V.m. § 6 KSchG', 'ABGB', '879', 'Paragraph', '§ 6 KSchG'],
+    ['§ 879 Abs 3 ABGB i. V. m. § 6 KSchG', 'ABGB', '879', 'Paragraph', '§ 6 KSchG'],
+    ['§ 6 DSG bzw. § 7 ABGB', 'DSG', '6', 'Paragraph', '§ 7 ABGB'],
+    ['§ 6 DSG u. § 7 ABGB', 'DSG', '6', 'Paragraph', '§ 7 ABGB'],
+    ['DSG §§ 5 und 6 a', 'DSG', '5', 'Paragraph', 'und 6 a'],
+    ['ABGB §§ 1293, 1295 ff', 'ABGB', '1293', 'Paragraph', ', 1295 ff'],
+    ['ABGB § 1295 i. V. m. § 1311', 'ABGB', '1295', 'Paragraph', 'i. V. m. § 1311'],
+    [
+      '§§ 5 a und 6 b KSchG i. V. m. § 879 Abs 3 ABGB',
+      'KSchG',
+      '5a',
+      'Paragraph',
+      '§ 879 Abs 3 ABGB',
+    ],
+    ['§§ 24 b–24 h GTelG 2012', 'GTelG 2012', '24b', 'Paragraph', '–24 h'],
+    ['§§ 24 b-24 h GTelG 2012', 'GTelG 2012', '24b', 'Paragraph', '-24 h'],
+    ['§ 5 a Abs 2 ff KSchG', 'KSchG', '5a', 'Paragraph', 'Abs 2 ff'],
+    ['§ 1295a f ABGB', 'ABGB', '1295a', 'Paragraph', 'and following'],
+  ])(
+    'searches first provision of %s and reports %s on both surfaces',
+    async (citation, title, section, sectionType, detail) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(detail),
+      });
+      expect(contentText(result)).toContain(detail);
+    },
+  );
+
+  it.each([
+    ['ABGB § 1295 i.V.m. KSchG § 6', 'ABGB', '1295', 'KSchG § 6'],
+    ['ABGB § 1295 i. V. m. KSchG § 6', 'ABGB', '1295', 'KSchG § 6'],
+    ['ABGB § 1295 u. KSchG § 6', 'ABGB', '1295', 'KSchG § 6'],
+    ['ABGB § 1295 bzw. KSchG § 6', 'ABGB', '1295', 'KSchG § 6'],
+    ['ABGB § 1295 iVm. KSchG § 6', 'ABGB', '1295', 'KSchG § 6'],
+    ['ABGB § 1295 iVm KSchG § 6', 'ABGB', '1295', 'KSchG § 6'],
+    ['ABGB § 1295 und KSchG § 6', 'ABGB', '1295', 'KSchG § 6'],
+  ])(
+    'keeps the first provision and reports the joined second law in %s',
+    async (citation, title, section, other) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(other),
+      });
+      expect(contentText(result)).toContain(other);
+      expect(contentText(result)).not.toContain('V. m.');
+    },
+  );
+
+  it('does not leak a second norm idF clause onto the first abbreviation-first norm', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-1.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'DSG § 1 i.V.m. MRG § 16 idF 3. WÄG',
+      in_force_as_of: '2026-12-22',
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      resolution_note: expect.stringContaining('MRG § 16 idF 3. WÄG'),
+    });
+    expect(contentText(result)).not.toContain('version the cite names was not applied');
+  });
+
+  it.each([
+    ['§§ 5 und 6 Lit. a DSG', 'DSG', '5'],
+    ['§§ 5 und 6 z. 2 DSG', 'DSG', '5'],
+    ['§§ 5 und 6 lit. A DSG', 'DSG', '5'],
+    ['§§ 5 und 6 Abs 1A DSG', 'DSG', '5'],
+    ['§§ 5 und 6 ZPO', 'ZPO', '5'],
+    ['§§ 5 und 6 LitG', 'LitG', '5'],
+  ])(
+    'strips leading sub-provisions case-insensitively without clipping law names in %s',
+    async (citation, title, section) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Paragraph',
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        guidance: expect.stringContaining('und 6'),
+      });
+    },
+  );
+
+  it('retains version caveat alongside trailing ff and cross-law dotted i.V.m.', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-1.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: '§ 1 Abs 2 ff DSG idF BGBl I 2018/24 i.V.m. § 2 ABGB',
+      in_force_as_of: '2026-12-22',
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'DSG',
+      sectionFrom: '1',
+      sectionTo: '1',
+    });
+    for (const expected of ['version the cite names was not applied', 'Abs 2 ff', '§ 2 ABGB']) {
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        resolution_note: expect.stringContaining(expected),
+      });
+      expect(contentText(result)).toContain(expected);
+    }
+  });
+
+  it.each<[string, string, string, 'Paragraph' | 'Artikel', string]>([
+    ['Art 10 und 15 B-VG', 'B-VG', '10', 'Artikel', 'und 15'],
+    ['§§ 1 und 2 F-VG 1948', 'F-VG 1948', '1', 'Paragraph', 'und 2'],
+    ['§§ 5 und 6 Z 2 DSG', 'DSG', '5', 'Paragraph', 'und 6 Z 2'],
+    ['§§ 5, 6 u 7 DSG', 'DSG', '5', 'Paragraph', ', 6 u 7'],
+  ])(
+    'preserves law and guards against false spaced-letter consumption in %s',
+    async (citation, title, section, sectionType, omitted) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        guidance: expect.stringContaining(omitted),
+      });
+      expect(contentText(result)).toContain(omitted);
+    },
+  );
+
+  it.each([
+    ['DSG § 1 lit i. ZPO § 2', 'DSG', '1', 'ZPO § 2'],
+    ['DSG § 1 lit m. ZPO § 2', 'DSG', '1', 'ZPO § 2'],
+    ['EO §85 Abs2 lit u. EO §86', 'EO', '85', 'EO §86'],
+    ['EO §85 Abs2 lit. u. EO §86', 'EO', '85', 'EO §86'],
+    ['EO §85 Abs2 Lit. u. EO §86', 'EO', '85', 'EO §86'],
+  ])(
+    'still splits real dot-joined chains after litera in %s',
+    async (citation, title, section, other) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        guidance: expect.stringContaining(other),
+      });
+      expect(contentText(result)).toContain(other);
+    },
+  );
+});
+
 describe('dated case numbers (#159)', () => {
   it.each([
     ['VwGH 27.6.2022, Ra 2021/03/0328', 'Ra 2021/03/0328'],
@@ -3596,6 +3894,138 @@ describe('dated case numbers (#159)', () => {
     });
     expect(contentText(result)).toContain('not checked');
   });
+});
+
+describe('dated case numbers with GZ label (#169)', () => {
+  it.each([
+    ['DSB 21.10.2026, GZ 2026-0.863.263', '2026-0.863.263', 'dsk'],
+    ['DSB 21.10.2026, GZ: 2026-0.863.263', '2026-0.863.263', 'dsk'],
+    ['DSB 21.10.2026, GZ. 2026-0.863.263', '2026-0.863.263', 'dsk'],
+    ['DSB 21.10.2026, gz 2026-0.863.263', '2026-0.863.263', 'dsk'],
+    ['DSB 21.10.2026, GZ:2026-0.863.263', '2026-0.863.263', 'dsk'],
+    ['DSB 21.10.2026 GZ 2026-0.863.263', '2026-0.863.263', 'dsk'],
+    ['VwGH 27.6.2022, GZ Ra 2021/03/0328', 'Ra 2021/03/0328', 'vwgh'],
+    ['VwGH 27. Juni 2022, GZ: Ra 2021/03/0328', 'Ra 2021/03/0328', 'vwgh'],
+    ['OGH vom 22.1.2022, GZ 6 Ob 56/21k', '6 Ob 56/21k', 'justiz'],
+    ['VwGH 27.6.2022, GZ Ra 2021/03/0328 RS 3', 'Ra 2021/03/0328', 'vwgh', 'Ra 2021/03/0328'],
+    ['VwGH 27.6.2022, GZ Ra 2021/03/0328 Rz 31', 'Ra 2021/03/0328', 'vwgh', 'Ra 2021/03/0328'],
+    ['BVwG 1.1.2020, GZ W256-2227693-1', 'W256 2227693-1', 'bvwg', 'W256-2227693-1'],
+  ])(
+    'strips GZ after a leading date in %s',
+    async (citation, caseNumber, court, cited = caseNumber) => {
+      searchCaseLaw.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ caseNumber, court });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        kind: 'case_number',
+        guidance: expect.stringContaining(cited),
+      });
+      expect(contentText(result)).toContain(cited);
+      expect(contentText(result)).not.toContain('GZ');
+    },
+  );
+
+  it.each([
+    [
+      'DSB 7.9.2022, GZ 2022-0.560.569',
+      'search-dsk-gz-trailing-space.json',
+      'DSBT_20220907_2022_0_560_569__00',
+      '2022-09-07',
+    ],
+    [
+      'OGH vom 10.12.1952, GZ 1 Ob 948/52',
+      'search-justiz-1ob948-52-both.json',
+      'JJT_19521210_OGH0002_0010OB00948_5200000_000',
+      '1952-12-10',
+    ],
+    [
+      'VwGH 18.12.2025, GZ Ra 2023/21/0160 RS 3',
+      'search-vwgh-ra-2023-21-0160-both.json',
+      'JWR_2023210160_20251218L03',
+      '2025-12-18',
+    ],
+    [
+      'BVwG 14.10.2026, GZ W213-2337298-1',
+      'search-bvwg-w213-2337298-1.json',
+      'BVWGT_20261014_W213_2337298_1_00',
+      '2026-10-14',
+    ],
+  ])(
+    'resolves %s with date checking on both surfaces',
+    async (citation, fixtureName, docNumber, isoDate) => {
+      searchCaseLaw.mockResolvedValue(page(fixtureName));
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'case_number',
+        record: { document_number: docNumber },
+        resolution_note: expect.stringContaining(isoDate),
+      });
+      expect(contentText(result)).toContain(docNumber);
+      expect(contentText(result)).toContain(isoDate);
+    },
+  );
+
+  it('rejects a mismatched date and quotes the unlabelled number', async () => {
+    searchCaseLaw.mockResolvedValue(page('search-dsk-gz-trailing-space.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'DSB 8.9.2022, GZ 2022-0.560.569',
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: false,
+      kind: 'case_number',
+      guidance: expect.stringContaining('2022-0.560.569'),
+    });
+    expect(contentText(result)).toContain('2022-09-07');
+    expect(contentText(result)).not.toContain('GZ 2022-0.560.569');
+  });
+
+  it('reports the unlabelled number offline for an impossible calendar date', async () => {
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'DSB 31.2.2026, GZ 2026-0.863.263',
+    });
+    expect(searchCaseLaw).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({
+      found: false,
+      kind: 'case_number',
+      guidance: expect.stringContaining("'2026-0.863.263'"),
+    });
+    expect(contentText(result)).toContain("'2026-0.863.263'");
+    expect(contentText(result)).toContain('no such calendar date');
+  });
+
+  it.each(['DSB 21.10.2026, GZ', 'DSB 21.10.2026, GZ:'])(
+    'rejects bare GZ after a leading date in %s',
+    async (citation) => {
+      const auto = await runToolContract(risLookupCitation, { citation });
+      expect(searchCaseLaw).not.toHaveBeenCalled();
+      expect(auto.structuredContent).toMatchObject({ found: false, kind: 'unknown' });
+      searchCaseLaw.mockResolvedValue(zeroHits());
+      const explicit = await runToolContract(risLookupCitation, {
+        citation,
+        kind: 'case_number',
+      });
+      expect(explicit.structuredContent).toMatchObject({ found: false, kind: 'case_number' });
+    },
+  );
+
+  it.each([
+    ['DSB GZ 2026-0.863.263 vom 21.10.2026', '2026-0.863.263', 'dsk'],
+    ['GZ 6 Ob 56/21k (22.1.2022)', '6 Ob 56/21k', 'justiz'],
+    ['VwGH GZ Ra 2021/03/0328 E VS 27. Juni 2022 RS 3', 'Ra 2021/03/0328', 'vwgh'],
+    ['GZ 77/8-DOK/09', '77/8-DOK/09', 'dok'],
+  ])(
+    'preserves trailing-date, VwGH E/B, and dok GZ form %s',
+    async (citation, caseNumber, court) => {
+      searchCaseLaw.mockResolvedValue(zeroHits());
+      await runToolContract(risLookupCitation, {
+        citation,
+        ...(court === 'dok' && { court }),
+      });
+      expect(searchCaseLaw.mock.calls[0]?.[0]).toMatchObject({ caseNumber, court });
+    },
+  );
 });
 
 it('does not accept a different filed year for a spaced abbreviation (#153)', async () => {
@@ -9548,6 +9978,50 @@ describe('risLookupCitation — the case-number, ECLI, and gazette parsers stay 
     ],
     ['parentheses around a date', (n: number) => `OGH 6 Ob 56/21k ${'('.repeat(n)}22.1.2022)`],
   ])('%s (#156, #159, #163)', { timeout: 0 }, async (_shape, build) => {
+    searchCaseLaw.mockResolvedValue(zeroHits());
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {});
+  });
+
+  it.each([
+    [
+      'repeated spaced letters in a list',
+      (n: number) => `§§ 1${', 2 a'.repeat(Math.floor(n / 5))} KSchG`,
+    ],
+    [
+      'repeated dotted i. V. m. joiners',
+      (n: number) => `§§ 1${' i. V. m. 2'.repeat(Math.floor(n / 11))} ABGB`,
+    ],
+    [
+      'repeated unclosed i. v. runs before a law',
+      (n: number) => `ABGB § 1${' i. v. '.repeat(Math.floor(n / 7))}KSchG § 2`,
+    ],
+    [
+      'a whitespace gap inside i. ... v. m.',
+      (n: number) => `ABGB § 1 i.${' '.repeat(n)}v. m. KSchG § 2`,
+    ],
+    [
+      'repeated u. joiners with no provision',
+      (n: number) => `ABGB § 1${' u. '.repeat(Math.floor(n / 4))}x`,
+    ],
+    [
+      'repeated bzw. joiners with no provision',
+      (n: number) => `ABGB § 1${' bzw. '.repeat(Math.floor(n / 6))}x`,
+    ],
+    [
+      'repeated sub-provisions with ff.',
+      (n: number) => `§ 1${' Abs 2 ff.'.repeat(Math.floor(n / 10))} DSG`,
+    ],
+    [
+      'a leading date followed by GZ and a whitespace gap',
+      (n: number) => `DSB 21.10.2026, GZ:${' '.repeat(n)}2026-0.863.263`,
+    ],
+    ['a long line ending in a break', (n: number) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`],
+    [
+      'trailing line breaks after a list',
+      (n: number) => `§§ 1 und 2 DSG${'  \r\n'.repeat(Math.floor(n / 4))}`,
+    ],
+  ])('%s (#168, #169)', { timeout: 0 }, async (_shape, build) => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {});

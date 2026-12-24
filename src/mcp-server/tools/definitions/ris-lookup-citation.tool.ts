@@ -209,18 +209,19 @@ const PROVISION_COMMA = /,\s*(?=§+\s*\d|art(?:ikel)?\.?\s*\d)/i;
 /**
  * A ". " that may open another full norm — OGH (Justiz) headnotes join several, each naming its
  * own law ("ZPO §179. ZPO §275 Abs2"). Only before the start of an abbreviation, and never after
- * a sub-provision or Artikel keyword ("Abs. 1", "lit. a", "Art. 7"), whose value follows it. A
+ * a sub-provision, Artikel keyword ("Abs. 1", "lit. a", "Art. 7"), or dotted provision joiner
+ * ("bzw.", "u.", "iVm.", "i.V.m.", "i. V. m."), whose value or next norm follows it. A
  * Satz is written "Satz 2" or "2. Satz", so a ". " ends one ("EO §85 Abs2 2. Satz. EO §86") but
  * never opens one, ordinal or not: the Satz is still part of the norm before it. A number after
  * "idF" (or "idF der" / "idF des") is the ordinal of the amending act it names ("MRG §16 Abs1
  * idF 3. WÄG Art 2"), never the end of a norm; before the section, the clause is the version
- * cited, which `lawOf` drops from the law ("MRG idF 3. WÄG §16" is MRG § 16). The idF check sits
- * after the "." so it runs only at a ".", scanning back over that one digit run. A date after a
- * ". " still splits off ("ZPO §1. 12. Mai §2"), so the norm before it resolves and the date part
- * is named as written.
+ * cited, which `lawOf` drops from the law ("MRG idF 3. WÄG §16" is MRG § 16). The idF and
+ * "i. V. m." checks sit after the "." so they run only at a ".". A date after a ". " still splits
+ * off ("ZPO §1. 12. Mai §2"), so the norm before it resolves and the date part is named as
+ * written.
  */
 const NORM_SEPARATOR = new RegExp(
-  String.raw`(?<!\b(?:[Aa][Bb][Ss]|Z|lit|[Aa][Rr][Tt](?:[Ii][Kk][Ee][Ll])?))\.(?<!\bidF\s+(?:de[rs]\s+)?\d+\.)\s+(?=${ORDINAL_LED_WORD})(?!(?:\d+\.\s?)?[Ss][Aa][Tt][Zz](?![A-Za-zÄÖÜäöüß]))`,
+  String.raw`(?<!\b(?:[Aa][Bb][Ss]|Z|[Ll][Ii][Tt]|[Aa][Rr][Tt](?:[Ii][Kk][Ee][Ll])?|[Bb][Zz][Ww]|[Ii][Vv][Mm]))\.(?<!\bidF\s+(?:de[rs]\s+)?\d+\.)(?<!\b[Ii]\.\s*[Vv]\.\s*[Mm]\.)(?<!(?<![Ll][Ii][Tt]\.?\s+)\b[Uu]\.)(?!(?<=\b[Ii]\.)\s+[Vv]\.\s*[Mm]\.?(?![A-Za-zÄÖÜäöüß]))(?!(?<=\b[Ii]\.\s*[Vv]\.)\s+[Mm]\.?(?![A-Za-zÄÖÜäöüß]))\s+(?=${ORDINAL_LED_WORD})(?!(?:\d+\.\s?)?[Ss][Aa][Tt][Zz](?![A-Za-zÄÖÜäöüß]))`,
   'g',
 );
 /** A §/Artikel number after a law's name — what makes a part of a ". "-joined entry a norm. */
@@ -595,27 +596,46 @@ function parseNorm(input: string): NormParse | null {
   return parsed !== null && !SUB_PROVISION.test(parsed.abbreviation) ? parsed : null;
 }
 
-const FIRST_PROVISION = /(?<!§)§+\s*\d+[a-z]?|\bart(?:ikel)?\.?\s*\d+[a-z]?/i;
-const SUB_REF = new RegExp(String.raw`\s*${SUB_PROVISION_TOKEN}(?=\s|[,–&-]|$)`, 'y');
-const JOINER = String.raw`(?:[,–&-]|\b(?:bis|und|u|sowie|oder|ivm|in\s+verbindung\s+mit)\b)\s*`;
+/** End of a spaced letter suffix: whitespace, list punctuation (not a hyphenated word like B-VG), or end. */
+const SUFFIX_END = String.raw`(?=\s|[,–&]|-(?![A-Za-zÄÖÜäöüß])|$)`;
+/** A joiner "u" before another provision ("§§ 6 u 7 DSG"), never a section suffix ("§ 6 u DSG"). */
+const JOINER_U_BEFORE_PROVISION = String.raw`[Uu]\s+(?:(?:§+|${ARTIKEL})\s*\d|\d|${SUB_PROVISION_TOKEN})`;
+const FIRST_PROVISION = new RegExp(
+  String.raw`(?:(?<!§)(§)§*|\b${ARTIKEL})\s*(\d+)(?:([a-zA-Z])(?![A-Za-zÄÖÜäöüß0-9])|\s(?!Z\s*\d)(?!f${SUFFIX_END})(?!${JOINER_U_BEFORE_PROVISION})([a-zA-Z])${SUFFIX_END})?`,
+);
+const SUB_REF = new RegExp(String.raw`\s*${SUB_PROVISION_TOKEN}(?=\s|[,–&-(]|$)`, 'y');
+const WORD_JOINER = String.raw`\b(?:bis|und|u\.?|sowie|oder|bzw\.?|i\.?\s*v\.?\s*m\.?|in\s+verbindung\s+mit)(?![A-Za-zÄÖÜäöüß.])`;
+const JOINER = String.raw`(?:[,–&-]|${WORD_JOINER})\s*`;
 const LIST_JOIN = new RegExp(String.raw`\s*${JOINER}`, 'iy');
-const NEXT_SECTION = /(?:(?:§+|art(?:ikel)?\.?)\s*)?\d+[a-z]?(?=\s|[,–&-]|$)/iy;
+const NEXT_SECTION = new RegExp(
+  String.raw`(?:(?:§+|${ARTIKEL})\s*)?\d+(?:[a-zA-Z](?![A-Za-zÄÖÜäöüß0-9])|\s(?!Z\s*\d)(?!${JOINER_U_BEFORE_PROVISION})[a-zA-Z]${SUFFIX_END})?(?=\s|[,–&-(]|$)`,
+  'y',
+);
 const NEXT_LETTER = /[a-z]{1,2}(?=\s|[,–&-]|$)/y;
+const LEADING_FOLLOWING = new RegExp(String.raw`^\s+(ff?)\.?${SUFFIX_END}`);
+const TRAILING_FOLLOWING = new RegExp(String.raw`\s+ff?\.?${SUFFIX_END}`, 'y');
 const NEXT_NORM = new RegExp(String.raw`${JOINER}(?=(?:§+|${ARTIKEL})\s*\d)`, 'i');
+const LEADING_WORD_JOINER = new RegExp(String.raw`^\s*${WORD_JOINER}\s*`, 'i');
 
-/** A law may follow the first provision or the whole list. Consume only joins with a
+/**
+ * A law may follow the first provision or the whole list. Consume only joins with a
  * provision on the right, so "Maß- und Eichgesetz" stays intact. Sticky matches run only
- * at the cursor, never again inside the token they consumed. */
+ * at the cursor, never again inside the token they consumed.
+ */
 function readProvisionList(s: string): NormParse | null {
   const first = FIRST_PROVISION.exec(s);
-  if (!first) return null;
+  if (!first || first[2] === undefined) return null;
+  const isParagraph = first[1] !== undefined;
+  const digits = first[2];
+  const letter = first[3] ?? first[4];
   const start = first.index + first[0].length;
   const before = s.slice(0, start);
   const rest = s.slice(start);
   const leading = first.index === 0;
-  const following = /^\s+(ff?)\.?(?=\s|$)/.exec(rest);
-  const suffix = following?.[1] === 'f' && !first[0].startsWith('§§');
-  let cursor = start + (following?.[0].length ?? 0);
+  const following = LEADING_FOLLOWING.exec(rest);
+  const suffix = following?.[1] === 'f' && !first[0].startsWith('§§') && letter === undefined;
+  const afterHead = start + (following?.[0].length ?? 0);
+  let cursor = afterHead;
   let joined = false;
   let sub = false;
   const take = (pattern: RegExp) => {
@@ -629,6 +649,10 @@ function readProvisionList(s: string): NormParse | null {
       sub = true;
       continue;
     }
+    if ((joined || sub) && take(TRAILING_FOLLOWING)) {
+      joined = true;
+      continue;
+    }
     const end = cursor;
     if (!take(LIST_JOIN) || !(take(NEXT_SECTION) || take(SUB_REF) || (sub && take(NEXT_LETTER)))) {
       cursor = end;
@@ -638,17 +662,41 @@ function readProvisionList(s: string): NormParse | null {
   }
   // The first list can share a title, followed by a separate citation with its own law.
   const tail = s.slice(cursor);
-  const next = leading ? NEXT_NORM.exec(tail) : null;
+  let next: RegExpExecArray | null = null;
+  if (leading) {
+    next = NEXT_NORM.exec(tail);
+  } else {
+    const joinedNorm = LEADING_WORD_JOINER.exec(tail);
+    if (joinedNorm !== null) {
+      const afterJoin = tail.slice(joinedNorm[0].length);
+      if (LAW_START.test(afterJoin) && PROVISION_AFTER_LAW.test(afterJoin)) next = joinedNorm;
+    }
+  }
   if (!joined && !following && !next) return null;
   const law = tail.slice(0, next?.index).trim();
   if (leading && !law) return null;
-  const head = suffix ? `${before} f` : before;
-  const single = leading ? parseSingle(`${head} ${law}`) : withCitedVersion(parseSingle(head), s);
+  let single: NormParse | null;
+  if (leading) {
+    const abbreviation = lawOf(law.replace(LEADING_SUB_REFS, '').trim());
+    if (!abbreviation) return null;
+    single = withCitedVersion(
+      {
+        abbreviation,
+        section: `${digits}${letter ?? ''}${suffix ? 'f' : ''}`,
+        sectionType: isParagraph ? 'Paragraph' : 'Artikel',
+      },
+      ` ${law}`,
+    );
+  } else {
+    const head = suffix ? `${before} f` : before;
+    single = withCitedVersion(parseSingle(head), next ? s.slice(0, cursor) : s);
+  }
   if (!single) return null;
+  const omittedStart = suffix ? afterHead : start;
   return {
     ...single,
-    ...(suffix && first[0].startsWith('§') && single.section?.endsWith('f') && { spacedF: true }),
-    ...(joined && { omitted: s.slice(start, cursor).trim() }),
+    ...(suffix && isParagraph && single.section?.endsWith('f') && { spacedF: true }),
+    ...(joined && { omitted: s.slice(omittedStart, cursor).trim() }),
     ...(following && !suffix && !joined && { omitted: 'and following' }),
     ...(next && { others: [tail.slice(next.index + next[0].length)] }),
   };
@@ -1572,7 +1620,7 @@ function readCaseDate(cite: string, prefixed: boolean) {
   const parsed = readTrailingDate(text);
   if (!parsed) return;
   let caseNumber: string;
-  if (leading) caseNumber = cite.slice(leading[0].length);
+  if (leading) caseNumber = withoutCaseLabel(cite.slice(leading[0].length));
   else if (paren >= 0) {
     if (parsed.dateStart !== 0) return;
     caseNumber = cite.slice(0, paren).trimEnd();

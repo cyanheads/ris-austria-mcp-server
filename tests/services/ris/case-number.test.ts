@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import {
   matchCaseNumber,
   searchedCaseNumber,
+  withoutCaseLabel,
   withoutSheetNumbers,
 } from '@/services/ris/case-number.js';
 import type { RisHit } from '@/services/ris/types.js';
@@ -54,6 +55,36 @@ it.each(['GZ ', 'GZ: ', 'gz.', 'GZ. '])('ignores the label %s on either side (#1
   expect(matchCaseNumber(number)(text(label + number))?.rank).toBe(0);
   expect(matchCaseNumber(label + number)(text(number))?.rank).toBe(0);
   expect(carries(label + number, text('78/8-DOK/09'))).toBe(false);
+});
+
+describe('withoutCaseLabel — strips leading GZ label with optional leading whitespace', () => {
+  it.each([
+    ['GZ 2026-0.863.263', '2026-0.863.263'],
+    ['GZ: 2026-0.863.263', '2026-0.863.263'],
+    ['GZ. 2026-0.863.263', '2026-0.863.263'],
+    ['GZ:2026-0.863.263', '2026-0.863.263'],
+    ['gz.2026-0.863.263', '2026-0.863.263'],
+    [' GZ 2026-0.863.263', '2026-0.863.263'],
+    ['  \t GZ: 2026-0.863.263', '2026-0.863.263'],
+    ['\n  gz.2026-0.863.263', '2026-0.863.263'],
+    ['  GZ:2026-0.863.263', '2026-0.863.263'],
+  ])('strips %j → %j', (input, expected) => {
+    expect(withoutCaseLabel(input)).toBe(expected);
+  });
+
+  it.each([
+    '2026-0.863.263',
+    '  2026-0.863.263',
+    'GZ',
+    '  GZ',
+    '  GZ ',
+    '  GZ:',
+    'GZ foo',
+    '  GZ foo',
+    '',
+  ])('leaves %j byte-identical when no GZ-labelled number matches', (input) => {
+    expect(withoutCaseLabel(input)).toBe(input);
+  });
 });
 
 describe('matchCaseNumber — every form a citer writes a stored number in (#136)', () => {
@@ -603,6 +634,23 @@ describe('matchCaseNumber — time on caller-sized cites (#136)', () => {
     'reads sheet numbers in linear time on %s',
     (_shape, make, expected) =>
       expectLinear(make, (cited) => withoutSheetNumbers(cited)?.sheets.length ?? 0, expected),
+    0,
+  );
+
+  it.each<[string, (size: number) => string, number]>([
+    ['leading spaces before GZ', (size) => `${' '.repeat(size)}GZ 2026-0.863.263`, 14],
+    ['spaces after GZ:', (size) => `  GZ:${' '.repeat(size)}2026-0.863.263`, 14],
+    ['leading spaces before GZ without digits', (size) => `${' '.repeat(size)}GZ`, 2],
+    ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`, 2],
+    ['line breaks throughout', (size) => `${'  \r\n'.repeat(size / 4)}GZ 2026-0.863.263`, 14],
+  ])(
+    'strips GZ labels in linear time on %s',
+    (_shape, make, expected) =>
+      expectLinear(
+        make,
+        (cited) => (withoutCaseLabel(cited) === '2026-0.863.263' ? 14 : 2),
+        expected,
+      ),
     0,
   );
 });

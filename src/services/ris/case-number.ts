@@ -10,9 +10,10 @@ import type { RisHit } from './types.js';
 
 /** GZ labels a Geschäftszahl. Some courts keep the label even in the indexed value. */
 export function withoutCaseLabel(value: string): string {
-  const prefix = /^GZ(?:[:.]\s*|\s+)/i.exec(value);
+  const trimmed = value.trimStart();
+  const prefix = /^GZ(?:[:.]\s*|\s+)/i.exec(trimmed);
   if (!prefix) return value;
-  const number = value.slice(prefix[0].length);
+  const number = trimmed.slice(prefix[0].length);
   return /\d/.test(number) ? number : value;
 }
 
