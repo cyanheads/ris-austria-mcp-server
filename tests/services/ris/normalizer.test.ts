@@ -179,11 +179,67 @@ describe('RIS notes and parliamentary references', () => {
           Gesetzgebungsperiode: NIL,
           Regierungsvorlage: { item: [NIL, '', ' '] },
           Initiativantrag: '',
+          Einspruch: { item: [NIL, '', '   '] },
+          AusschussberichtNachEinspruch: NIL,
         },
       },
     );
     expect(parseSearchResponse(page).hits[0]?.metadata).not.toHaveProperty(
       'parliamentaryMaterials',
+    );
+  });
+
+  it('preserves BgblAuth Einspruch and AusschussberichtNachEinspruch from live RIS JSON (#170)', () => {
+    const meta = parseSearchResponse(fixture('search-bgblauth-158-2020-einspruch.json')).hits[0]!
+      .metadata as RisBundesrechtMetadata;
+    expect(meta.parliamentaryMaterials).toEqual({
+      Gesetzgebungsperiode: 'XXVII',
+      Initiativantrag: ['1105/A'],
+      AusschussberichtNationalrat: ['519'],
+      DatumNationalrat: '2020-12-21',
+      NummerNationalrat: '75',
+      Aenderung: ['10476'],
+      AusschussberichtBundesrat: ['10495', '10528'],
+      DatumBundesrat: '2020-12-22',
+      NummerBundesrat: '918',
+      Einspruch: ['616'],
+      AusschussberichtNachEinspruch: ['617'],
+    });
+  });
+
+  it('preserves multi-item, Einspruch-only, and trimmed parliamentary wrapped lists (#170)', () => {
+    const multi = parseSearchResponse(
+      withMetadata(
+        'search-bgblauth-158-2020-einspruch.json',
+        'BGBLA_2020_I_158',
+        ['Bundesrecht', 'BgblAuth'],
+        {
+          Einspruch: { item: [' 616 ', '618\t'] },
+          AusschussberichtNachEinspruch: { item: ['617 ', NIL, ' ', '619'] },
+        },
+      ),
+    ).hits[0]!.metadata as RisBundesrechtMetadata;
+    expect(multi.parliamentaryMaterials).toMatchObject({
+      Einspruch: ['616', '618'],
+      AusschussberichtNachEinspruch: ['617', '619'],
+    });
+
+    // Modeled on live BGBLA_2020_I_41 (Einspruch without AusschussberichtNachEinspruch) and
+    // BGBLA_2006_I_37 (trailing space "1286 ").
+    const einspruchOnly = parseSearchResponse(
+      withMetadata(
+        'search-bgblauth-158-2020-einspruch.json',
+        'BGBLA_2020_I_158',
+        ['Bundesrecht', 'BgblAuth'],
+        {
+          Einspruch: { item: '1286 ' },
+          AusschussberichtNachEinspruch: undefined,
+        },
+      ),
+    ).hits[0]!.metadata as RisBundesrechtMetadata;
+    expect(einspruchOnly.parliamentaryMaterials?.Einspruch).toEqual(['1286']);
+    expect(einspruchOnly.parliamentaryMaterials).not.toHaveProperty(
+      'AusschussberichtNachEinspruch',
     );
   });
 });
@@ -1157,6 +1213,22 @@ describe('gazette identifiers — CELEX lists, Gliederungszahl, issue and page (
     // A single CELEX arrives as `{ item: "…" }`, not a one-element array.
     expect(meta.get('BGBLA_2026_I_81')!.celexReferences).toEqual(['32024L1233']);
     expect(meta.get('BGBLA_2026_I_88')!.celexReferences).toEqual([]);
+  });
+
+  it('trims padded BgblAuth CelexNummer entries, drops blanks, and deduplicates them', () => {
+    // Live records such as BGBLA_2026_I_111 (" 32025L1801") and BGBLA_2026_I_60 ("32024L1799 ")
+    // pad CelexNummer items with outer spaces.
+    const meta = metadataById<RisBundesrechtMetadata>(
+      withMetadata('search-bgblauth-celex.json', 'BGBLA_2026_I_81', ['Bundesrecht'], {
+        Titel: 'Gesetz [CELEX-Nr.: 32025L1801]',
+        BgblAuth: {
+          CelexNummer: {
+            item: [' 32025L1801', '32024L1799 ', ' 32024L1799 ', '   ', NIL, ''],
+          },
+        },
+      }),
+    );
+    expect(meta.get('BGBLA_2026_I_81')!.celexReferences).toEqual(['32025L1801', '32024L1799']);
   });
 
   it('splits the comma-joined BgblPdf CelexNummer string into one entry per act', () => {

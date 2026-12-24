@@ -194,4 +194,121 @@ describe('parliamentary materials', () => {
       ]);
     }
   });
+
+  it('surfaces Einspruch and AusschussberichtNachEinspruch from live BGBl. I Nr. 158/2020 on both routes (#170)', async () => {
+    const body = readFileSync(
+      new URL('../fixtures/ris/search-bgblauth-158-2020-einspruch.json', import.meta.url),
+      'utf8',
+    );
+    vi.stubGlobal(
+      'fetch',
+      async () => new Response(body, { headers: { 'Content-Type': 'application/json' } }),
+    );
+    const expected = {
+      Gesetzgebungsperiode: 'XXVII',
+      Initiativantrag: ['1105/A'],
+      AusschussberichtNationalrat: ['519'],
+      DatumNationalrat: '2020-12-21',
+      NummerNationalrat: '75',
+      Aenderung: ['10476'],
+      AusschussberichtBundesrat: ['10495', '10528'],
+      DatumBundesrat: '2020-12-22',
+      NummerBundesrat: '918',
+      Einspruch: ['616'],
+      AusschussberichtNachEinspruch: ['617'],
+    };
+    const search = await runToolContract(risSearchGazette, { number: '158/2020', part: 'part1' });
+    const lookup = await runToolContract(risLookupCitation, { citation: 'BGBl. I Nr. 158/2020' });
+    expect(search.structuredContent).toMatchObject({
+      results: [{ parliamentary_materials: expected }],
+    });
+    expect(lookup.structuredContent).toMatchObject({
+      record: { parliamentary_materials: expected },
+    });
+    for (const result of [search, lookup]) {
+      const text = readCommonMark(contentText(result));
+      expect(text).toContain('Einspruch 616');
+      expect(text).toContain('AusschussberichtNachEinspruch 617');
+    }
+  });
+
+  it('surfaces multi-item, Einspruch-only, and whitespace-trimmed objection fields on both routes (#170)', async () => {
+    serve(
+      {
+        Bundesrecht: {
+          BgblAuth: {
+            Teil: 'Teil1',
+            Bgblnummer: 'BGBl. I Nr. 37/2006',
+            Gesetzgebungsperiode: 'XXII',
+            Einspruch: { item: ['1286 ', ' 1287'] },
+            AusschussberichtNachEinspruch: { item: ['1342', '1343 '] },
+          },
+        },
+      },
+      'BGBLA_2006_I_37',
+    );
+    const multiMaterials = {
+      Gesetzgebungsperiode: 'XXII',
+      Einspruch: ['1286', '1287'],
+      AusschussberichtNachEinspruch: ['1342', '1343'],
+    };
+    const multiSearch = await runToolContract(risSearchGazette, {
+      number: '37/2006',
+      part: 'part1',
+    });
+    const multiLookup = await runToolContract(risLookupCitation, {
+      citation: 'BGBl. I Nr. 37/2006',
+    });
+    expect(multiSearch.structuredContent).toMatchObject({
+      results: [{ parliamentary_materials: multiMaterials }],
+    });
+    expect(multiLookup.structuredContent).toMatchObject({
+      record: { parliamentary_materials: multiMaterials },
+    });
+    for (const result of [multiSearch, multiLookup]) {
+      const text = readCommonMark(contentText(result));
+      expect(text).toContain('Einspruch 1286, 1287');
+      expect(text).toContain('AusschussberichtNachEinspruch 1342, 1343');
+      expect(text).not.toContain('1286 ,');
+    }
+
+    serve(
+      {
+        Bundesrecht: {
+          BgblAuth: {
+            Teil: 'Teil1',
+            Bgblnummer: 'BGBl. I Nr. 41/2020',
+            Gesetzgebungsperiode: 'XXVII',
+            Einspruch: { item: '150 ' },
+          },
+        },
+      },
+      'BGBLA_2020_I_41',
+    );
+    const onlySearch = await runToolContract(risSearchGazette, {
+      number: '41/2020',
+      part: 'part1',
+    });
+    const onlyLookup = await runToolContract(risLookupCitation, {
+      citation: 'BGBl. I Nr. 41/2020',
+    });
+    expect(onlySearch.structuredContent).toMatchObject({
+      results: [{ parliamentary_materials: { Gesetzgebungsperiode: 'XXVII', Einspruch: ['150'] } }],
+    });
+    expect(onlyLookup.structuredContent).toMatchObject({
+      record: { parliamentary_materials: { Gesetzgebungsperiode: 'XXVII', Einspruch: ['150'] } },
+    });
+    for (const result of [onlySearch, onlyLookup]) {
+      const pm =
+        'results' in (result.structuredContent as Record<string, unknown>)
+          ? ((result.structuredContent as { results: { parliamentary_materials?: object }[] })
+              .results[0]?.parliamentary_materials ?? {})
+          : ((result.structuredContent as { record?: { parliamentary_materials?: object } }).record
+              ?.parliamentary_materials ?? {});
+      expect(pm).not.toHaveProperty('AusschussberichtNachEinspruch');
+      const text = readCommonMark(contentText(result));
+      expect(text).toContain('Einspruch 150');
+      expect(text).not.toContain('AusschussberichtNachEinspruch');
+    }
+  });
 });

@@ -43,6 +43,13 @@ export const parliamentaryMaterials = z.object({
     .describe('Bundesrat committee report numbers in filed order.'),
   DatumBundesrat: z.string().optional().describe('Date of the Bundesrat sitting.'),
   NummerBundesrat: z.string().optional().describe('Bundesrat sitting number.'),
+  Einspruch: z.array(z.string()).optional().describe('Bundesrat objection numbers in filed order.'),
+  AusschussberichtNachEinspruch: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Nationalrat committee report numbers following a Bundesrat objection, in filed order.',
+    ),
   ParlamentarischeMaterialienNationalrat: z
     .string()
     .optional()

@@ -404,6 +404,13 @@ function beachte(value: string | undefined): string | undefined {
   return trimmedText(rawText(value)?.replace(/<br\s*\/?>/giu, '\n'));
 }
 
+/** Coerce a wrapped list and trim outer whitespace from each item, dropping blanks. */
+function trimmedWrappedList(value: RawWrappedList<string> | string | '' | undefined): string[] {
+  return coerceWrappedList(value)
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+}
+
 /** Keep RIS labels and list order, excluding nil elements and unrelated application metadata. */
 function materials(node: RawParliamentaryFields | undefined): ParliamentaryMaterials | undefined {
   if (!node) return;
@@ -414,7 +421,7 @@ function materials(node: RawParliamentaryFields | undefined): ParliamentaryMater
       const scalar = trimmedText(value);
       if (scalar) references[field] = scalar;
     } else {
-      const items = coerceWrappedList(value).filter((item) => item.trim() !== '');
+      const items = trimmedWrappedList(value);
       if (items.length) references[field] = items;
     }
   }
@@ -461,7 +468,7 @@ function mapBundesrecht(raw: RawBundesrechtMeta): RisBundesrechtMetadata {
     celexReferences: [
       ...new Set([
         ...parseCelexReferences(raw.Titel, BrKons?.Aenderung),
-        ...coerceWrappedList(BgblAuth?.CelexNummer),
+        ...trimmedWrappedList(BgblAuth?.CelexNummer),
         // BgblPdf joins its list into one string — "31991L0628, 31995L0029", or prose such as
         // "CELEX-Nr.: 31999L0070 und 32001L0019" — and can send a wrapped list or nil.
         ...coerceWrappedList(BgblPdf?.CelexNummer).flatMap((joined) => celexNumbers(joined)),
@@ -512,8 +519,8 @@ function mapLandesrecht(raw: RawLandesrechtMeta): RisLandesrechtMetadata {
     celexReferences: [
       ...new Set([
         ...parseCelexReferences(raw.Titel, LrKons?.Aenderung),
-        ...coerceWrappedList(LgblAuth?.CelexNummer),
-        ...coerceWrappedList(LgblNO?.CelexNummern),
+        ...trimmedWrappedList(LgblAuth?.CelexNummer),
+        ...trimmedWrappedList(LgblNO?.CelexNummern),
       ]),
     ],
     controller: 'Landesrecht',
