@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-12-22 14:31:35
+Generated on: 2026-12-24 02:07:33
 
 ```text
 ris-austria-mcp-server/
@@ -244,6 +244,7 @@ ris-austria-mcp-server/
 │   │       ├── search-bgblalt-1-1938.json
 │   │       ├── search-bgblalt-33-1868.json
 │   │       ├── search-bgblalt.json
+│   │       ├── search-bgblauth-158-2020-einspruch.json
 │   │       ├── search-bgblauth-2004-01.json
 │   │       ├── search-bgblauth-24-2018-part1.json
 │   │       ├── search-bgblauth-24-2018-part2.json

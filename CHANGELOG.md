@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.10](changelog/0.6.x/0.6.10.md) — 2026-12-23
+
+Accept limit as a page_size alias, fix provision-list and dated-GZ citation lookup, and surface Bundesrat objection materials.
+
 ## [0.6.9](changelog/0.6.x/0.6.9.md) — 2026-12-22
 
 Citation lookup distinguishes section suffixes from lists and checks dates against the cited decision.
