@@ -581,8 +581,8 @@ function readAbbreviationFirst(s: string): NormParse | null {
  * `norms_cited` output, so a cited norm round-trips straight back into this lookup. Sub-provision
  * refs (Abs / Z / lit / Satz / "(1)") are dropped either way — RIS filters on the §/Artikel number only,
  * and the document carries every Absatz — and a parse whose abbreviation is itself a lone
- * sub-provision is no parse. The norm route reads a section with no law ("Art6 Abs1") through
- * `parseSectionOnly` before this runs.
+ * sub-provision is no parse. Read a bare provision ("Art6 Abs1") before trying law names,
+ * since the abbreviation fallback would otherwise take "Art 6" for a title.
  *
  * A comma-joined entry ("DSG §1, §24", as VfGH headnotes cite several provisions of one law)
  * parses its first provision, carrying the rest in `others` as their own cites; an entry joining
@@ -590,10 +590,17 @@ function readAbbreviationFirst(s: string): NormParse | null {
  * same way. An EU recital cite, in either order ("DSGVO ErwGr47", "ErwGr 47 DSGVO"), parses to its
  * act and recital number, so the route can name the act.
  */
-function parseNorm(input: string): NormParse | null {
+function parseNorm(input: string): NormParse | SectionOnly | null {
   const s = input.trim();
-  const parsed = parseChain(s) ?? parseJoined(s) ?? readProvisionList(s) ?? parseSingle(s);
-  return parsed !== null && !SUB_PROVISION.test(parsed.abbreviation) ? parsed : null;
+  const parsed =
+    parseSectionOnly(s) ??
+    parseChain(s) ??
+    parseJoined(s) ??
+    readProvisionList(s) ??
+    parseSingle(s);
+  return parsed && 'abbreviation' in parsed && SUB_PROVISION.test(parsed.abbreviation)
+    ? null
+    : parsed;
 }
 
 /** End of a spaced letter suffix: whitespace, list punctuation (not a hyphenated word like B-VG), or end. */
@@ -603,12 +610,13 @@ const JOINER_U_BEFORE_PROVISION = String.raw`[Uu]\s+(?:(?:§+|${ARTIKEL})\s*\d|\
 const FIRST_PROVISION = new RegExp(
   String.raw`(?:(?<!§)(§)§*|\b${ARTIKEL})\s*(\d+)(?:([a-zA-Z])(?![A-Za-zÄÖÜäöüß0-9])|\s(?!Z\s*\d)(?!f${SUFFIX_END})(?!${JOINER_U_BEFORE_PROVISION})([a-zA-Z])${SUFFIX_END})?`,
 );
-const SUB_REF = new RegExp(String.raw`\s*${SUB_PROVISION_TOKEN}(?=\s|[,–&-(]|$)`, 'y');
+const LIST_ITEM_END = String.raw`(?=\s|[-,–&(]|$)`;
+const SUB_REF = new RegExp(String.raw`\s*${SUB_PROVISION_TOKEN}${LIST_ITEM_END}`, 'y');
 const WORD_JOINER = String.raw`\b(?:bis|und|u\.?|sowie|oder|bzw\.?|i\.?\s*v\.?\s*m\.?|in\s+verbindung\s+mit)(?![A-Za-zÄÖÜäöüß.])`;
 const JOINER = String.raw`(?:[,–&-]|${WORD_JOINER})\s*`;
 const LIST_JOIN = new RegExp(String.raw`\s*${JOINER}`, 'iy');
 const NEXT_SECTION = new RegExp(
-  String.raw`(?:(?:§+|${ARTIKEL})\s*)?\d+(?:[a-zA-Z](?![A-Za-zÄÖÜäöüß0-9])|\s(?!Z\s*\d)(?!${JOINER_U_BEFORE_PROVISION})[a-zA-Z]${SUFFIX_END})?(?=\s|[,–&-(]|$)`,
+  String.raw`(?:(?:§+|${ARTIKEL})\s*)?\d+(?:[a-zA-Z](?![A-Za-zÄÖÜäöüß0-9])|\s(?!Z\s*\d)(?!${JOINER_U_BEFORE_PROVISION})[a-zA-Z]${SUFFIX_END})?${LIST_ITEM_END}`,
   'y',
 );
 const NEXT_LETTER = /[a-z]{1,2}(?=\s|[,–&-]|$)/y;
@@ -622,7 +630,7 @@ const LEADING_WORD_JOINER = new RegExp(String.raw`^\s*${WORD_JOINER}\s*`, 'i');
  * provision on the right, so "Maß- und Eichgesetz" stays intact. Sticky matches run only
  * at the cursor, never again inside the token they consumed.
  */
-function readProvisionList(s: string): NormParse | null {
+function readProvisionList(s: string): NormParse | SectionOnly | null {
   const first = FIRST_PROVISION.exec(s);
   if (!first || first[2] === undefined) return null;
   const isParagraph = first[1] !== undefined;
@@ -674,7 +682,18 @@ function readProvisionList(s: string): NormParse | null {
   }
   if (!joined && !following && !next) return null;
   const law = tail.slice(0, next?.index).trim();
-  if (leading && !law) return null;
+  const section = `${digits}${letter ?? ''}${suffix ? 'f' : ''}`;
+  const omitted = joined
+    ? s.slice(suffix ? afterHead : start, cursor).trim()
+    : following && !suffix
+      ? 'and following'
+      : undefined;
+  // A complete list with no law must not fall through to a title search for "Abs 1-3".
+  if (leading && !law) {
+    return cursor === s.length && omitted
+      ? { marker: isParagraph ? '§' : 'Art', number: section, omitted }
+      : null;
+  }
   let single: NormParse | null;
   if (leading) {
     const abbreviation = lawOf(law.replace(LEADING_SUB_REFS, '').trim());
@@ -682,7 +701,7 @@ function readProvisionList(s: string): NormParse | null {
     single = withCitedVersion(
       {
         abbreviation,
-        section: `${digits}${letter ?? ''}${suffix ? 'f' : ''}`,
+        section,
         sectionType: isParagraph ? 'Paragraph' : 'Artikel',
       },
       ` ${law}`,
@@ -692,23 +711,25 @@ function readProvisionList(s: string): NormParse | null {
     single = withCitedVersion(parseSingle(head), next ? s.slice(0, cursor) : s);
   }
   if (!single) return null;
-  const omittedStart = suffix ? afterHead : start;
   return {
     ...single,
     ...(suffix && isParagraph && single.section?.endsWith('f') && { spacedF: true }),
-    ...(joined && { omitted: s.slice(omittedStart, cursor).trim() }),
-    ...(following && !suffix && !joined && { omitted: 'and following' }),
+    ...(omitted && { omitted }),
     ...(next && { others: [tail.slice(next.index + next[0].length)] }),
   };
 }
 
-function omittedProvisions(parsed: NormParse): string {
-  if (!parsed.omitted) return othersPhrase(parsed.others);
+function omittedProvisions(
+  { omitted, others }: Pick<NormParse, 'omitted' | 'others'>,
+  searchedFirst = true,
+): string {
+  if (!omitted) return othersPhrase(others);
+  const search = searchedFirst ? ' Only the first provision was searched.' : '';
   const note =
-    parsed.omitted === 'and following'
-      ? ' The citation means “and following”. Only the first provision was searched.'
-      : ` Only the first provision was searched. The remainder was not resolved: ${parsed.omitted}.`;
-  return note + othersPhrase(parsed.others);
+    omitted === 'and following'
+      ? ` The citation means “and following”.${search}`
+      : `${search} The remainder was not resolved: ${omitted}.`;
+  return note + othersPhrase(others);
 }
 
 /**
@@ -721,6 +742,7 @@ const LATIN_LETTER = /\p{Script=Latin}/u;
 interface SectionOnly {
   readonly marker: '§' | 'Art' | 'ErwGr';
   readonly number: string;
+  readonly omitted?: string;
 }
 
 /**
@@ -3570,9 +3592,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
     }
 
     if (route === 'norm') {
-      // Read first: a bare abbreviation fallback would otherwise take "Art 6" for a title.
-      const sectionOnly = parseSectionOnly(citation);
-      const parsed = sectionOnly === null ? parseNorm(citation) : null;
+      const parsed = parseNorm(citation);
       /*
        * An EU act RIS does not consolidate is decided here, before any request: every retry the
        * miss guidance would offer (other versions, a wildcard title, a state hint) searches a
@@ -3581,23 +3601,23 @@ export const risLookupCitation = tool('ris_lookup_citation', {
        * ("RL 2006/123/EG") reads as no norm shape, so the whole cite is the act.
        */
       const euAct =
-        parsed !== null
-          ? euActOf(parsed.abbreviation)
-          : sectionOnly === null
-            ? euActOf(citation)
+        parsed === null
+          ? euActOf(citation)
+          : 'abbreviation' in parsed
+            ? euActOf(parsed.abbreviation)
             : undefined;
       if (euAct !== undefined || euCelex !== undefined) {
         return {
           found: false,
           kind: 'norm',
-          guidance: `${euGuidance(parsed ?? sectionOnly ?? citation, euAct, euCelex)}${parsed ? omittedProvisions(parsed) : ''}`,
+          guidance: `${euGuidance(parsed ?? citation, euAct, euCelex)}${parsed ? omittedProvisions(parsed, false) : ''}`,
         };
       }
-      if (sectionOnly !== null) {
+      if (parsed && 'marker' in parsed) {
         return {
           found: false,
           kind: 'norm',
-          guidance: provisionWithoutLawGuidance(citation, sectionOnly),
+          guidance: provisionWithoutLawGuidance(citation, parsed),
         };
       }
       if (parsed?.recital !== undefined) {
@@ -3632,7 +3652,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
           return {
             found: false,
             kind: 'norm',
-            guidance: `${normGuidance(parsed, asOf, stateHint, passedOver, spelledOut, filter)}${omittedProvisions(parsed)}`,
+            guidance: `${normGuidance(parsed, asOf, stateHint, passedOver, spelledOut, filter)}${omittedProvisions(parsed, passedOver.length > 0)}`,
           };
         };
         let result = await runSearch(() => getRisService().searchLegislation(params, ctx, budget));

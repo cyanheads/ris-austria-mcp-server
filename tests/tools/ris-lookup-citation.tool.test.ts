@@ -553,6 +553,23 @@ describe('risLookupCitation — norm route', () => {
     });
   });
 
+  it.each([0, 1])(
+    'reports only completed searches when a range filter fails after %i misses',
+    async (misses) => {
+      if (misses) searchLegislation.mockResolvedValueOnce(zeroHits());
+      searchLegislation.mockRejectedValueOnce(validationError('RIS rejected the title.', {}));
+      const result = await runToolContract(risLookupCitation, {
+        citation: '§ 17 Abs 1-3 PrivatstiftungsG',
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(misses + 1);
+      const { guidance } = risLookupCitation.output.parse(result.structuredContent);
+      expect(guidance).toContain('Whether it matches a document is unknown.');
+      expect(guidance).toContain('The remainder was not resolved: Abs 1-3.');
+      expect(guidance?.includes('Only the first provision was searched.')).toBe(misses > 0);
+      expect(readCommonMark(contentText(result))).toContain(guidance);
+    },
+  );
+
   it('throws the upstream_error contract when the routed search rejects with ServiceUnavailable', async () => {
     searchLegislation.mockRejectedValue(
       serviceUnavailable('RIS returned a non-JSON response.', {}),
@@ -3354,6 +3371,14 @@ describe('joined provisions (#156)', () => {
     ['§ 6 Abs 1 oder 2 DSG', 'DSG', '6', 'oder 2'],
     ['§ 6 Abs 1&2 DSG', 'DSG', '6', '1&2'],
     ['§ 6 Abs 1&Abs 2 DSG', 'DSG', '6', '1&Abs 2'],
+    ['§ 1 Abs 1–3 DSG', 'DSG', '1', 'Abs 1–3'],
+    ['§ 1 Abs 1 - 3 DSG', 'DSG', '1', 'Abs 1 - 3'],
+    ['§ 6 Abs 1 Z 1-9 KSchG', 'KSchG', '6', 'Abs 1 Z 1-9'],
+    ['§ 6 Abs.1 lit. a-c DSG', 'DSG', '6', 'Abs.1 lit. a-c'],
+    ['DSG § 1 Abs1-3', 'DSG', '1', 'Abs1-3'],
+    ['§ 6 Satz 1-2 DSG', 'DSG', '6', 'Satz 1-2'],
+    ['§§ 6, 24-25 DSG', 'DSG', '6', ', 24-25'],
+    ['§§ 6, 24(1)(2) und 25 DSG', 'DSG', '6', ', 24(1)(2) und 25'],
     ['§ 6 Abs 1 lit a&b DSG', 'DSG', '6', 'a&b'],
     ['§ 4 Abs 1 lit a und b DSG', 'DSG', '4', 'und b'],
     ['§ 1 Z 1 bis 3 DSG', 'DSG', '1', 'bis 3'],
@@ -3599,6 +3624,17 @@ describe('spaced letters, trailing ff, and dotted joiners (#168)', () => {
 
   it.each([
     ['§ 1 Abs 2 ff DSG', 'search-brkons-dsg-section-1.json', 'NOR40139563', 'DSG', '1', 'Abs 2 ff'],
+    ['§ 1 Abs 1-3 DSG', 'search-brkons-dsg-section-1.json', 'NOR40139563', 'DSG', '1', 'Abs 1-3'],
+    ['§ 1(1)-(3) DSG', 'search-brkons-dsg-section-1.json', 'NOR40139563', 'DSG', '1', '(1)-(3)'],
+    ['§§ 6, 24-25 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902', 'DSG', '6', ', 24-25'],
+    [
+      '§§ 6, 24-25(1)-(3) u. 26 ff DSG',
+      'search-brkons-dsg-section-6.json',
+      'NOR40195902',
+      'DSG',
+      '6',
+      ', 24-25(1)-(3) u. 26 ff',
+    ],
     ['§§ 6 bzw. 7 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902', 'DSG', '6', 'bzw. 7'],
   ])(
     'resolves %s against live capture %s',
@@ -10602,6 +10638,18 @@ describe('risLookupCitation — an EU-act cite is decided offline as an EU miss 
     expect(text).toBe(`**found**: false\n**kind**: norm\n\n${guidance}`);
   });
 
+  it.each([
+    ['Art 6 Abs 1 lit a-c DSGVO', 'The remainder was not resolved: Abs 1 lit a-c.'],
+    ['32016R0679 DSGVO Art6 Abs1–3', 'The remainder was not resolved: Abs1–3.'],
+    ['Art 6 ff DSGVO', 'The citation means “and following”.'],
+  ])('explains the omitted part of %s without claiming a search', async (citation, omitted) => {
+    const result = await runToolContract(risLookupCitation, { citation });
+    const guidance = `${euMiss('DSGVO Art 6', DSGVO, '32016R0679', 'DSGVO Art6')} ${omitted}`;
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(result.structuredContent).toEqual({ found: false, kind: 'norm', guidance });
+    expect(contentText(result)).toBe(`**found**: false\n**kind**: norm\n\n${guidance}`);
+  });
+
   it('an EC Treaty entry naming several articles misses on both surfaces, naming the rest', async () => {
     const result = await runToolContract(risLookupCitation, { citation: 'EG Art28, Art234' });
     const guidance = `${ecTreatyMiss('EG Art 28', 'EG Art28')} The entry also cites EG Art234 — look it up as its own citation.`;
@@ -10705,6 +10753,31 @@ describe('risLookupCitation — an EU-act cite is decided offline as an EU miss 
   );
 
   // [citation, the provision it names, the cite the guidance names (default: the citation)]
+  it.each([
+    ['Art6 Abs 1-3', 'Art 6', 'Abs 1-3'],
+    ['Art 6(1)–(3)', 'Art 6', '(1)–(3)'],
+    ['§§ 6, 24-25', '§ 6', ', 24-25'],
+    ['Art 6 Abs 1 lit a-c', 'Art 6', 'Abs 1 lit a-c'],
+  ])(
+    'keeps a bare range out of the law name with or without CELEX: %s',
+    async (citation, label, omitted) => {
+      const bare = await runToolContract(risLookupCitation, { citation });
+      const withCelex = await runToolContract(risLookupCitation, {
+        citation: `32016R0679 ${citation}`,
+      });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      const missing = `names a provision, ${label}, but no law, so nothing was searched.`;
+      expect(bare.structuredContent).toMatchObject({
+        found: false,
+        guidance: expect.stringContaining(missing),
+      });
+      expect(contentText(bare)).toContain(missing);
+      const guidance = `${label} of CELEX 32016R0679 is EU law. ${RIS_DOES_NOT_CONSOLIDATE} Read it on EUR-Lex: ${EUR_LEX}32016R0679. The remainder was not resolved: ${omitted}.`;
+      expect(withCelex.structuredContent).toEqual({ found: false, kind: 'norm', guidance });
+      expect(contentText(withCelex)).toBe(`**found**: false\n**kind**: norm\n\n${guidance}`);
+    },
+  );
+
   const PROVISION_ONLY: ReadonlyArray<[string, string, string?]> = [
     ['Art6 Abs1', 'Art 6'],
     ['Art 6 Abs 1 Z 3', 'Art 6'],

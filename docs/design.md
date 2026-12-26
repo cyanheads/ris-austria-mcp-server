@@ -374,6 +374,8 @@ The lookup asks RIS for 100 hits per ranked page while the search tools page at 
 
 **Errors.** A failed routed search uses `access_denied`, `rate_limited`, `endpoint_not_found`, `upstream_error` or `upstream_timeout`, with the recovery described under legislation. An unparseable or unresolved citation returns `found: false`. When a filter is rejected, guidance names it and says whether it matches a document is unknown. A failed optional correction preserves the miss and describes why the check failed. Caller cancellation propagates.
 
+**Provision ranges.** In `§ 1 Abs 1-3 DSG` and `§§ 6, 24-25 DSG` the range belongs to the omitted text. Only the first section and the law reach the search filters. Without a law, `Art 6 Abs 1-3` needs an abbreviation. A leading CELEX identifies the EU act in `32016R0679 Art 6 Abs 1-3` without inventing a case-law filter. Guidance says the first provision was searched only after a search returned a page, even an empty one.
+
 **`found: false` guidance strings** (per parse outcome — `guidance` is the recovery surface here, so every branch routes to a named tool):
 
 | Outcome | `kind` | guidance |
