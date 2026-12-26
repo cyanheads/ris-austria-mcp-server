@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.11](changelog/0.6.x/0.6.11.md) — 2026-12-26
+
+Citation lookup again resolves the first section in compact ranges such as § 1 Abs 1-3 DSG.
+
 ## [0.6.10](changelog/0.6.x/0.6.10.md) — 2026-12-23
 
 Accept limit as a page_size alias, fix provision-list and dated-GZ citation lookup, and surface Bundesrat objection materials.
