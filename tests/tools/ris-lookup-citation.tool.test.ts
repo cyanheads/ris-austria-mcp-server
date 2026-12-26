@@ -10752,7 +10752,6 @@ describe('risLookupCitation — an EU-act cite is decided offline as an EU miss 
     },
   );
 
-  // [citation, the provision it names, the cite the guidance names (default: the citation)]
   it.each([
     ['Art6 Abs 1-3', 'Art 6', 'Abs 1-3'],
     ['Art 6(1)–(3)', 'Art 6', '(1)–(3)'],
@@ -10778,6 +10777,7 @@ describe('risLookupCitation — an EU-act cite is decided offline as an EU miss 
     },
   );
 
+  // [citation, the provision it names, the cite the guidance names (default: the citation)]
   const PROVISION_ONLY: ReadonlyArray<[string, string, string?]> = [
     ['Art6 Abs1', 'Art 6'],
     ['Art 6 Abs 1 Z 3', 'Art 6'],
