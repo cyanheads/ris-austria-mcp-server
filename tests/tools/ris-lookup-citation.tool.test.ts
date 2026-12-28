@@ -13095,6 +13095,10 @@ describe('risLookupCitation — lettered Z/Abs, ordinal/noun sub-provisions, Lit
     ['§ 6 z. 2 DSG', 'DSG', '6', 'Paragraph'],
     ['§ 6 Abs 1A DSG', 'DSG', '6', 'Paragraph'],
     ['§ 2 (1aa) DSG', 'DSG', '2', 'Paragraph'],
+    ['§ 6 (1A) DSG', 'DSG', '6', 'Paragraph'],
+    ['Art 6 (1A) B-VG', 'B-VG', '6', 'Artikel'],
+    ['§ 6 (1AA) DSG', 'DSG', '6', 'Paragraph'],
+    ['§ 6(1A) DSG', 'DSG', '6', 'Paragraph'],
     // Multi-word Lit* laws must not be clipped by LEADING_SUB_REFS.
     ['§ 3 LitG 2020', 'LitG 2020', '3', 'Paragraph'],
     ['§ 1 Literaturgesetz 2020', 'Literaturgesetz 2020', '1', 'Paragraph'],
@@ -13305,6 +13309,7 @@ describe('risLookupCitation — lettered Z/Abs, ordinal/noun sub-provisions, Lit
     ['§ 2 Z 5b', '§ 2'],
     ['§ 2 Z 5aa', '§ 2'],
     ['§ 2 Abs 1aa', '§ 2'],
+    ['§ 6 (1A)', '§ 6'],
     ['§ 28a Abs 1 fünfter Fall', '§ 28a'],
     ['§ 28a Abs 1 fünfter Fall.', '§ 28a', '§ 28a Abs 1 fünfter Fall'],
     ['Art 140 Abs 7 zweiter Satz', 'Art 140'],

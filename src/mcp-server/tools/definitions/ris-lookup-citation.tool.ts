@@ -165,7 +165,7 @@ const SECTION_FIRST_NUMBER = String.raw`\d+(?:[a-zA-Z]|\s(?![Zz]\.?\s*\d)[a-zA-Z
 /** The Artikel keyword, matched case-insensitively letter by letter so the rest keeps its case. */
 const ARTIKEL = String.raw`[Aa][Rr][Tt](?:[Ii][Kk][Ee][Ll])?\.?`;
 /** A parenthesized Absatz ("(1)", "(1a)", "(1aa)"), as legal writing and EU cites write it. */
-const PAREN_ABSATZ = String.raw`\(\d+[a-z]{0,2}\)`;
+const PAREN_ABSATZ = String.raw`\(\d+[a-zA-Z]{0,2}\)`;
 /** Case-insensitive character-class source for one German keyword ("Satz" → "[Ss][Aa][Tt][Zz]"). */
 function ci(word: string): string {
   return [...word]
