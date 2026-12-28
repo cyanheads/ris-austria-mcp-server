@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.6.11-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/ris-austria-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/ris-austria-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/ris-austria-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.6.11-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/ris-austria-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/ris-austria-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/ris-austria-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -110,7 +110,7 @@ The resource mirrors `ris_get_document`, so tool-only clients lose nothing.
 - A norm resolves to the cited law:
   - the law is matched as RIS files it ("§ 2 EStG" → EStG 1988 § 2; "AlVG 1977" → the AlVG, filed without its year; "VwGVG 2014 §28" → VwGVG § 28), and a long title is read by its short form ("StaatsanwaltschaftsG - StAG §35" → StAG § 35)
   - a space can stand for a hyphen in a federal abbreviation ("IG L" → IG-L). Literal abbreviations rank first. An exact federal title ("Immissionsschutzgesetz – Luft") outranks a longer title containing it
-  - sub-provisions are set aside ("Art. 6 (1) B-VG" → B-VG Art 6), and an ordinal-led abbreviation reads like any other ("1. COVID-19-JuBG §1")
+  - sub-provisions are set aside — Abs, Z (including lettered forms like "Z 5b"), lit, ordinal or numbered Satz/Halbsatz/Satzteil/Teilsatz/Fall/Teilstrich/Spiegelstrich/Gedankenstrich/Unterabsatz/Alternative/Variante (and HS/TS/UAbs), and parenthesized "(1)" ("Art. 6 (1) B-VG" → B-VG Art 6, "§ 28a Abs 1 fünfter Fall SMG" → SMG § 28a) — and an ordinal-led abbreviation reads like any other ("1. COVID-19-JuBG §1")
   - a cited version is set aside ("ABGB idF BGBl I 2010/28 §988" → ABGB § 988 as in force on the requested date, never the amending act's gazette entry), with a note saying the cited version was not applied
   - a list or range resolves its first provision and names the rest. `§§ 2 f AVRAG` starts at § 2. With a single `§`, `§ 2 f AVRAG` tries § 2f first. An attached suffix stays attached
   - federal law whose record names another act ("PassG-DV" for "PassG §14"), or a lettered section beside the cited one ("§ 62a" for "ApoG §62"), is never returned; a miss names it. A law RIS files under a longer name ("GVG-B 2005" for "GVG §5") is returned with a note naming it
@@ -169,7 +169,7 @@ RIS-specific:
 
 - All 39 OGD applications: consolidated law, federal, state, district, and municipal gazettes, 17 court and tribunal collections, the lawmaking pipeline, and sectoral announcements
 - Citations resolve through exact filters (section plus title, gazette number, Geschäftszahl, Sammlungsnummer) rather than keyword search
-- Dates are `YYYY-MM-DD`; search tools page with `page` and `page_size` (1–100, served as pages of 10 or 20; default 20); omit a text filter rather than sending it blank
+- Dates are `YYYY-MM-DD`; search tools page with `page` and `page_size` (1–100, served as pages of 10 or 20; default 20); an empty string (`""`) on an optional input reads as omitted, while whitespace-only text values are rejected
 - A text filter RIS ignores (`!!!`) fails the search as `invalid_query`, naming the field, instead of returning unfiltered results; symbols RIS indexes (`§`, `%`, `&`) work
 - `query` takes `UND`/`ODER`/`NICHT` on every German collection and `AND`/`OR`/`NOT` only on the English translations; neither set works in the other
 - Typographic double quotes around a full-text phrase work like straight quotes. Write umlauts as in the source. RIS matches `ss` and `ß`, but `Aerztegesetz` can miss `Ärztegesetz`. Zero-hit searches suggest a spelling, and a norm lookup tries it after literal matches fail
@@ -241,7 +241,7 @@ When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/repor
 
 ### Local development
 
-Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
+Requires [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+).
 
 - **Clone and install:**
 
