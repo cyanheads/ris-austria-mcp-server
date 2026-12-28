@@ -173,8 +173,8 @@ describe.each(calls)('RIS HTTP failures on %s', (name, run) => {
     );
     const result = await run();
     expect(result.structuredContent).toMatchObject({
-      error: { data: { reason: 'rate_limited', retryAfter: '120', retryable: true } },
+      error: { data: { reason: 'rate_limited', retryAfter: 120, retryable: true } },
     });
-    expect(contentText(result)).toContain('retry after `120`');
+    expect(contentText(result)).toContain('retry after 120 s');
   });
 });

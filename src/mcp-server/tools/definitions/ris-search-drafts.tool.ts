@@ -227,17 +227,17 @@ export const risSearchDrafts = tool('ris_search_drafts', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     ministry: filterText
       .optional()
       .describe(
-        'Submitting ministry (EinbringendeStelle). Accepts an abbreviation ("BMF", "BMWET") or a full designation; use the ministry’s name at the time of submission. An abbreviation missing from the table is rejected; a full designation missing from it is sent as written. Table: ris_list_reference topic ministries. Omit to leave unfiltered; a blank value is rejected.',
+        'Submitting ministry (EinbringendeStelle). Accepts an abbreviation ("BMF", "BMWET") or a full designation; use the ministry’s name at the time of submission. An abbreviation missing from the table is rejected; a full designation missing from it is sent as written. Table: ris_list_reference topic ministries. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     in_review_on: isoDateString
       .optional()

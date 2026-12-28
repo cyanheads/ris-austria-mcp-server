@@ -850,7 +850,7 @@ describe('risSearchAnnouncements — plan_type without plan_state (#139)', () =>
   });
 });
 
-describe('risSearchAnnouncements — text filters: blank rejected, non-blank passed through (#39)', () => {
+describe('risSearchAnnouncements — text filters: "" omitted, whitespace-only rejected (#39, #138)', () => {
   /** Every optional free-text input: [field, a collection that accepts it, a value, builder key]. */
   const TEXT_FILTERS = [
     ['query', { collection: 'social_insurance' }, ' Beitragsgrundlage ', 'query'],
@@ -882,10 +882,28 @@ describe('risSearchAnnouncements — text filters: blank rejected, non-blank pas
     },
   );
 
+  it.each(TEXT_FILTERS)(
+    '%s: "" reads as omitted over runToolContract while direct .safeParse("") still rejects',
+    async (field, base, _value, key) => {
+      expect(risSearchAnnouncements.input.safeParse({ ...base, [field]: '' }).success).toBe(false);
+      const omitted = await runToolContract(risSearchAnnouncements, { ...base } as never);
+      const omittedParams = searchAnnouncements.mock.calls[0]![0];
+      searchAnnouncements.mockClear();
+      const result = await runToolContract(risSearchAnnouncements, {
+        ...base,
+        [field]: '',
+      } as never);
+      expect(result.isError).not.toBe(true);
+      expect(searchAnnouncements).toHaveBeenCalledTimes(1);
+      expect(searchAnnouncements.mock.calls[0]![0]).toEqual(omittedParams);
+      expect(searchAnnouncements.mock.calls[0]![0]).not.toHaveProperty(key);
+      expect(result.structuredContent).toEqual(omitted.structuredContent);
+      expect(contentText(result)).toBe(contentText(omitted));
+    },
+  );
+
   it.each(
-    TEXT_FILTERS.flatMap((row) =>
-      ['', '   ', '\t\n'].map((blank) => [row[0], blank, row[1]] as const),
-    ),
+    TEXT_FILTERS.flatMap((row) => ['   ', '\t\n'].map((blank) => [row[0], blank, row[1]] as const)),
   )('%s: %j is rejected over the wire before any RIS call', async (field, blank, base) => {
     const result = await runToolContract(risSearchAnnouncements, {
       ...base,
@@ -895,22 +913,48 @@ describe('risSearchAnnouncements — text filters: blank rejected, non-blank pas
     expect(searchAnnouncements).not.toHaveBeenCalled();
   });
 
-  it.each([
-    // RIS ignores a whitespace-only Urheber, so this one widened upstream, not locally.
-    ['issuer', '   '],
-    // norm is not a social_insurance filter; a blank one used to pass the collection guard.
-    ['norm', ''],
-  ])(
-    'rejects a blank %s under social_insurance instead of answering the whole collection',
-    async (field, blank) => {
-      const result = await runToolContract(risSearchAnnouncements, {
+  it('reads a blank collection-conditional filter (norm: "") as omitted under social_insurance, while rejecting whitespace-only', async () => {
+    const omitted = await runToolContract(risSearchAnnouncements, {
+      collection: 'social_insurance',
+    });
+    const omittedParams = searchAnnouncements.mock.calls[0]![0];
+    searchAnnouncements.mockClear();
+    const blank = await runToolContract(risSearchAnnouncements, {
+      collection: 'social_insurance',
+      norm: '',
+    });
+    expect(blank.isError).not.toBe(true);
+    expect(searchAnnouncements).toHaveBeenCalledTimes(1);
+    expect(searchAnnouncements.mock.calls[0]![0]).toEqual(omittedParams);
+    expect(blank.structuredContent).toEqual(omitted.structuredContent);
+
+    for (const field of ['issuer', 'norm'] as const) {
+      searchAnnouncements.mockClear();
+      const ws = await runToolContract(risSearchAnnouncements, {
         collection: 'social_insurance',
-        [field]: blank,
+        [field]: '   ',
       } as never);
-      expectArgumentRejection(result, [`${field}: `, 'omit the field to leave it unfiltered']);
+      expectArgumentRejection(ws, [`${field}: `, 'omit the field to leave it unfiltered']);
       expect(searchAnnouncements).not.toHaveBeenCalled();
-    },
-  );
+    }
+  });
+
+  it('combines "" with folded plan_state on health_structure_plans', async () => {
+    const result = await runToolContract(risSearchAnnouncements, {
+      collection: 'health_structure_plans',
+      number: '',
+      plan_state: 'Steiermark' as never,
+      query: '',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchAnnouncements).toHaveBeenCalledTimes(1);
+    expect(searchAnnouncements.mock.calls[0]![0]).toMatchObject({
+      collection: 'health_structure_plans',
+      planState: 'steiermark',
+    });
+    expect(searchAnnouncements.mock.calls[0]![0]).not.toHaveProperty('query');
+    expect(searchAnnouncements.mock.calls[0]![0]).not.toHaveProperty('number');
+  });
 
   it('sends none of the text filters when every one is omitted', async () => {
     const result = await runToolContract(risSearchAnnouncements, {

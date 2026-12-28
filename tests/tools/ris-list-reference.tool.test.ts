@@ -13,7 +13,7 @@ import {
   RIS_MINISTRIES,
 } from '@/services/ris/reference/index.js';
 
-import { contentText, HOSTILE_TEXT, readCommonMark } from './_wire.js';
+import { contentText, expectArgumentRejection, HOSTILE_TEXT, readCommonMark } from './_wire.js';
 
 const TOPICS = [
   'applications',
@@ -487,4 +487,25 @@ describe('risListReference — value selects entries (#143)', () => {
       expect(readCommonMark(contentText(result))).toBe(expectedReading(structured));
     },
   );
+
+  it('reads value: "" as omitted over runToolContract, returning the whole table on both surfaces (#138)', async () => {
+    const omitted = await select('applications');
+    const blank = await select('applications', '');
+    expect(blank.structured).toEqual(omitted.structured);
+    expect(blank.structured.notice).toBeUndefined();
+    expect(contentText(blank.result)).toBe(contentText(omitted.result));
+  });
+
+  it.each(['   ', '\t\n', '\u00A0\u3000'])(
+    'rejects whitespace-only value %j over runToolContract',
+    async (ws) => {
+      const result = await runToolContract(risListReference, { topic: 'applications', value: ws });
+      expectArgumentRejection(result, ['value: ', 'omit the field to leave it unfiltered']);
+    },
+  );
+
+  it('keeps required topic: "" rejected with -32602', async () => {
+    const result = await runToolContract(risListReference, { topic: '' as never });
+    expectArgumentRejection(result, ['topic: Invalid option']);
+  });
 });

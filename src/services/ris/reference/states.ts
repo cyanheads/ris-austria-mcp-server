@@ -134,19 +134,38 @@ const ENGLISH_STATE_NAMES = new Map<string, RisStateCode>([
 ]);
 
 /**
+ * Upper bound on a trimmed state-name candidate before NFC normalization: the longest valid
+ * German or English name in decomposed form is 17 UTF-16 code units (`Niederösterreich` in NFD),
+ * leaving room for padded internal spaces without normalizing arbitrary caller strings.
+ */
+const MAX_STATE_NAME_LENGTH = 64;
+
+/** Two or more consecutive combining marks never appear in any Austrian state name. */
+const COMBINING_MARK_RUN = /\p{M}{2}/u;
+
+/**
  * Fold a caller's spelling of a state onto the code a state-valued parameter takes: the German
  * name ("Niederösterreich", composed or decomposed), any capitalization, surrounding or doubled
- * whitespace, the ASCII transliteration, and the English names above. The value is
- * NFC-normalized, trimmed, whitespace-collapsed, and lowercased, ä/ö/ü become ae/oe/ue, and the
+ * whitespace, the ASCII transliteration, and the English names above. After trimming, values
+ * that are empty, longer than {@link MAX_STATE_NAME_LENGTH} UTF-16 code units, or carry
+ * consecutive combining marks return unchanged before normalization. Otherwise the trimmed
+ * value is NFC-normalized, whitespace-collapsed, and lowercased, ä/ö/ü become ae/oe/ue, and the
  * result is returned when `accepted` holds it — so the same fold reaches `federal`, `district`,
  * and `municipal` on fields that offer them. Every other value, and every non-string, comes
  * back exactly as sent, so the enum rejects it with the same error as before the fold.
  */
 export function foldStateName(value: unknown, accepted: ReadonlySet<string>): unknown {
   if (typeof value !== 'string') return value;
-  const folded = value
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_STATE_NAME_LENGTH ||
+    COMBINING_MARK_RUN.test(trimmed)
+  ) {
+    return value;
+  }
+  const folded = trimmed
     .normalize('NFC')
-    .trim()
     .replace(/\s+/gu, ' ')
     .toLowerCase()
     .replaceAll('ä', 'ae')

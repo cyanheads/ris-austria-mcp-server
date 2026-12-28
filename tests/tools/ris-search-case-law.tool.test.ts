@@ -605,17 +605,23 @@ describe('VwGH pending decisions (#162)', () => {
     expect(readCommonMark(contentText(result))).toContain(advice);
   });
 
-  it.each([
-    ['Thu, 07 Jan 2027 12:00:00 GMT', 'Honor Retry-After (Thu, 07 Jan 2027 12:00:00 GMT)'],
+  it.each<[unknown, string]>([
+    [120, 'Honor Retry-After (120 s)'],
+    [0, 'Honor Retry-After (0 s)'],
+    ['120', 'Wait before retrying'],
+    ['Thu, 07 Jan 2027 12:00:00 GMT', 'Wait before retrying'],
     ['120 seconds', 'Wait before retrying'],
     ['[retry](https://example.org)', 'Wait before retrying'],
-  ])('handles a Retry-After value of %s on the optional read', async (retryAfter, advice) => {
+    [-1, 'Wait before retrying'],
+  ])('handles a Retry-After value of %j on the optional read', async (retryAfter, advice) => {
     const error = new McpError(JsonRpcErrorCode.RateLimited, 'refused', { retryAfter });
     searchCaseLaw.mockResolvedValueOnce(empty).mockRejectedValueOnce(error);
     const result = await runToolContract(risSearchCaseLaw, { court: 'vwgh', norm: 'DSG §1' });
     expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(advice) });
     expect(readCommonMark(contentText(result))).toContain(advice);
-    if (advice.startsWith('Wait')) expect(JSON.stringify(result)).not.toContain(retryAfter);
+    if (advice.startsWith('Wait') && typeof retryAfter === 'string') {
+      expect(JSON.stringify(result)).not.toContain(retryAfter);
+    }
   });
 
   it('propagates cancellation of the optional count', async () => {
@@ -899,7 +905,7 @@ describe('risSearchCaseLaw — a sort_direction without sort_by (#140)', () => {
   });
 });
 
-describe('risSearchCaseLaw — text filters: blank rejected, non-blank passed through (#39)', () => {
+describe('risSearchCaseLaw — text filters: "" omitted, whitespace-only rejected (#39, #138)', () => {
   /**
    * Every optional free-text input: [field, the court it applies to, a value, builder key].
    * decision_kind, subject_area, and issuing_body carry values the local reference checks
@@ -933,21 +939,64 @@ describe('risSearchCaseLaw — text filters: blank rejected, non-blank passed th
     },
   );
 
+  it.each(TEXT_FILTERS)(
+    '%s: "" reads as omitted over runToolContract while direct .safeParse("") still rejects',
+    async (field, base, _value, key) => {
+      expect(risSearchCaseLaw.input.safeParse({ ...base, [field]: '' }).success).toBe(false);
+      const omitted = await runToolContract(risSearchCaseLaw, { ...base } as never);
+      const omittedParams = searchCaseLaw.mock.calls[0]![0];
+      searchCaseLaw.mockClear();
+      const result = await runToolContract(risSearchCaseLaw, { ...base, [field]: '' } as never);
+      expect(result.isError).not.toBe(true);
+      expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+      expect(searchCaseLaw.mock.calls[0]![0]).toEqual(omittedParams);
+      expect(searchCaseLaw.mock.calls[0]![0]).not.toHaveProperty(key);
+      expect(result.structuredContent).toEqual(omitted.structuredContent);
+      expect(contentText(result)).toBe(contentText(omitted));
+    },
+  );
+
   it.each(
-    TEXT_FILTERS.flatMap((row) =>
-      ['', '   ', '\t\n'].map((blank) => [row[0], blank, row[1]] as const),
-    ),
+    TEXT_FILTERS.flatMap((row) => ['   ', '\t\n'].map((blank) => [row[0], blank, row[1]] as const)),
   )('%s: %j is rejected over the wire before any RIS call', async (field, blank, base) => {
     const result = await runToolContract(risSearchCaseLaw, { ...base, [field]: blank } as never);
     expectArgumentRejection(result, [`${field}: `, 'omit the field to leave it unfiltered']);
     expect(searchCaseLaw).not.toHaveBeenCalled();
   });
 
-  it('rejects a blank court-conditional filter as blank rather than dropping it under the wrong court', async () => {
-    // court_name is justiz-only; a blank one under vfgh used to vanish and search vfgh unfiltered.
-    const result = await runToolContract(risSearchCaseLaw, { court: 'vfgh', court_name: '' });
-    expectArgumentRejection(result, ['court_name: ', 'omit the field to leave it unfiltered']);
+  it('reads a blank court-conditional filter (court_name: "") as omitted under vfgh, while rejecting whitespace-only', async () => {
+    const omitted = await runToolContract(risSearchCaseLaw, { court: 'vfgh' });
+    const omittedParams = searchCaseLaw.mock.calls[0]![0];
+    searchCaseLaw.mockClear();
+    const blank = await runToolContract(risSearchCaseLaw, { court: 'vfgh', court_name: '' });
+    expect(blank.isError).not.toBe(true);
+    expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+    expect(searchCaseLaw.mock.calls[0]![0]).toEqual(omittedParams);
+    expect(blank.structuredContent).toEqual(omitted.structuredContent);
+
+    searchCaseLaw.mockClear();
+    const ws = await runToolContract(risSearchCaseLaw, { court: 'vfgh', court_name: '   ' });
+    expectArgumentRejection(ws, ['court_name: ', 'omit the field to leave it unfiltered']);
     expect(searchCaseLaw).not.toHaveBeenCalled();
+  });
+
+  it('combines "" with folded court, active norm filter, and limit alias', async () => {
+    const result = await runToolContract(risSearchCaseLaw, {
+      court: 'Vfgh' as never,
+      limit: 10,
+      norm: 'DSG §1',
+      query: '',
+      state: '',
+    } as never);
+    expect(result.isError).not.toBe(true);
+    expect(searchCaseLaw).toHaveBeenCalledTimes(1);
+    expect(searchCaseLaw.mock.calls[0]![0]).toMatchObject({
+      court: 'vfgh',
+      norm: 'DSG §1',
+      pageSize: 10,
+    });
+    expect(searchCaseLaw.mock.calls[0]![0]).not.toHaveProperty('query');
+    expect(searchCaseLaw.mock.calls[0]![0]).not.toHaveProperty('state');
   });
 
   it('sends none of the text filters when every one is omitted', async () => {

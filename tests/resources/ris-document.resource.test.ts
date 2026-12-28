@@ -558,7 +558,7 @@ describe('risDocumentResource — error mapping', () => {
   it.each([
     [JsonRpcErrorCode.Forbidden, 'access_denied', false, undefined, /refused access/iu],
     [JsonRpcErrorCode.RateLimited, 'rate_limited', true, undefined, /fewer concurrent requests/u],
-    [JsonRpcErrorCode.RateLimited, 'rate_limited', true, '120', /fewer concurrent requests/u],
+    [JsonRpcErrorCode.RateLimited, 'rate_limited', true, 120, /fewer concurrent requests/u],
   ] as const)(
     'maps a refusal (%i) through resources/read',
     async (code, reason, retryable, retryAfter, hint) => {

@@ -9,6 +9,7 @@
  * @module tests/tools/_shared-input-folds.test
  */
 
+import { z } from '@cyanheads/mcp-ts-core';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { logger } from '@cyanheads/mcp-ts-core/utils';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
@@ -183,10 +184,21 @@ describe('RIS_FOLD_INPUT_SPELLINGS=false — strict validation for every fold', 
     const utils = await import('@cyanheads/mcp-ts-core/utils');
     info = vi.spyOn(utils.logger, 'info');
     return {
+      announcements: (
+        await import('@/mcp-server/tools/definitions/ris-search-announcements.tool.js')
+      ).risSearchAnnouncements,
       caseLaw: (await import('@/mcp-server/tools/definitions/ris-search-case-law.tool.js'))
         .risSearchCaseLaw,
+      gazette: (await import('@/mcp-server/tools/definitions/ris-search-gazette.tool.js'))
+        .risSearchGazette,
       getDocument: (await import('@/mcp-server/tools/definitions/ris-get-document.tool.js'))
         .risGetDocument,
+      legislation: (await import('@/mcp-server/tools/definitions/ris-search-legislation.tool.js'))
+        .risSearchLegislation,
+      listReference: (await import('@/mcp-server/tools/definitions/ris-list-reference.tool.js'))
+        .risListReference,
+      lookupCitation: (await import('@/mcp-server/tools/definitions/ris-lookup-citation.tool.js'))
+        .risLookupCitation,
       resource: (await import('@/mcp-server/resources/definitions/ris-document.resource.js'))
         .risDocumentResource,
       trackChanges: (await import('@/mcp-server/tools/definitions/ris-track-changes.tool.js'))
@@ -197,6 +209,27 @@ describe('RIS_FOLD_INPUT_SPELLINGS=false — strict validation for every fold', 
   it.each([
     ['court "Vfgh"', 'caseLaw', { court: 'Vfgh', query: 'x' }, 'court: Invalid option'],
     ['state "Tirol"', 'caseLaw', { court: 'lvwg', state: 'Tirol' }, 'state: Invalid option'],
+    ['scope "FEDERAL"', 'legislation', { scope: 'FEDERAL' }, 'scope: Invalid option'],
+    ['scope "FEDERAL"', 'gazette', { scope: 'FEDERAL' }, 'scope: Invalid option'],
+    ['state "Tirol"', 'gazette', { scope: 'district', state: 'Tirol' }, 'state: Invalid option'],
+    [
+      'plan_state "Styria"',
+      'announcements',
+      { collection: 'health_structure_plans', plan_state: 'Styria' },
+      'plan_state: Invalid option',
+    ],
+    [
+      'court "VWGH"',
+      'lookupCitation',
+      { citation: 'G 1/26', court: 'VWGH' },
+      'court: Invalid option',
+    ],
+    [
+      'state "Vienna"',
+      'lookupCitation',
+      { citation: '§ 1 DSG', state: 'Vienna' },
+      'state: Invalid option',
+    ],
     [
       'application "vfgh"',
       'getDocument',
@@ -208,6 +241,57 @@ describe('RIS_FOLD_INPUT_SPELLINGS=false — strict validation for every fold', 
     const definitions = await importDefinitions('false');
     const result = await runToolContract(definitions[tool] as never, input as never);
     expectArgumentRejection(result, [phrase]);
+    expect(info).not.toHaveBeenCalled();
+    expect(recorded).toEqual([]);
+  });
+
+  it('still reads "" on optional inputs (including all 8 z.preprocess fields) as omitted while keeping required enums rejected (#138)', async () => {
+    const definitions = await importDefinitions('false');
+    const okOutput = z.object({ ok: z.boolean() });
+    const capture = async (def: object, args: Record<string, unknown>) => {
+      let parsed: Record<string, unknown> | undefined;
+      const result = await runToolContract(
+        {
+          ...def,
+          enrichment: undefined,
+          format: () => [{ type: 'text' as const, text: 'ok' }],
+          handler: (input: Record<string, unknown>) => {
+            parsed = input;
+            return { ok: true };
+          },
+          output: okOutput,
+        } as never,
+        args as never,
+      );
+      return { parsed, result };
+    };
+    const optionalCases = [
+      ['legislation', 'scope', {}, 'federal'],
+      ['legislation', 'query', {}, undefined],
+      ['legislation', 'gazette_number', {}, undefined],
+      ['gazette', 'scope', {}, 'federal'],
+      ['gazette', 'state', { scope: 'district' }, undefined],
+      ['caseLaw', 'state', { court: 'lvwg' }, undefined],
+      ['announcements', 'plan_state', { collection: 'health_structure_plans' }, undefined],
+      ['lookupCitation', 'state', { citation: '§ 1 DSG' }, undefined],
+      ['lookupCitation', 'court', { citation: 'G 1/26' }, undefined],
+      ['getDocument', 'application', {}, undefined],
+      ['listReference', 'value', { topic: 'applications' }, undefined],
+    ] as const;
+
+    for (const [toolKey, field, baseArgs, expectedValue] of optionalCases) {
+      const def = definitions[toolKey];
+      const omitted = await capture(def, { ...baseArgs });
+      const blank = await capture(def, { ...baseArgs, [field]: '' });
+      expect(blank.result.isError, `${toolKey}.${field}`).not.toBe(true);
+      expect(blank.parsed, `${toolKey}.${field}`).toStrictEqual(omitted.parsed);
+      expect(blank.parsed?.[field], `${toolKey}.${field}`).toBe(expectedValue);
+    }
+
+    const reqCourt = await runToolContract(definitions.caseLaw, { court: '' as never });
+    expectArgumentRejection(reqCourt, ['court: Invalid option']);
+    const reqApp = await runToolContract(definitions.trackChanges, { application: '' as never });
+    expectArgumentRejection(reqApp, ['application: Invalid option']);
     expect(info).not.toHaveBeenCalled();
     expect(recorded).toEqual([]);
   });

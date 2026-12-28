@@ -692,9 +692,19 @@ describe('limit alias of page_size across the six paginated tools (#171)', () =>
       expect(method).not.toHaveBeenCalled();
     });
 
-    it('keeps Limit: 10 rejected as an unrecognized key (exact alias key only)', async () => {
+    it('accepts Limit: 10 via case-style alias matching as page_size: 10 (#952)', async () => {
+      method.mockResolvedValue(page(3, 3, 1, 10));
       const result = await runToolContract(definition, { ...base, Limit: 10 } as never);
-      expectArgumentRejection(result, ['Unrecognized key: "Limit"']);
+      expect(result.isError).not.toBe(true);
+      expect(method).toHaveBeenCalledTimes(1);
+      expect(method.mock.calls[0]![0]).toMatchObject({ pageSize: 10 });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(contentText(result)).not.toContain('served as');
+    });
+
+    it('keeps an unrelated key (max_results: 10) rejected as unrecognized', async () => {
+      const result = await runToolContract(definition, { ...base, max_results: 10 } as never);
+      expectArgumentRejection(result, ['Unrecognized key: "max_results"']);
       expect(method).not.toHaveBeenCalled();
     });
   });

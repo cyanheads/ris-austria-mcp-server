@@ -636,17 +636,17 @@ export const risSearchGazette = tool('ris_search_gazette', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. BgblAlt (1848–1940) has no full text: query searches titles (Titel, the same operators) when title is omitted and is not applied when title is also set — narrow BgblAlt with title, number, and published_from/published_to. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. BgblAlt (1848–1940) has no full text: query searches titles (Titel, the same operators) when title is omitted and is not applied when title is also set — narrow BgblAlt with title, number, and published_from/published_to. Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Title search (Titel) — phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     number: filterText
       .optional()
       .describe(
-        'Gazette number, e.g. "171/2026" (federal; the cited form "BGBl. II Nr. 171/2026" works from 2004 only — earlier tiers match the bare "194/1961"), "61/2026" (state), a Kundmachungsnummer (district/municipal). A trailing year routes a federal query to the right era tier; a bare number searches the current tier. Omit to leave unfiltered; a blank value is rejected.',
+        'Gazette number, e.g. "171/2026" (federal; the cited form "BGBl. II Nr. 171/2026" works from 2004 only — earlier tiers match the bare "194/1961"), "61/2026" (state), a Kundmachungsnummer (district/municipal). A trailing year routes a federal query to the right era tier; a bare number searches the current tier. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     systematic_number: filterText
       .regex(/^[^*?]*$/u, 'Use a full classification or its four-digit family without wildcards.')
@@ -684,17 +684,17 @@ export const risSearchGazette = tool('ris_search_gazette', {
     issuer: filterText
       .optional()
       .describe(
-        'Issuing body — federal (EinbringendeStelle: a ministry abbreviation such as "BMF" or a full designation; an abbreviation missing from ris_list_reference topic ministries is rejected, a full designation missing from it is sent as written) or ordinance gazettes (Vbl Einbringer, exact match with no wildcards: Landeshauptmann/frau, Landesregierung, Amt der Landesregierung, Sonstige Landesbehörden) only. Omit to leave unfiltered; a blank value is rejected.',
+        'Issuing body — federal (EinbringendeStelle: a ministry abbreviation such as "BMF" or a full designation; an abbreviation missing from ris_list_reference topic ministries is rejected, a full designation missing from it is sent as written) or ordinance gazettes (Vbl Einbringer, exact match with no wildcards: Landeshauptmann/frau, Landesregierung, Amt der Landesregierung, Sonstige Landesbehörden) only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     district_authority: filterText
       .optional()
       .describe(
-        'District only. Bezirksverwaltungsbehörde name, e.g. "Bezirkshauptmannschaft Liezen" — full list: ris_list_reference topic district_authorities. Omit to leave unfiltered; a blank value is rejected.',
+        'District only. Bezirksverwaltungsbehörde name, e.g. "Bezirkshauptmannschaft Liezen" — full list: ris_list_reference topic district_authorities. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     municipality: filterText
       .optional()
       .describe(
-        'Municipal only. Exact municipality name (Gemeinde), as indexed by RIS, including capitalization, accents and punctuation. RIS rejects wildcards here. Omit to leave unfiltered; a blank value is rejected.',
+        'Municipal only. Exact municipality name (Gemeinde), as indexed by RIS, including capitalization, accents and punctuation. RIS rejects wildcards here. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     sort_by: z
       .enum(['published', 'number'])

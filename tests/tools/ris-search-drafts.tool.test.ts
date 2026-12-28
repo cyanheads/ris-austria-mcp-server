@@ -316,7 +316,7 @@ describe('risSearchDrafts — error mapping', () => {
   });
 });
 
-describe('risSearchDrafts — text filters: blank rejected, non-blank passed through (#39)', () => {
+describe('risSearchDrafts — text filters: "" omitted, whitespace-only rejected (#39, #138)', () => {
   /** Every optional free-text input: [field, a value, builder key]. */
   const TEXT_FILTERS = [
     ['query', ' Datenschutz ', 'query'],
@@ -341,15 +341,57 @@ describe('risSearchDrafts — text filters: blank rejected, non-blank passed thr
     },
   );
 
-  it.each(
-    TEXT_FILTERS.flatMap((row) => ['', '   ', '\t\n'].map((blank) => [row[0], blank] as const)),
-  )('%s: %j is rejected over the wire before any RIS call', async (field, blank) => {
+  it.each(TEXT_FILTERS)(
+    '%s: "" reads as omitted over runToolContract while direct .safeParse("") still rejects',
+    async (field, _value, key) => {
+      expect(risSearchDrafts.input.safeParse({ stage: 'review_drafts', [field]: '' }).success).toBe(
+        false,
+      );
+      const omitted = await runToolContract(risSearchDrafts, { stage: 'review_drafts' });
+      const omittedParams = searchDrafts.mock.calls[0]![0];
+      searchDrafts.mockClear();
+      const result = await runToolContract(risSearchDrafts, {
+        stage: 'review_drafts',
+        [field]: '',
+      } as never);
+      expect(result.isError).not.toBe(true);
+      expect(searchDrafts).toHaveBeenCalledTimes(1);
+      expect(searchDrafts.mock.calls[0]![0]).toEqual(omittedParams);
+      expect(searchDrafts.mock.calls[0]![0]).not.toHaveProperty(key);
+      expect(result.structuredContent).toEqual(omitted.structuredContent);
+      expect(contentText(result)).toBe(contentText(omitted));
+    },
+  );
+
+  it.each(TEXT_FILTERS.flatMap((row) => ['   ', '\t\n'].map((blank) => [row[0], blank] as const)))(
+    '%s: %j is rejected over the wire before any RIS call',
+    async (field, blank) => {
+      const result = await runToolContract(risSearchDrafts, {
+        stage: 'review_drafts',
+        [field]: blank,
+      } as never);
+      expectArgumentRejection(result, [`${field}: `, 'omit the field to leave it unfiltered']);
+      expect(searchDrafts).not.toHaveBeenCalled();
+    },
+  );
+
+  it('combines "" with active ministry filter and Limit alias', async () => {
     const result = await runToolContract(risSearchDrafts, {
+      Limit: 10,
+      ministry: 'BMF',
+      query: '',
       stage: 'review_drafts',
-      [field]: blank,
+      title: '',
     } as never);
-    expectArgumentRejection(result, [`${field}: `, 'omit the field to leave it unfiltered']);
-    expect(searchDrafts).not.toHaveBeenCalled();
+    expect(result.isError).not.toBe(true);
+    expect(searchDrafts).toHaveBeenCalledTimes(1);
+    expect(searchDrafts.mock.calls[0]![0]).toMatchObject({
+      ministry: 'BMF',
+      pageSize: 10,
+      stage: 'review_drafts',
+    });
+    expect(searchDrafts.mock.calls[0]![0]).not.toHaveProperty('query');
+    expect(searchDrafts.mock.calls[0]![0]).not.toHaveProperty('title');
   });
 
   it('sends none of the text filters when every one is omitted', async () => {

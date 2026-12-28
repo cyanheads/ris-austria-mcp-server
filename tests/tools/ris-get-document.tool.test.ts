@@ -48,6 +48,7 @@ import { type RisContentFormat, RisService } from '@/services/ris/ris-service.js
 import {
   contentText,
   contractError,
+  expectArgumentRejection,
   HOSTILE_TEXT,
   linkDestinations,
   readCommonMark,
@@ -898,7 +899,71 @@ describe('risGetDocument — format handling', () => {
       application: 'BrKons',
       document_number: 'NOR40262691',
     });
+    expect(contentText(result)).toContain('Body');
     expect(fetchDocumentContent).toHaveBeenCalledOnce();
+  });
+
+  it('reads blank optional addressing/format fields as omitted over runToolContract while keeping whitespace and missing pairs rejected (#138)', async () => {
+    const url = 'https://www.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40262691/NOR40262691.html';
+    fetchDocumentContent.mockResolvedValue({ text: '<p>Body</p>', byteSize: 11, url });
+
+    // { document_url, application: "" } succeeds identically to omitting application.
+    const urlWithBlankApp = await runToolContract(risGetDocument, {
+      application: '' as never,
+      document_url: url,
+    });
+    expect(urlWithBlankApp.isError).not.toBe(true);
+    expect(urlWithBlankApp.structuredContent).toMatchObject({
+      application: 'BrKons',
+      document_number: 'NOR40262691',
+      format: 'markdown',
+    });
+    expect(contentText(urlWithBlankApp)).toContain('Body');
+
+    // { document_url, application: "", document_number: "", format: "" } succeeds with default format.
+    const urlWithAllBlank = await runToolContract(risGetDocument, {
+      application: '' as never,
+      document_number: '',
+      document_url: url,
+      format: '' as never,
+    });
+    expect(urlWithAllBlank.isError).not.toBe(true);
+    expect(urlWithAllBlank.structuredContent).toEqual(urlWithBlankApp.structuredContent);
+    expect(contentText(urlWithAllBlank)).toBe(contentText(urlWithBlankApp));
+
+    // { application: "", document_number } strips application to undefined and fails with invalid_addressing (not -32602).
+    fetchDocumentContent.mockClear();
+    const missingApp = await contractError(risGetDocument, {
+      application: '' as never,
+      document_number: 'NOR40262691',
+    });
+    expect(missingApp.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(missingApp.data).toMatchObject({ reason: 'invalid_addressing' });
+    expect(fetchDocumentContent).not.toHaveBeenCalled();
+
+    // Whitespace-only addressing values still fail: plain strings hit invalid_addressing, enum hits -32602.
+    const wsUrl = await contractError(risGetDocument, {
+      application: 'BrKons',
+      document_number: 'NOR40262691',
+      document_url: '   ',
+    });
+    expect(wsUrl.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(wsUrl.data).toMatchObject({ reason: 'invalid_addressing' });
+    expect(wsUrl.message).toContain('not both addressing modes');
+
+    const wsDocNum = await contractError(risGetDocument, {
+      application: 'BrKons',
+      document_number: '   ',
+    });
+    expect(wsDocNum.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(wsDocNum.data).toMatchObject({ reason: 'invalid_addressing' });
+
+    const wsApp = await runToolContract(risGetDocument, {
+      application: '   ' as never,
+      document_url: url,
+    });
+    expectArgumentRejection(wsApp, ['application: Invalid option']);
+    expect(fetchDocumentContent).not.toHaveBeenCalled();
   });
 });
 
@@ -2047,7 +2112,7 @@ describe('risGetDocument — PDF text (#97)', () => {
       );
       const notice = expectDegraded(
         await runToolContract(risGetDocument, MRP),
-        'Honor Retry-After (120)',
+        'Honor Retry-After (120 s)',
       );
       expect(notice).not.toContain('requests..');
     });

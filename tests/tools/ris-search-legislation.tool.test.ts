@@ -824,7 +824,7 @@ describe('risSearchLegislation — undated versions under a one-sided force wind
   });
 });
 
-describe('risSearchLegislation — text filters: blank rejected, non-blank passed through (#39)', () => {
+describe('risSearchLegislation — text filters: "" omitted, whitespace-only rejected (#39, #138)', () => {
   /** Every optional free-text input: [field, the sibling input it needs, a value, builder key]. */
   const TEXT_FILTERS = [
     ['query', {}, ' Datenschutz UND DSGVO ', 'query'],
@@ -854,9 +854,26 @@ describe('risSearchLegislation — text filters: blank rejected, non-blank passe
     },
   );
 
+  it.each(TEXT_FILTERS)(
+    '%s: "" reads as omitted over runToolContract while direct .safeParse("") still rejects',
+    async (field, base, _value, key) => {
+      expect(risSearchLegislation.input.safeParse({ ...base, [field]: '' }).success).toBe(false);
+      const omitted = await runToolContract(risSearchLegislation, { ...base } as never);
+      const omittedParams = searchLegislation.mock.calls[0]![0];
+      searchLegislation.mockClear();
+      const result = await runToolContract(risSearchLegislation, { ...base, [field]: '' } as never);
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]![0]).toEqual(omittedParams);
+      expect(searchLegislation.mock.calls[0]![0]).not.toHaveProperty(key);
+      expect(result.structuredContent).toEqual(omitted.structuredContent);
+      expect(contentText(result)).toBe(contentText(omitted));
+    },
+  );
+
   it.each(
     TEXT_FILTERS.flatMap((row) =>
-      ['', '   ', '\t\n'].map((blank) => [row[0], blank, row[1]] as const),
+      ['   ', '\t\n', '\u00A0\u3000'].map((blank) => [row[0], blank, row[1]] as const),
     ),
   )('%s: %j is rejected over the wire before any RIS call', async (field, blank, base) => {
     const result = await runToolContract(risSearchLegislation, {
@@ -867,15 +884,63 @@ describe('risSearchLegislation — text filters: blank rejected, non-blank passe
     expect(searchLegislation).not.toHaveBeenCalled();
   });
 
-  it('rejects a blank municipality under a state scope instead of searching state law', async () => {
-    // municipality: "" used to fall back to consolidated state law (LrKons) — a silent
-    // re-route from municipal to state law, not an unfiltered municipal search.
+  it('reads municipality: "" under a state scope as omitted, searching consolidated state law (LrKons)', async () => {
+    const omitted = await runToolContract(risSearchLegislation, { scope: 'wien' });
+    const omittedParams = searchLegislation.mock.calls[0]![0];
+    searchLegislation.mockClear();
     const result = await runToolContract(risSearchLegislation, {
       municipality: '',
       scope: 'wien',
     });
-    expectArgumentRejection(result, ['municipality: ']);
+    expect(result.isError).not.toBe(true);
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]![0]).toEqual(omittedParams);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      application: 'LrKons',
+      state: 'wien',
+    });
+    expect(searchLegislation.mock.calls[0]![0]).not.toHaveProperty('municipality');
+    expect(result.structuredContent).toEqual(omitted.structuredContent);
+    expect(contentText(result)).toBe(contentText(omitted));
+
+    searchLegislation.mockClear();
+    const ws = await runToolContract(risSearchLegislation, {
+      municipality: '   ',
+      scope: 'wien',
+    });
+    expectArgumentRejection(ws, ['municipality: ', 'omit the field to leave it unfiltered']);
     expect(searchLegislation).not.toHaveBeenCalled();
+  });
+
+  it('combines "" with active filters, limit alias, folded state, and padded gazette_number', async () => {
+    const first = await runToolContract(risSearchLegislation, {
+      law_id: '10001597',
+      limit: 10,
+      query: '',
+      title: '',
+    } as never);
+    expect(first.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      application: 'BrKons',
+      lawId: '10001597',
+      pageSize: 10,
+    });
+    expect(searchLegislation.mock.calls[0]![0]).not.toHaveProperty('query');
+    expect(searchLegislation.mock.calls[0]![0]).not.toHaveProperty('title');
+
+    searchLegislation.mockClear();
+    const second = await runToolContract(risSearchLegislation, {
+      gazette_number: ' 72/2016 ',
+      municipality: '',
+      scope: 'Niederösterreich',
+    });
+    expect(second.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      application: 'LrKons',
+      gazetteNumber: '72/2016',
+      state: 'niederoesterreich',
+    });
+    expect(searchLegislation.mock.calls[0]![0]).not.toHaveProperty('municipality');
   });
 
   it('sends none of the text filters when every one is omitted', async () => {
@@ -1956,13 +2021,43 @@ describe('risSearchLegislation — gazette_number and gazette_organ filters (#12
   );
 
   it.each(['98', 'BGBl. I Nr. 98/2025', '98/25', '98/2025\n', ' 98/2025 ', '', '   '])(
-    'rejects invalid gazette_number %j at schema validation naming both accepted shapes',
+    'rejects invalid gazette_number %j at direct schema .safeParse naming both accepted shapes',
+    (bad) => {
+      const outcome = risSearchLegislation.input.safeParse({ gazette_number: bad });
+      expect(outcome.success).toBe(false);
+      expect(outcome.error?.issues[0]?.message).toContain('<number>/<YYYY>');
+      expect(outcome.error?.issues[0]?.message).toContain('6075-1');
+    },
+  );
+
+  it.each(['98', 'BGBl. I Nr. 98/2025', '98/25', '   ', '\t\n'])(
+    'rejects invalid or whitespace-only gazette_number %j over runToolContract',
     async (bad) => {
       const result = await runToolContract(risSearchLegislation, { gazette_number: bad } as never);
       expectArgumentRejection(result, ['gazette_number: ', '<number>/<YYYY>', '6075-1']);
       expect(searchLegislation).not.toHaveBeenCalled();
     },
   );
+
+  it.each(['98/2025\n', ' 98/2025 '])(
+    'trims padded gazette_number %j over runToolContract and forwards "98/2025" (#939)',
+    async (padded) => {
+      const result = await runToolContract(risSearchLegislation, { gazette_number: padded });
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+        application: 'BrKons',
+        gazetteNumber: '98/2025',
+      });
+    },
+  );
+
+  it('reads gazette_number: "" as omitted over runToolContract (#138)', async () => {
+    const result = await runToolContract(risSearchLegislation, { gazette_number: '' });
+    expect(result.isError).not.toBe(true);
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]![0]).not.toHaveProperty('gazetteNumber');
+  });
 
   it.each([
     [{ gazette_number: '98/2025', municipality: 'Graz', scope: 'steiermark' }, 'gazette_number'],

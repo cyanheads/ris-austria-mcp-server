@@ -1050,12 +1050,18 @@ describe('risSearchGazette — a sort_direction without sort_by (#140)', () => {
   });
 });
 
-describe('risSearchGazette — text filters: blank rejected, non-blank passed through (#39)', () => {
+describe('risSearchGazette — text filters: "" omitted, whitespace-only rejected (#39, #138)', () => {
   /** Every optional free-text input: [field, the scope it applies to, a value, builder key]. */
   const TEXT_FILTERS = [
     ['query', {}, ' Klimaschutz ', 'query'],
     ['title', {}, 'Klimaschutzgesetz', 'title'],
     ['number', {}, '171/2026', 'number'],
+    [
+      'systematic_number',
+      { scope: 'niederoesterreich', state_era: 'legacy' },
+      '0001/1-62',
+      'systematicNumber',
+    ],
     ['issuer', {}, 'BMF', 'issuer'],
     [
       'district_authority',
@@ -1080,25 +1086,62 @@ describe('risSearchGazette — text filters: blank rejected, non-blank passed th
     },
   );
 
+  it.each(TEXT_FILTERS)(
+    '%s: "" reads as omitted over runToolContract while direct .safeParse("") still rejects',
+    async (field, base, _value, key) => {
+      expect(risSearchGazette.input.safeParse({ ...base, [field]: '' }).success).toBe(false);
+      const omitted = await runToolContract(risSearchGazette, { ...base } as never);
+      const omittedParams = searchGazette.mock.calls[0]![0];
+      searchGazette.mockClear();
+      const result = await runToolContract(risSearchGazette, { ...base, [field]: '' } as never);
+      expect(result.isError).not.toBe(true);
+      expect(searchGazette).toHaveBeenCalledTimes(1);
+      expect(searchGazette.mock.calls[0]![0]).toEqual(omittedParams);
+      expect(searchGazette.mock.calls[0]![0]).not.toHaveProperty(key);
+      expect(result.structuredContent).toEqual(omitted.structuredContent);
+      expect(contentText(result)).toBe(contentText(omitted));
+    },
+  );
+
   it.each(
-    TEXT_FILTERS.flatMap((row) =>
-      ['', '   ', '\t\n'].map((blank) => [row[0], blank, row[1]] as const),
-    ),
+    TEXT_FILTERS.flatMap((row) => ['   ', '\t\n'].map((blank) => [row[0], blank, row[1]] as const)),
   )('%s: %j is rejected over the wire before any RIS call', async (field, blank, base) => {
     const result = await runToolContract(risSearchGazette, { ...base, [field]: blank } as never);
     expectArgumentRejection(result, [`${field}: `, 'omit the field to leave it unfiltered']);
     expect(searchGazette).not.toHaveBeenCalled();
   });
 
-  it('rejects a blank scope-conditional filter as blank rather than dropping it under the wrong scope', async () => {
-    // district_authority is district-only; a blank one under federal used to vanish and
-    // answer the whole federal gazette.
-    const result = await runToolContract(risSearchGazette, { district_authority: '' });
-    expectArgumentRejection(result, [
-      'district_authority: ',
-      'omit the field to leave it unfiltered',
-    ]);
+  it('reads a blank scope-conditional filter (district_authority: "") as omitted under federal, while rejecting whitespace-only', async () => {
+    const omitted = await runToolContract(risSearchGazette, {});
+    const omittedParams = searchGazette.mock.calls[0]![0];
+    searchGazette.mockClear();
+    const blank = await runToolContract(risSearchGazette, { district_authority: '' });
+    expect(blank.isError).not.toBe(true);
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]![0]).toEqual(omittedParams);
+    expect(blank.structuredContent).toEqual(omitted.structuredContent);
+
+    searchGazette.mockClear();
+    const ws = await runToolContract(risSearchGazette, { district_authority: '   ' });
+    expectArgumentRejection(ws, ['district_authority: ', 'omit the field to leave it unfiltered']);
     expect(searchGazette).not.toHaveBeenCalled();
+  });
+
+  it('combines "" with folded scope and an active title filter', async () => {
+    const result = await runToolContract(risSearchGazette, {
+      query: '',
+      scope: 'Tirol' as never,
+      state: '',
+      title: 'Landesgesetz',
+    } as never);
+    expect(result.isError).not.toBe(true);
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]![0]).toMatchObject({
+      application: 'LgblAuth',
+      state: 'tirol',
+      title: 'Landesgesetz',
+    });
+    expect(searchGazette.mock.calls[0]![0]).not.toHaveProperty('query');
   });
 
   it('sends none of the text filters when every one is omitted', async () => {

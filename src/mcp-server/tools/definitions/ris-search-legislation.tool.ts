@@ -370,12 +370,12 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT, or AND/OR/NOT with language: english (neither set works in the other language), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only ("Datenschutz*", never "*schutz"). Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT, or AND/OR/NOT with language: english (neither set works in the other language), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only ("Datenschutz*", never "*schutz"). Syntax: ris_list_reference topic search_syntax. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — matches title, short title, and official abbreviation ("ABGB", "DSG"). Phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Title search (Titel) — matches title, short title, and official abbreviation ("ABGB", "DSG"). Phrase field: * allowed leading or trailing with ≥2 characters beside it. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     scope: foldStateNames(z.enum(SCOPE_VALUES).default('federal'), {
       definition: 'ris_search_legislation',
@@ -386,7 +386,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     municipality: filterText
       .optional()
       .describe(
-        'Municipality name for municipal law (e.g. "Graz" — RIS’s spelling, not "Stadt Graz"). Requires a state scope and supports query, title, in_force_as_of, and include_all_versions. Coverage is selected norms in 7 Bundesländer (no Burgenland/Tirol). Omit to search consolidated law; a blank value is rejected.',
+        'Municipality name for municipal law (e.g. "Graz" — RIS’s spelling, not "Stadt Graz"). Requires a state scope and supports query, title, in_force_as_of, and include_all_versions. Coverage is selected norms in 7 Bundesländer (no Burgenland/Tirol). Omit to search consolidated law ("" reads as omitted; whitespace-only values are rejected).',
       ),
     language: z
       .enum(['german', 'english'])
@@ -426,12 +426,12 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     section_from: filterText
       .optional()
       .describe(
-        'Start of a § / Artikel / Anlage number range, bare digits with optional letter or uppercase Roman numeral ("6", "1a", "IV"). Leading §/Paragraph/Art./Artikel/Anl./Anlage prefixes are stripped with a notice (and infer section_type when unset) unless RIS_FOLD_INPUT_SPELLINGS=false. Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
+        'Start of a § / Artikel / Anlage number range, bare digits with optional letter or uppercase Roman numeral ("6", "1a", "IV"). Leading §/Paragraph/Art./Artikel/Anl./Anlage prefixes are stripped with a notice (and infer section_type when unset) unless RIS_FOLD_INPUT_SPELLINGS=false. Federal/state consolidated law only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     section_to: filterText
       .optional()
       .describe(
-        'End of the section range. Reversed decimal ranges (including single-letter suffixes) return an empty page with the swapped bounds without querying RIS. Equal to section_from for a single section; accepts the same leading prefixes as section_from. Omit to leave unfiltered; a blank value is rejected.',
+        'End of the section range. Reversed decimal ranges (including single-letter suffixes) return an empty page with the swapped bounds without querying RIS. Equal to section_from for a single section; accepts the same leading prefixes as section_from. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     section_type: z
       .enum(['Alle', 'Artikel', 'Paragraph', 'Anlage'])
@@ -442,7 +442,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     law_id: filterText
       .optional()
       .describe(
-        'Law-level grouping key (Gesetzesnummer, e.g. 10001597 = DSG) — exact match; returns every section of that law. Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
+        'Law-level grouping key (Gesetzesnummer, e.g. 10001597 = DSG) — exact match; returns every section of that law. Federal/state consolidated law only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     gazette_number: z
       .string()
@@ -457,12 +457,12 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     gazette_organ: filterText
       .optional()
       .describe(
-        'Promulgation organ (Kundmachungsorgan), usable alone or with gazette_number — matches original or latest-change gazette within in_force_as_of (today by default). Organ spelling varies across states (e.g. "BGBl. I Nr.", "BGBl. II Nr.", "LGBl. Nr.", "LGBl Nr", "LGBl.", "LGBlNÖ Nr."). Phrase field (* allowed leading or trailing with ≥2 characters). Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
+        'Promulgation organ (Kundmachungsorgan), usable alone or with gazette_number — matches original or latest-change gazette within in_force_as_of (today by default). Organ spelling varies across states (e.g. "BGBl. I Nr.", "BGBl. II Nr.", "LGBl. Nr.", "LGBl Nr", "LGBl.", "LGBlNÖ Nr."). Phrase field (* allowed leading or trailing with ≥2 characters). Federal/state consolidated law only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     index: filterText
       .optional()
       .describe(
-        'Systematik classification filter (e.g. "10/10 Datenschutz"). Federal/state consolidated law only. Omit to leave unfiltered; a blank value is rejected.',
+        'Systematik classification filter (e.g. "10/10 Datenschutz"). Federal/state consolidated law only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     changed_since: z
       .enum(CHANGED_SINCE_CODES)

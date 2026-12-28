@@ -397,7 +397,7 @@ export const risListReference = tool('ris_list_reference', {
     value: filterText
       .optional()
       .describe(
-        'Return only the entries this names, e.g. "BrKons", "BMJ", "ÖGK". It has to equal an entry’s value, its label, or a detail — one member where a detail lists several — ignoring case and surrounding whitespace; a part of one does not match. Every match is returned. Omit for the whole table; a blank value is rejected.',
+        'Return only the entries this names, e.g. "BrKons", "BMJ", "ÖGK". It has to equal an entry’s value, its label, or a detail — one member where a detail lists several — ignoring case and surrounding whitespace; a part of one does not match. Every match is returned. Omit for the whole table ("" reads as omitted; whitespace-only values are rejected).',
       ),
   }),
   output: z.object({

@@ -106,9 +106,10 @@ export const isoDateString = z
 /**
  * A free-text search filter, validated client-side: a supplied value must carry a
  * non-whitespace character. RIS reads an empty filter as no filter and ignores some
- * whitespace-only ones, so a blank would answer the unfiltered query the caller meant to
- * narrow; omitting the field is the one way to leave a filter unset. The pattern reaches the
- * advertised JSON Schema, so a schema-validating client rejects a blank before the call.
+ * whitespace-only ones, so the schema rejects both `""` and whitespace-only strings and
+ * advertises `/\S/u` in JSON Schema. On these `readOnlyHint: true` tools, mcp-ts-core's
+ * `blank_as_absent` repair turns an optional `""` into `undefined` (omitted) for form-based
+ * MCP clients, while whitespace-only values remain rejected with the message below.
  */
 export const filterText = z
   .string()
@@ -568,14 +569,12 @@ interface SearchFailureContext<R extends string = SearchFailureReason> {
   readonly fail: TypedFail<R>;
 }
 
-/** The wait a throttle imposes on an optional read, including RIS's own delay when supplied. */
+/** The wait a throttle imposes on an optional read, including RIS's own delay in whole seconds when supplied. */
 export function throttleAdvice(error: McpError): string {
   const wait = error.data?.retryAfter;
-  const delay =
-    typeof wait === 'string' &&
-    (/^\d+$/u.test(wait) || /^\w{3}, \d{2} \w{3} \d{4} \d\d:\d\d:\d\d GMT$/u.test(wait));
+  const delay = typeof wait === 'number' && Number.isSafeInteger(wait) && wait >= 0;
   return delay
-    ? `Honor Retry-After (${wait}) before retrying with fewer concurrent requests.`
+    ? `Honor Retry-After (${wait} s) before retrying with fewer concurrent requests.`
     : 'Wait before retrying with fewer concurrent requests.';
 }
 

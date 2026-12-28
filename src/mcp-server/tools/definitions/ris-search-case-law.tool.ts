@@ -458,22 +458,22 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search over decisions (Suchworte). Boolean UND/ODER/NICHT (AND/OR/NOT are not operators here), quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice), trailing-only * wildcard. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Full-text search over decisions (Suchworte). Boolean UND/ODER/NICHT (AND/OR/NOT are not operators here), quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice), trailing-only * wildcard. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     norm: filterText
       .optional()
       .describe(
-        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32", "GewO 1994 §129", matching the format returned in norms_cited; token order and periods do not matter. An article in any spelling ("DSGVO Art6", "Art. 6 DSGVO", "Artikel 6 MRK") is searched under all three RIS indexes (Art6, Art 6, Artikel 6), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Combine terms with UND/ODER/NICHT (AND and OR match as words here). VwGH decisions awaiting evaluation lack cited norms. The first page reports court-wide pending coverage for recent windows. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32", "GewO 1994 §129", matching the format returned in norms_cited; token order and periods do not matter. An article in any spelling ("DSGVO Art6", "Art. 6 DSGVO", "Artikel 6 MRK") is searched under all three RIS indexes (Art6, Art 6, Artikel 6), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Combine terms with UND/ODER/NICHT (AND and OR match as words here). VwGH decisions awaiting evaluation lack cited norms. The first page reports court-wide pending coverage for recent windows. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     index: filterText
       .optional()
       .describe(
-        'Subject index (Index), only on vfgh, vwgh, uvs and normenliste. Copy a phrase from indexes. Labels vary by court: "10/10 Datenschutz" on vwgh, "10/10 Grundrechte, Datenschutz, Auskunftspflicht" on vfgh. "10/10" or "Datenschutz" works on both. Decisions awaiting classification may be missing. Omit to leave unfiltered; a blank value is rejected.',
+        'Subject index (Index), only on vfgh, vwgh, uvs and normenliste. Copy a phrase from indexes. Labels vary by court: "10/10 Datenschutz" on vwgh, "10/10 Grundrechte, Datenschutz, Auskunftspflicht" on vfgh. "10/10" or "Datenschutz" works on both. Decisions awaiting classification may be missing. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     case_number: filterText
       .optional()
       .describe(
-        'Exact Geschäftszahl — returns that decision’s documents. With spelling folds enabled, a leading GZ, GZ: or GZ. label is dropped and the notice names the number searched. Formats differ per court (examples: ris_list_reference topic courts). Not available for normenliste. Omit to leave unfiltered; a blank value is rejected.',
+        'Exact Geschäftszahl — returns that decision’s documents. With spelling folds enabled, a leading GZ, GZ: or GZ. label is dropped and the notice names the number searched. Formats differ per court (examples: ris_list_reference topic courts). Not available for normenliste. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     decision_type: z
       .enum(['headnote', 'full_text', 'all'])
@@ -488,22 +488,22 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     decision_kind: filterText
       .optional()
       .describe(
-        'Decision kind (Entscheidungsart) — per-court value sets, validated locally: ris_list_reference topic decision_kinds. No such parameter exists for normenliste, dok, pvak, umse, bks, or upts. On justiz, RIS tags decision texts only, mostly those decided from 2023 on, and no headnotes — reach an untagged decision with query or norm. Omit to leave unfiltered; a blank value is rejected.',
+        'Decision kind (Entscheidungsart) — per-court value sets, validated locally: ris_list_reference topic decision_kinds. No such parameter exists for normenliste, dok, pvak, umse, bks, or upts. On justiz, RIS tags decision texts only, mostly those decided from 2023 on, and no headnotes — reach an untagged decision with query or norm. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     collection_number: filterText
       .optional()
       .describe(
-        'Official collection number (Sammlungsnummer). vfgh, vwgh, and uvs only, and the accepted form differs: vfgh and uvs store the bare number and match it dotted or undotted ("19632", "19.632"), while vwgh stores the full labelled undotted cite — pass "VwSlg 18000 A/2010", or the space-anchored prefix "VwSlg 18000 *" when the part letter or year is unknown. A bare or dotted number matches nothing under vwgh. Some older vwgh rows are stored in other shapes the prefix misses ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"): a wildcard on both sides, "*1485*", reaches them, with decided_from/decided_to spanning the decision year so it does not match every number holding those digits. Omit to leave unfiltered; a blank value is rejected.',
+        'Official collection number (Sammlungsnummer). vfgh, vwgh, and uvs only, and the accepted form differs: vfgh and uvs store the bare number and match it dotted or undotted ("19632", "19.632"), while vwgh stores the full labelled undotted cite — pass "VwSlg 18000 A/2010", or the space-anchored prefix "VwSlg 18000 *" when the part letter or year is unknown. A bare or dotted number matches nothing under vwgh. Some older vwgh rows are stored in other shapes the prefix misses ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"): a wildcard on both sides, "*1485*", reaches them, with decided_from/decided_to spanning the decision year so it does not match every number holding those digits. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     issuing_body: filterText
       .optional()
       .describe(
-        'Deciding body (EntscheidendeBehoerde) — dsk, dok, pvak, and verg only. dsk: Datenschutzbehoerde (2014+), Datenschutzkommission (up to 2013), or ParlamentarischesDatenschutzkomitee (2025+); pvak: Personalvertretungsaufsichtsbehoerde (2014+) or PersonalvertretungsAufsichtskommission (up to 2013) — dsk and pvak take only these values, in any letter case. dok and verg take the body name as free text: ris_list_reference topic issuing_bodies. Omit to leave unfiltered; a blank value is rejected.',
+        'Deciding body (EntscheidendeBehoerde) — dsk, dok, pvak, and verg only. dsk: Datenschutzbehoerde (2014+), Datenschutzkommission (up to 2013), or ParlamentarischesDatenschutzkomitee (2025+); pvak: Personalvertretungsaufsichtsbehoerde (2014+) or PersonalvertretungsAufsichtskommission (up to 2013) — dsk and pvak take only these values, in any letter case. dok and verg take the body name as free text: ris_list_reference topic issuing_bodies. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     court_name: filterText
       .optional()
       .describe(
-        'Filter within the ordinary courts (justiz only) — "OGH", "OLG Wien", "LG Linz". Omit to leave unfiltered; a blank value is rejected.',
+        'Filter within the ordinary courts (justiz only) — "OGH", "OLG Wien", "LG Linz". Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     legal_area: z
       .enum(['civil', 'criminal'])
@@ -514,7 +514,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     subject_area: filterText
       .optional()
       .describe(
-        'Subject-area taxonomy filter (Fachgebiet, justiz only) — 39 exact German values like "Datenschutzrecht", validated locally: ris_list_reference topic justiz_subject_areas. RIS tags decision texts only, mostly those decided from 2023 on, and no headnotes — reach an untagged decision with query or norm. A tagged record lists its values in subject_areas. Omit to leave unfiltered; a blank value is rejected.',
+        'Subject-area taxonomy filter (Fachgebiet, justiz only) — 39 exact German values like "Datenschutzrecht", validated locally: ris_list_reference topic justiz_subject_areas. RIS tags decision texts only, mostly those decided from 2023 on, and no headnotes — reach an untagged decision with query or norm. A tagged record lists its values in subject_areas. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     state: foldStateNames(z.enum(STATE_CODES).optional(), {
       definition: 'ris_search_case_law',
@@ -525,7 +525,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     party: filterText
       .optional()
       .describe(
-        'Political party the decision concerns (upts only). Documented values: ÖVP, SPÖ, FPÖ, KPÖ, BZÖ, Team Stronach — the filter is full-text, and further party names appear in live data (e.g. "Wandel"). Omit to leave unfiltered; a blank value is rejected.',
+        'Political party the decision concerns (upts only). Documented values: ÖVP, SPÖ, FPÖ, KPÖ, BZÖ, Team Stronach — the filter is full-text, and further party names appear in live data (e.g. "Wandel"). Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     commission: z
       .enum(['federal', 'general'])
@@ -551,7 +551,7 @@ export const risSearchCaseLaw = tool('ris_search_case_law', {
     subject_law: filterText
       .optional()
       .describe(
-        'Media statute the case concerns (Bereich, bks only) — e.g. "ORF-Gesetz", "Privatradiogesetz". Omit to leave unfiltered; a blank value is rejected.',
+        'Media statute the case concerns (Bereich, bks only) — e.g. "ORF-Gesetz", "Privatradiogesetz". Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     changed_since: z
       .enum(CHANGED_SINCE_CODES)

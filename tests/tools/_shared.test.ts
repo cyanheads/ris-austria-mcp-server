@@ -28,7 +28,7 @@ import {
   validationError,
 } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { risDocumentResource } from '@/mcp-server/resources/definitions/ris-document.resource.js';
 import {
@@ -43,6 +43,7 @@ import {
   reversedWindowNotice,
   rewriteNormArticles,
   servePageSize,
+  throttleAdvice,
   umlautSpelling,
   unusedSortDirectionNotice,
 } from '@/mcp-server/tools/definitions/_shared.js';
@@ -62,7 +63,7 @@ import {
   RIS_STATES,
 } from '@/services/ris/reference/index.js';
 
-import { expectArgumentRejection, readCommonMark } from './_wire.js';
+import { contentText, expectArgumentRejection, readCommonMark } from './_wire.js';
 
 /** A real date, an impossible one, and the base input each tool needs to reach its date field. */
 const VALID = '2026-07-26';
@@ -251,6 +252,7 @@ interface SchemaNode {
   readonly items?: SchemaNode;
   readonly pattern?: string;
   readonly properties?: Readonly<Record<string, SchemaNode>>;
+  readonly required?: readonly string[];
   readonly type?: unknown;
 }
 
@@ -1049,6 +1051,25 @@ describe('foldStateName', () => {
     expect(foldStateName(sent, SCOPE)).toBe(sent);
   });
 
+  it('folds padded multi-space English names like "  Lower   Austria  "', () => {
+    expect(foldStateName('  Lower   Austria  ', SCOPE)).toBe('niederoesterreich');
+  });
+
+  it.each([
+    ['an input over the length bound', 'a'.repeat(65)],
+    ['a padded input over the length bound', `  ${'a'.repeat(65)}  `],
+    ['stacked diacritics', 'a\u0301\u0301'],
+    ['a state-shaped string with stacked diacritics', 'Niedero\u0308\u0301sterreich'],
+  ])('returns %s unchanged without calling normalize()', (_label, sent) => {
+    const normalize = vi.spyOn(String.prototype, 'normalize');
+    try {
+      expect(foldStateName(sent, SCOPE)).toBe(sent);
+      expect(normalize).not.toHaveBeenCalled();
+    } finally {
+      normalize.mockRestore();
+    }
+  });
+
   it.each([3, null, undefined, true, ['wien'], { state: 'wien' }])(
     'returns the non-string %j untouched',
     (sent) => {
@@ -1058,7 +1079,7 @@ describe('foldStateName', () => {
 });
 
 // Each fold runs over a caller-sized string before the enum sees it.
-describe('foldStateName and foldCodeCase — time on adversarial input', () => {
+describe('foldStateName and foldCodeCase — linear time on long inputs', () => {
   /** Bound on one call at 320,000 characters; linear work there takes about a millisecond. */
   const BOUND_MS = 50;
   const SCOPE = new Set(['federal', ...STATE_CODES]);
@@ -1074,16 +1095,20 @@ describe('foldStateName and foldCodeCase — time on adversarial input', () => {
       (size) => `${' '.repeat(size / 2)}Wien${' '.repeat(size / 2)}`,
     ],
     ['alternating letters and spaces', (size) => 'a '.repeat(size / 2)],
-    ['decomposed umlauts (o + U+0308)', (size) => 'ö'.repeat(size / 2)],
+    ['repeated decomposed umlauts', (size) => 'o\u0308'.repeat(size / 2)],
+    ['repeated diacritic shape A', (size) => `a${'\u0301'.repeat(size)}`],
+    ['repeated diacritic shape B', (size) => `a${'\u0301\u0323'.repeat(size / 2)}`],
+    ['line breaks throughout', (size) => '  \r\n'.repeat(size / 4)],
+    ['long non-ASCII line ending in a break', (size) => `${'a\u0301'.repeat(size / 2)}\ny`],
   ])('stays linear on %s', { timeout: 0 }, (_shape, make) => {
-    const times: number[] = [];
+    const small = make(SIZES[0]!);
     for (const size of SIZES) {
       const input = make(size);
+      const base = cpuMs(() => foldStateName(small, SCOPE));
       const ms = cpuMs(() => foldStateName(input, SCOPE));
       expect(ms, `${size} characters`).toBeLessThan(BOUND_MS);
-      times.push(ms);
+      expect(ms / base, `${size} characters`).toBeLessThan(256);
     }
-    expect((times.at(-1) ?? 0) / (times[0] ?? 1)).toBeLessThan(256);
   });
 
   it.each<[string, (size: number) => string]>([
@@ -1122,6 +1147,33 @@ function wireSchema(input: z.ZodType): unknown {
   )['~standard'].jsonSchema.input({ target: 'draft-2020-12' });
 }
 
+const OK_OUTPUT = z.object({ ok: z.boolean() });
+
+/** Run `definition` through `runToolContract` with a spy handler that returns the parsed input. */
+async function captureContractInput(
+  definition: {
+    readonly input: z.ZodObject;
+    readonly name: string;
+  },
+  args: Record<string, unknown>,
+) {
+  let received: Record<string, unknown> | undefined;
+  const result = await runToolContract(
+    {
+      ...definition,
+      enrichment: undefined,
+      format: () => [{ type: 'text' as const, text: 'ok' }],
+      handler: (parsed: Record<string, unknown>) => {
+        received = parsed;
+        return { ok: true };
+      },
+      output: OK_OUTPUT,
+    } as never,
+    args as never,
+  );
+  return { parsed: received, result };
+}
+
 describe('state parameters — German and English names fold to the code (#58)', () => {
   it('covers every parameter whose enum lists the nine state codes, on every tool', () => {
     expect(ALL_TOOLS.flatMap(stateEnumParams).toSorted()).toEqual(
@@ -1158,9 +1210,9 @@ describe('state parameters — German and English names fold to the code (#58)',
 
     it.each<[unknown, string]>([
       ['Bayern', 'a state outside Austria'],
-      ['', 'an empty string'],
+      ['   ', 'whitespace-only'],
       [3, 'a number'],
-    ])('rejects %j as invalid_arguments, naming the field and its codes', async (sent) => {
+    ])('rejects %j (%s) as invalid_arguments, naming the field and its codes', async (sent) => {
       const result = await runToolContract(
         definition as never,
         { ...base, [field]: sent } as never,
@@ -1169,6 +1221,15 @@ describe('state parameters — German and English names fold to the code (#58)',
         `${field}: Invalid option`,
         values.map((value) => `"${value}"`).join('|'),
       ]);
+    });
+
+    it('rejects "" at direct schema .safeParse while reading "" as omitted over runToolContract (#138)', async () => {
+      expect(parse('').success).toBe(false);
+      const omitted = await captureContractInput(definition, { ...base });
+      const blank = await captureContractInput(definition, { ...base, [field]: '' });
+      expect(blank.result.isError).not.toBe(true);
+      expect(blank.parsed).toStrictEqual(omitted.parsed);
+      expect(blank.parsed?.[field]).toBe(entry.default);
     });
 
     it('advertises the same JSON Schema as the plain enum it wraps — only the key order moves', () => {
@@ -1371,7 +1432,7 @@ describe('court and application codes — any letter case folds to the code (#10
     it.each<[unknown, string]>([
       ['OGH', 'a court name that is not a code'],
       ['DSB', 'an authority abbreviation that is not a code'],
-      ['', 'an empty string'],
+      ['   ', 'whitespace-only'],
       [7, 'a number'],
     ])('rejects %j (%s) with the enum message naming the field and its codes', async (bad) => {
       const options = values.map((value) => `"${value}"`).join('|');
@@ -1385,6 +1446,29 @@ describe('court and application codes — any letter case folds to the code (#10
       }
       const result = await runToolContract(definition as never, { ...base, [field]: bad } as never);
       expectArgumentRejection(result, [`${field}: Invalid option`, options]);
+    });
+
+    it('rejects "" at direct .safeParse and applies blank_as_absent only when optional (#138)', async () => {
+      const options = values.map((value) => `"${value}"`).join('|');
+      const direct = parse('');
+      expect(direct.success).toBe(false);
+      expect(direct.error?.issues.map((issue) => issue.message)).toEqual([
+        `Invalid option: expected one of ${options}`,
+      ]);
+      if (definition.name === 'ris_document') return;
+      if (!entry.optional) {
+        const result = await runToolContract(
+          definition as never,
+          { ...base, [field]: '' } as never,
+        );
+        expectArgumentRejection(result, [`${field}: Invalid option`, options]);
+        return;
+      }
+      const omitted = await captureContractInput(definition, { ...base });
+      const blank = await captureContractInput(definition, { ...base, [field]: '' });
+      expect(blank.result.isError).not.toBe(true);
+      expect(blank.parsed).toStrictEqual(omitted.parsed);
+      expect(blank.parsed?.[field]).toBeUndefined();
     });
 
     it('advertises the same JSON Schema as the plain enum it wraps — only the key order moves', () => {
@@ -1552,5 +1636,200 @@ describe('failSearchError — local rejections recover by naming the field (#59)
     expect(local.data?.recovery).toEqual({
       hint: 'Change or drop state_era, as the message describes.',
     });
+  });
+});
+
+describe('throttleAdvice — numeric Retry-After whole seconds (#613)', () => {
+  it.each([
+    [0, 'Honor Retry-After (0 s) before retrying with fewer concurrent requests.'],
+    [120, 'Honor Retry-After (120 s) before retrying with fewer concurrent requests.'],
+    [
+      Number.MAX_SAFE_INTEGER,
+      `Honor Retry-After (${Number.MAX_SAFE_INTEGER} s) before retrying with fewer concurrent requests.`,
+    ],
+  ])('formats non-negative integer seconds %d', (retryAfter, expected) => {
+    const err = new McpError(JsonRpcErrorCode.RateLimited, 'throttled', { retryAfter });
+    expect(throttleAdvice(err)).toBe(expected);
+  });
+
+  it.each<[string, unknown]>([
+    ['negative integer', -1],
+    ['fractional number', 1.5],
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['-Infinity', Number.NEGATIVE_INFINITY],
+    ['unsafe integer', Number.MAX_SAFE_INTEGER + 1],
+    ['numeric string', '120'],
+    ['HTTP-date string', 'Thu, 07 Jan 2027 12:00:00 GMT'],
+    ['undefined', undefined],
+  ])('falls back to generic advice on %s (%j)', (_label, retryAfter) => {
+    const err = new McpError(
+      JsonRpcErrorCode.RateLimited,
+      'throttled',
+      retryAfter === undefined ? {} : { retryAfter },
+    );
+    expect(throttleAdvice(err)).toBe('Wait before retrying with fewer concurrent requests.');
+  });
+});
+
+describe('blank optional inputs — "" reads as omitted across all nine read-only tools (#138)', () => {
+  const TOOL_BASES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+    ris_get_document: {},
+    ris_list_reference: { topic: 'applications' },
+    ris_lookup_citation: { citation: '§ 6 DSG' },
+    ris_search_announcements: { collection: 'social_insurance' },
+    ris_search_case_law: { court: 'vfgh' },
+    ris_search_drafts: { stage: 'review_drafts' },
+    ris_search_gazette: {},
+    ris_search_legislation: {},
+    ris_track_changes: { application: 'BrKons' },
+  };
+
+  /** Every optional string, date, or enum property across ALL_TOOLS, derived from advertised JSON Schema. */
+  const OPTIONAL_STRING_INPUTS = ALL_TOOLS.flatMap((definition) => {
+    const schema = advertisedInput(definition);
+    const required = new Set(schema.required ?? []);
+    const shape = definition.input.shape as Record<string, z.ZodType>;
+    return Object.entries(schema.properties ?? {}).flatMap(([field, node]) => {
+      if (required.has(field)) return [];
+      const types = Array.isArray(node.type) ? node.type : [node.type];
+      if (!types.includes('string')) return [];
+      const zodField = shape[field]!;
+      return [
+        {
+          base: TOOL_BASES[definition.name]!,
+          constrained: !zodField.safeParse('').success && zodField.safeParse(undefined).success,
+          definition,
+          field,
+          isPreprocess: zodField instanceof z.ZodPipe,
+          label: `${definition.name}.${field}`,
+          node,
+        },
+      ];
+    });
+  });
+
+  const SCHEMA_CONSTRAINED_OPTIONALS = OPTIONAL_STRING_INPUTS.filter((entry) => entry.constrained);
+  const PLAIN_STRING_OPTIONALS = OPTIONAL_STRING_INPUTS.filter((entry) => !entry.constrained);
+
+  const REQUIRED_ENUM_INPUTS = ALL_TOOLS.flatMap((definition) => {
+    const schema = advertisedInput(definition);
+    const required = new Set(schema.required ?? []);
+    return Object.entries(schema.properties ?? {}).flatMap(([field, node]) => {
+      if (!required.has(field) || node.enum === undefined) return [];
+      return [
+        {
+          base: TOOL_BASES[definition.name]!,
+          definition,
+          field,
+          label: `${definition.name}.${field}`,
+        },
+      ];
+    });
+  });
+
+  const EXPECTED_OPTIONAL_PREPROCESS_INPUTS = [
+    'ris_get_document.application',
+    'ris_lookup_citation.court',
+    'ris_lookup_citation.state',
+    'ris_search_announcements.plan_state',
+    'ris_search_case_law.state',
+    'ris_search_gazette.scope',
+    'ris_search_gazette.state',
+    'ris_search_legislation.scope',
+  ];
+
+  const WHITESPACE_ONLY = ['   ', '\t\n', '\u00A0\u3000'] as const;
+
+  /** Expected substring in the rejection message for a whitespace-only value on `entry`. */
+  function whitespacePhrase(entry: (typeof SCHEMA_CONSTRAINED_OPTIONALS)[number]): string {
+    if (entry.node.enum !== undefined) return 'Invalid option';
+    if (entry.node.pattern === ISO_DATE_PATTERN) return 'ISO calendar date';
+    if (entry.label === 'ris_search_legislation.gazette_number') return '<number>/<YYYY>';
+    return 'omit the field to leave it unfiltered';
+  }
+
+  it('covers all nine tools and pins the 8 optional z.preprocess inputs and 2 plain-string optionals', () => {
+    expect(ALL_TOOLS.map((tool) => tool.name).toSorted()).toEqual(
+      Object.keys(TOOL_BASES).toSorted(),
+    );
+    expect(ALL_TOOLS).toHaveLength(9);
+    for (const tool of ALL_TOOLS) {
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+    }
+
+    const derivedPreprocess = SCHEMA_CONSTRAINED_OPTIONALS.filter((e) => e.isPreprocess)
+      .map((e) => e.label)
+      .toSorted();
+    expect(derivedPreprocess).toEqual(EXPECTED_OPTIONAL_PREPROCESS_INPUTS);
+    expect(PLAIN_STRING_OPTIONALS.map((e) => e.label).toSorted()).toEqual([
+      'ris_get_document.document_number',
+      'ris_get_document.document_url',
+    ]);
+    expect(SCHEMA_CONSTRAINED_OPTIONALS).toHaveLength(98);
+    expect(REQUIRED_ENUM_INPUTS.map((e) => e.label).toSorted()).toEqual([
+      'ris_list_reference.topic',
+      'ris_search_announcements.collection',
+      'ris_search_case_law.court',
+      'ris_search_drafts.stage',
+      'ris_track_changes.application',
+    ]);
+  });
+
+  it.each(SCHEMA_CONSTRAINED_OPTIONALS)(
+    '$label: "" reads as omitted over runToolContract while direct .safeParse("") still rejects',
+    async ({ base, definition, field }) => {
+      expect(definition.input.safeParse({ ...base, [field]: '' }).success).toBe(false);
+      const omitted = await captureContractInput(definition, { ...base });
+      const blank = await captureContractInput(definition, { ...base, [field]: '' });
+      expect(blank.result.isError).not.toBe(true);
+      expect(blank.parsed).toStrictEqual(omitted.parsed);
+    },
+  );
+
+  it.each(SCHEMA_CONSTRAINED_OPTIONALS)(
+    '$label: whitespace-only values stay rejected over runToolContract with their existing message',
+    async (entry) => {
+      const phrase = whitespacePhrase(entry);
+      for (const ws of WHITESPACE_ONLY) {
+        const { result } = await captureContractInput(entry.definition, {
+          ...entry.base,
+          [entry.field]: ws,
+        });
+        expectArgumentRejection(result, [`${entry.field}: `, phrase]);
+      }
+    },
+  );
+
+  it.each(ALL_TOOLS)(
+    '$name: sending "" for every schema-constrained optional string/date/enum field at once matches omitting them all',
+    async (definition) => {
+      const base = TOOL_BASES[definition.name]!;
+      const fields = SCHEMA_CONSTRAINED_OPTIONALS.filter((e) => e.definition === definition);
+      const allBlank = Object.fromEntries(fields.map((e) => [e.field, '']));
+      const omitted = await captureContractInput(definition, { ...base });
+      const blank = await captureContractInput(definition, { ...base, ...allBlank });
+      expect(blank.result.isError).not.toBe(true);
+      expect(blank.parsed).toStrictEqual(omitted.parsed);
+    },
+  );
+
+  it.each(REQUIRED_ENUM_INPUTS)(
+    '$label (required enum): "" stays rejected with -32602',
+    async ({ base, definition, field }) => {
+      const { result } = await captureContractInput(definition, { ...base, [field]: '' });
+      expectArgumentRejection(result, [`${field}: Invalid option`]);
+    },
+  );
+
+  it('ris_lookup_citation with citation: "" keeps returning found: false on both surfaces', async () => {
+    const result = await runToolContract(risLookupCitation, { citation: '' });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      found: false,
+      kind: 'unknown',
+      guidance: expect.stringContaining("Could not classify ''"),
+    });
+    expect(readCommonMark(contentText(result))).toContain("Could not classify ''");
   });
 });

@@ -308,17 +308,17 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     query: filterText
       .optional()
       .describe(
-        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. Valid for all collections. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Full-text search (Suchworte). Boolean operators UND/ODER/NICHT (AND/OR/NOT are not operators here), parentheses, quoted phrases (paired typographic quotes such as „…“ and «…» in full text are searched as straight double quotes with a notice); wildcard * is trailing-only. Valid for all collections. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     title: filterText
       .optional()
       .describe(
-        'Title search (Titel) — phrase field. Valid for all collections except council_minutes. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Title search (Titel) — phrase field. Valid for all collections except council_minutes. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     number: filterText
       .optional()
       .describe(
-        'Serial number (Avsvnummer / Avnnummer / Spgnummer) — social_insurance, veterinary, health_structure_plans. Omit to leave unfiltered; a blank value is rejected.',
+        'Serial number (Avsvnummer / Avnnummer / Spgnummer) — social_insurance, veterinary, health_structure_plans. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     published_from: isoDateString
       .optional()
@@ -346,27 +346,27 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     issuer: filterText
       .optional()
       .describe(
-        'Issuing body — social_insurance (Urheber: a carrier abbreviation such as ÖGK, DVSV, SVS, BVAEB, AUVA, or PVA is expanded to its full designation; a full designation or a "<ABBR> Gesamtvertrag" series is sent as written), ministerial_decrees (Bundesministerium) or council_minutes (Einbringer) — a ministry abbreviation such as "BMF" is expanded, a full designation is sent as written. Values: ris_list_reference topic issuing_bodies or ministries. Omit to leave unfiltered; a blank value is rejected.',
+        'Issuing body — social_insurance (Urheber: a carrier abbreviation such as ÖGK, DVSV, SVS, BVAEB, AUVA, or PVA is expanded to its full designation; a full designation or a "<ABBR> Gesamtvertrag" series is sent as written), ministerial_decrees (Bundesministerium) or council_minutes (Einbringer) — a ministry abbreviation such as "BMF" is expanded, a full designation is sent as written. Values: ris_list_reference topic issuing_bodies or ministries. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     norm: filterText
       .optional()
       .describe(
-        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32" style. veterinary and ministerial_decrees only ("decrees citing the DSG"). An article in any spelling ("B-VG Art57", "Art. 57 B-VG") is searched under all three RIS indexes (Art57, Art 57, Artikel 57), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Omit to leave unfiltered; a blank value is rejected. Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
+        'Cited-provision filter (Norm) — "DSG §1", "DSGVO Art32" style. veterinary and ministerial_decrees only ("decrees citing the DSG"). An article in any spelling ("B-VG Art57", "Art. 57 B-VG") is searched under all three RIS indexes (Art57, Art 57, Artikel 57), joined by ODER, and the notice names that expression; a value carrying ( ) or " is sent as written. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected). Write umlauts as ä, ö or ü. RIS ignores letter case and treats ss and ß alike.',
       ),
     case_number: filterText
       .optional()
       .describe(
-        'Business reference number (Geschäftszahl) — veterinary and ministerial_decrees only. Omit to leave unfiltered; a blank value is rejected.',
+        'Business reference number (Geschäftszahl) — veterinary and ministerial_decrees only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     type: filterText
       .optional()
       .describe(
-        'Document type (Typ) — trade_exam_rules (Befaehigungspruefungsordnung | Meisterpruefungsordnung | HoehereBerufsqualifikation | Fachdiplom | HoeheresFachdiplom), court_rules (Geschaeftsordnung | Geschaeftsverteilung), veterinary (Kundmachungen | VeroeffentlichungenAufGrundVEVO | SonstigeVeroeffentlichungen). Only these values, in any letter case. Omit to leave unfiltered; a blank value is rejected.',
+        'Document type (Typ) — trade_exam_rules (Befaehigungspruefungsordnung | Meisterpruefungsordnung | HoehereBerufsqualifikation | Fachdiplom | HoeheresFachdiplom), court_rules (Geschaeftsordnung | Geschaeftsverteilung), veterinary (Kundmachungen | VeroeffentlichungenAufGrundVEVO | SonstigeVeroeffentlichungen). Only these values, in any letter case. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     department: filterText
       .optional()
       .describe(
-        'Ministry department (Abteilung) — ministerial_decrees only. Omit to leave unfiltered; a blank value is rejected.',
+        'Ministry department (Abteilung) — ministerial_decrees only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     plan_type: z
       .enum(['all', 'expert_opinion', 'regulation'])
@@ -383,12 +383,12 @@ export const risSearchAnnouncements = tool('ris_search_announcements', {
     session_number: filterText
       .optional()
       .describe(
-        'Council session number (Sitzungsnummer) — council_minutes only. Omit to leave unfiltered; a blank value is rejected.',
+        'Council session number (Sitzungsnummer) — council_minutes only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     legislature: filterText
       .optional()
       .describe(
-        'Legislative period (Gesetzgebungsperiode, e.g. "XXVII") — council_minutes only. Omit to leave unfiltered; a blank value is rejected.',
+        'Legislative period (Gesetzgebungsperiode, e.g. "XXVII") — council_minutes only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     changed_since: z
       .enum(CHANGED_SINCE_CODES)

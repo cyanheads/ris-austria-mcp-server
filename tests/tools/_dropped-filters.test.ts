@@ -281,9 +281,9 @@ describe('rejectDroppedFilters — a check RIS did not answer (#137)', () => {
   it.each([
     [JsonRpcErrorCode.Forbidden, 'RIS refused access'],
     [JsonRpcErrorCode.NotFound, 'RIS_API_BASE_URL'],
-    [JsonRpcErrorCode.RateLimited, 'Honor Retry-After (120)'],
+    [JsonRpcErrorCode.RateLimited, 'Honor Retry-After (120 s)'],
   ] as const)('does not recommend repeating a refused filter check (%i)', async (code, hint) => {
-    search.mockRejectedValue(new McpError(code, 'Refused', { retryAfter: '120' }));
+    search.mockRejectedValue(new McpError(code, 'Refused', { retryAfter: 120 }));
     const notice = await check({ query: '%', caseNumber: '!!!' });
     expect(notice).toContain('RIS may have dropped query and case_number');
     expect(notice).toContain(hint);
