@@ -6147,8 +6147,8 @@ describe('risLookupCitation — a case number with its sheet number is searched 
     ],
     [
       'has a wait time',
-      () => new McpError(JsonRpcErrorCode.RateLimited, 'Throttled', { retryAfter: '120' }),
-      'RIS was limiting requests. Honor Retry-After (120) before retrying with fewer concurrent requests.',
+      () => new McpError(JsonRpcErrorCode.RateLimited, 'Throttled', { retryAfter: 120 }),
+      'RIS was limiting requests. Honor Retry-After (120 s) before retrying with fewer concurrent requests.',
     ],
     [
       'cannot reach the endpoint',
@@ -12914,5 +12914,669 @@ describe('risLookupCitation — content[] reads back RIS and caller text verbati
     expect(readCommonMark(contentText(result))).toBe(
       `⟨strong⟩found⟨/strong⟩: false\n⟨strong⟩kind⟨/strong⟩: ${kind}\n\n${guidance}`,
     );
+  });
+});
+
+describe('risLookupCitation — characterization before #175 (ordinal-led laws, keyword-led laws, abbreviation-first)', () => {
+  it.each<[string, string, string | undefined, ('Paragraph' | 'Artikel') | undefined]>([
+    ['1. COVID-19-JuBG', '1. COVID-19-JuBG', undefined, undefined],
+    ['1. COVID-19-JuBG §1', '1. COVID-19-JuBG', '1', 'Paragraph'],
+    ['§ 1 1. COVID-19-JuBG', '1. COVID-19-JuBG', '1', 'Paragraph'],
+    ['2. ErwSchG', '2. ErwSchG', undefined, undefined],
+    ['§ 1 2. ErwSchG', '2. ErwSchG', '1', 'Paragraph'],
+    ['§ 254 ABGB idF 2. ErwSchG', 'ABGB', '254', 'Paragraph'],
+    ['§ 2 1. Mai-Gesetz', '1. Mai-Gesetz', '2', 'Paragraph'],
+    ['Art 4 7. ZPMRK', '7. ZPMRK', '4', 'Artikel'],
+    [
+      '§ 1 2. Waffengesetz-Durchführungsverordnung',
+      '2. Waffengesetz-Durchführungsverordnung',
+      '1',
+      'Paragraph',
+    ],
+    ['§ 1 Erstes Rückstellungsgesetz', 'Erstes Rückstellungsgesetz', '1', 'Paragraph'],
+    [
+      '§ 1 Erstes Bundesrechtsbereinigungsgesetz',
+      'Erstes Bundesrechtsbereinigungsgesetz',
+      '1',
+      'Paragraph',
+    ],
+    ['§ 1 Zweites COVID-19-Gesetz', 'Zweites COVID-19-Gesetz', '1', 'Paragraph'],
+    ['§ 1 Drittes Rückstellungsgesetz', 'Drittes Rückstellungsgesetz', '1', 'Paragraph'],
+    ['§ 1 Erste-Hilfe-Verordnung', 'Erste-Hilfe-Verordnung', '1', 'Paragraph'],
+    ['§ 1 Zweite Tierhaltungsverordnung', 'Zweite Tierhaltungsverordnung', '1', 'Paragraph'],
+    ['§ 3 LitG', 'LitG', '3', 'Paragraph'],
+    ['§ 1 ZPO', 'ZPO', '1', 'Paragraph'],
+    ['§ 1 ZVG', 'ZVG', '1', 'Paragraph'],
+    ['§ 2 Z-Gesetz', 'Z-Gesetz', '2', 'Paragraph'],
+    [
+      '§ 30 Satzung der Sbg Gebietskrankenkasse',
+      'Satzung der Sbg Gebietskrankenkasse',
+      '30',
+      'Paragraph',
+    ],
+    ['§ 1 Fallschirmverordnung', 'Fallschirmverordnung', '1', 'Paragraph'],
+    ['§ 1 Alternativfinanzierungsgesetz', 'Alternativfinanzierungsgesetz', '1', 'Paragraph'],
+    ['§ 1 AltFG', 'AltFG', '1', 'Paragraph'],
+    ['§ 1 HS-QSG', 'HS-QSG', '1', 'Paragraph'],
+    ['§ 1 TSG', 'TSG', '1', 'Paragraph'],
+    ['SMG §28a Abs1 fünfter Fall', 'SMG', '28a', 'Paragraph'],
+    ['PartG §2 Z5b', 'PartG', '2', 'Paragraph'],
+    ['EStG 1988 §3 Abs1 Z14a', 'EStG 1988', '3', 'Paragraph'],
+  ])('preserves %s as title "%s" (section %s)', async (citation, title, section, sectionType) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const result = await runToolContract(risLookupCitation, {
+      citation,
+      in_force_as_of: '2026-12-22',
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title,
+      ...(section !== undefined && { sectionFrom: section, sectionTo: section, sectionType }),
+    });
+    expect(result.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each<[string, string, string, string]>([
+    ['§ 2 Z 5a und 5b PartG', 'PartG', '2', 'Z 5a und 5b'],
+    ['§ 3 Abs 1 Z 14a-14c EStG 1988', 'EStG 1988', '3', 'Abs 1 Z 14a-14c'],
+  ])(
+    'keeps existing lettered-Z list behavior for %s',
+    async (citation, title, section, omitted) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: '2026-12-22',
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(omitted),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+});
+
+describe('risLookupCitation — lettered Z/Abs, ordinal/noun sub-provisions, Lit* narrowing, bare SectionOnly, EU offline, and . -chains (#175)', () => {
+  const AS_OF = '2026-12-22';
+
+  it.each<[string, string, string, string, string, 'Paragraph' | 'Artikel', string]>([
+    [
+      '§ 2 Z 5b PartG',
+      '§ 2 PartG',
+      'search-brkons-partg-section-2.json',
+      'NOR40279744',
+      'PartG',
+      'Paragraph',
+      '2',
+    ],
+    [
+      '§ 3 Abs 1 Z 14a EStG 1988',
+      '§ 3 EStG 1988',
+      'search-brkons-estg-section-3.json',
+      'NOR40275479',
+      'EStG 1988',
+      'Paragraph',
+      '3',
+    ],
+    [
+      '§ 28a Abs 1 fünfter Fall SMG',
+      '§ 28a Abs 1 SMG',
+      'search-brkons-smg-section-28a.json',
+      'NOR40093185',
+      'SMG',
+      'Paragraph',
+      '28a',
+    ],
+    [
+      'Art 140 Abs 7 zweiter Satz B-VG',
+      'Art 140 B-VG',
+      'search-brkons-bvg-article-140.json',
+      'NOR40152548',
+      'B-VG',
+      'Artikel',
+      '140',
+    ],
+  ])(
+    'resolves %s identically to %s against live capture %s in one RIS request',
+    async (citation, plain, fixtureName, docNumber, title, sectionType, section) => {
+      searchLegislation.mockResolvedValue(page(fixtureName));
+      const actual = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: AS_OF,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toEqual({
+        application: 'BrKons',
+        inForceAsOf: AS_OF,
+        pageSize: 100,
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(actual.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: docNumber },
+      });
+      expectSameOnBothSurfaces(actual);
+
+      searchLegislation.mockClear();
+      const reference = await runToolContract(risLookupCitation, {
+        citation: plain,
+        in_force_as_of: AS_OF,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(actual.structuredContent).toEqual(reference.structuredContent);
+      expect(contentText(actual)).toBe(contentText(reference));
+    },
+  );
+
+  it.each<[string, string, string, 'Paragraph' | 'Artikel']>([
+    // Lettered Z, Abs, lit, and parenthesized Absatz variants.
+    ['§ 2 Z. 5b PartG', 'PartG', '2', 'Paragraph'],
+    ['§ 2 Z5b PartG', 'PartG', '2', 'Paragraph'],
+    ['§ 2 Z 5aa PartG', 'PartG', '2', 'Paragraph'],
+    ['§ 2 Abs 1a Z 5b PartG', 'PartG', '2', 'Paragraph'],
+    ['§ 2 Abs. 1a Z. 5b PartG', 'PartG', '2', 'Paragraph'],
+    ['§ 2 Abs 1aa PartG', 'PartG', '2', 'Paragraph'],
+    ['§ 4 Abs 6 Z 2a FSG 1997', 'FSG 1997', '4', 'Paragraph'],
+    ['§ 3 Abs 1 Z 14a lit aa EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 Z 14a lit. aa EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 Z 14a litaa EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 6 Lit. a DSG', 'DSG', '6', 'Paragraph'],
+    ['§ 6 lit. A DSG', 'DSG', '6', 'Paragraph'],
+    ['§ 6 z. 2 DSG', 'DSG', '6', 'Paragraph'],
+    ['§ 6 Abs 1A DSG', 'DSG', '6', 'Paragraph'],
+    ['§ 2 (1aa) DSG', 'DSG', '2', 'Paragraph'],
+    // Multi-word Lit* laws must not be clipped by LEADING_SUB_REFS.
+    ['§ 3 LitG 2020', 'LitG 2020', '3', 'Paragraph'],
+    ['§ 1 Literaturgesetz 2020', 'Literaturgesetz 2020', '1', 'Paragraph'],
+    ['§ 1 Literaturgesetz des Bundes', 'Literaturgesetz des Bundes', '1', 'Paragraph'],
+    // Ordinal words (erster-zwölfter, siebter/siebenter, ASCII fuenfter/zwoelfter, letzter,
+    // vorletzter, feminine -e, inflected -en, capitalized) + Austrian court sub-provision nouns.
+    ['§ 28a Abs 1 erster Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 zweiter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 dritter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 vierter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 sechster Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 27 Abs 1 Z 1 siebter Fall SMG', 'SMG', '27', 'Paragraph'],
+    ['§ 27 Abs 1 Z 1 siebenter Fall SMG', 'SMG', '27', 'Paragraph'],
+    ['§ 28a Abs 1 achter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 neunter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 zehnter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 elfter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 zwölfter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 fuenfter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 zwoelfter Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 145 Abs 1 Z 1 vorletzter Fall StGB', 'StGB', '145', 'Paragraph'],
+    ['§ 292 letzter Satz StPO', 'StPO', '292', 'Paragraph'],
+    ['§ 35 Abs 2 zweiter Halbsatz StPO', 'StPO', '35', 'Paragraph'],
+    ['§ 89 Abs 2b letzter Halbsatz StPO', 'StPO', '89', 'Paragraph'],
+    ['§ 35 Abs 2 zweiter Satzteil StPO', 'StPO', '35', 'Paragraph'],
+    ['§ 87 Abs 1 letzter Teilsatz StPO', 'StPO', '87', 'Paragraph'],
+    ['§ 39a Abs 1 Z 4 zweite Alternative StGB', 'StGB', '39a', 'Paragraph'],
+    ['§ 39a Abs 1 Z 4 erste Variante StGB', 'StGB', '39a', 'Paragraph'],
+    ['Art 140 Abs 7 Erster Satz B-VG', 'B-VG', '140', 'Artikel'],
+    ['§ 28a Abs 1 fünften Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 3 Abs 1 erster Teilstrich EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 erster Spiegelstrich EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 erster Gedankenstrich EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 erster Unterabsatz EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 1 Abs 1 erster HS ZPO', 'ZPO', '1', 'Paragraph'],
+    ['§ 3 Abs 1 zweiter TS EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 erster UAbs EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    // Numeric ordinals (spaced and compact, including 13.+).
+    ['§ 28a Abs 1 5. Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 28a Abs 1 5.Fall SMG', 'SMG', '28a', 'Paragraph'],
+    ['§ 43 Abs 2 2.Fall ZPO', 'ZPO', '43', 'Paragraph'],
+    ['Art 140 Abs 7 2. Satz B-VG', 'B-VG', '140', 'Artikel'],
+    ['§ 94 Abs 2 2.Satz ABGB', 'ABGB', '94', 'Paragraph'],
+    ['§ 16 Abs 4 2. Halbsatz MRG', 'MRG', '16', 'Paragraph'],
+    ['§ 16 Abs 4 2.Halbsatz MRG', 'MRG', '16', 'Paragraph'],
+    ['§ 3 Abs 1 Z 14a 1. Teilstrich EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 13. Teilstrich EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 1 Abs 1 1. HS ZPO', 'ZPO', '1', 'Paragraph'],
+    ['§ 1 Abs 1 1. HS. ZPO', 'ZPO', '1', 'Paragraph'],
+    ['§ 3 Abs 1 2. TS EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 1. UAbs EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 1. UAbs. EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['Art 3 Abs 1 lit a 5. Spiegelstrich Brüssel IIa-VO', 'Brüssel IIa-VO', '3', 'Artikel'],
+    ['§ 3 Abs 1 1. Gedankenstrich EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 132 Abs 1 Satz1 6.Fall ArbVG', 'ArbVG', '132', 'Paragraph'],
+    // Noun-first cardinals (spaced and compact).
+    ['§ 281 Abs 1 Z 5 Fall 4 StPO', 'StPO', '281', 'Paragraph'],
+    ['§ 31 Abs 1 Z 2 Fall1 IO', 'IO', '31', 'Paragraph'],
+    ['§ 3 Abs 1 Unterabsatz 1 EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 97 Abs 1 Satz 2 AußStrG 2005', 'AußStrG 2005', '97', 'Paragraph'],
+    ['§ 286 Abs 1 Satz2 StGB', 'StGB', '286', 'Paragraph'],
+    ['§ 16 Abs 4 Halbsatz 2 MRG', 'MRG', '16', 'Paragraph'],
+    ['§ 3 Abs 1 Teilstrich 1 EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 Spiegelstrich 5 EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 39a Abs 1 Z 4 Alternative 2 StGB', 'StGB', '39a', 'Paragraph'],
+    ['§ 39a Abs 1 Variante 1 StGB', 'StGB', '39a', 'Paragraph'],
+    ['§ 1 Abs 1 HS 1 ZPO', 'ZPO', '1', 'Paragraph'],
+    ['§ 1 Abs 1 HS. 1 ZPO', 'ZPO', '1', 'Paragraph'],
+    ['§ 3 Abs 1 TS 2 EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 UAbs 1 EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    ['§ 3 Abs 1 UAbs. 1 EStG 1988', 'EStG 1988', '3', 'Paragraph'],
+    // Law names carrying "und" after an ordinal sub-provision stay intact.
+    ['§ 1 Abs 1 fünfter Fall Maß- und Eichgesetz', 'Maß- und Eichgesetz', '1', 'Paragraph'],
+    [
+      '§ 3 Abs 1 zweiter Satz Steuer- und Zollkoordination 2004',
+      'Steuer- und Zollkoordination 2004',
+      '3',
+      'Paragraph',
+    ],
+  ])(
+    'strips sub-provisions cleanly in %s → %s (%s %s)',
+    async (citation, title, section, sectionType) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: AS_OF,
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string, string, 'Paragraph' | 'Artikel', string]>([
+    [
+      '§ 28a Abs 1 zweiter und fünfter Fall SMG',
+      'SMG',
+      '28a',
+      'Paragraph',
+      'Abs 1 zweiter und fünfter Fall',
+    ],
+    [
+      '§ 52 Abs 1 erster und zweiter Satz StPO',
+      'StPO',
+      '52',
+      'Paragraph',
+      'Abs 1 erster und zweiter Satz',
+    ],
+    ['§ 28a Abs 1 2. und 5. Fall SMG', 'SMG', '28a', 'Paragraph', 'Abs 1 2. und 5. Fall'],
+    ['§ 28a Abs 1 1. bis 3. Fall SMG', 'SMG', '28a', 'Paragraph', 'Abs 1 1. bis 3. Fall'],
+    ['§ 28a Abs 1 1., 2. und 5. Fall SMG', 'SMG', '28a', 'Paragraph', 'Abs 1 1., 2. und 5. Fall'],
+    ['§ 28a Abs 1 2.-5. Fall SMG', 'SMG', '28a', 'Paragraph', 'Abs 1 2.-5. Fall'],
+    [
+      '§ 28a Abs 1 erster Fall und zweiter Fall SMG',
+      'SMG',
+      '28a',
+      'Paragraph',
+      'Abs 1 erster Fall und zweiter Fall',
+    ],
+    [
+      '§§ 28a Abs 1 fünfter Fall und 28b SMG',
+      'SMG',
+      '28a',
+      'Paragraph',
+      'Abs 1 fünfter Fall und 28b',
+    ],
+    ['§ 2 Z 5a und 5aa PartG', 'PartG', '2', 'Paragraph', 'Z 5a und 5aa'],
+    [
+      '§ 3 Abs 1 Z 14a lit aa und bb EStG 1988',
+      'EStG 1988',
+      '3',
+      'Paragraph',
+      'Abs 1 Z 14a lit aa und bb',
+    ],
+    [
+      '§ 1 Abs 1 zweiter und fünfter Fall Maß- und Eichgesetz',
+      'Maß- und Eichgesetz',
+      '1',
+      'Paragraph',
+      'Abs 1 zweiter und fünfter Fall',
+    ],
+    ['§ 28a Abs 1 fünfter Fall SMG iVm § 12 StGB', 'SMG', '28a', 'Paragraph', '§ 12 StGB'],
+    ['§ 2 Z 5b PartG iVm § 3 PartG', 'PartG', '2', 'Paragraph', '§ 3 PartG'],
+  ])(
+    'handles coordinated list / iVm %s → %s and notes %s on both surfaces',
+    async (citation, title, section, sectionType, detail) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: AS_OF,
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(detail),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string[]]>([
+    [
+      '§ 28a Abs 1 fünfter Fall SMG idF BGBl I 2015/112',
+      ['version the cite names was not applied'],
+    ],
+    [
+      '§ 28a Abs 1 zweiter und fünfter Fall SMG idF BGBl I 2015/112',
+      ['version the cite names was not applied', 'Abs 1 zweiter und fünfter Fall'],
+    ],
+  ])('retains version caveat alongside new sub-provisions in %s', async (citation, phrases) => {
+    searchLegislation.mockResolvedValue(page('search-brkons-smg-section-28a.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation,
+      in_force_as_of: AS_OF,
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'SMG',
+      sectionFrom: '28a',
+      sectionTo: '28a',
+      sectionType: 'Paragraph',
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR40093185' },
+    });
+    for (const phrase of phrases) {
+      expect(result.structuredContent).toMatchObject({
+        resolution_note: expect.stringContaining(phrase),
+      });
+    }
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each<[string, string, string?]>([
+    ['§ 2 Z 5b', '§ 2'],
+    ['§ 2 Z 5aa', '§ 2'],
+    ['§ 2 Abs 1aa', '§ 2'],
+    ['§ 28a Abs 1 fünfter Fall', '§ 28a'],
+    ['§ 28a Abs 1 fünfter Fall.', '§ 28a', '§ 28a Abs 1 fünfter Fall'],
+    ['Art 140 Abs 7 zweiter Satz', 'Art 140'],
+    ['§ 1 2. Satz', '§ 1'],
+    ['§ 1 2.Satz', '§ 1'],
+    ['§ 1 2. Fall', '§ 1'],
+    ['§ 1 2.Fall', '§ 1'],
+    ['§ 1 2. Halbsatz', '§ 1'],
+    ['§ 1 1. HS', '§ 1'],
+    ['§ 1 1. UAbs', '§ 1'],
+    ['§ 1 Fall 4', '§ 1'],
+    ['§ 1 Unterabsatz 1', '§ 1'],
+    ['§ 28a Abs 1 zweiter und fünfter Fall', '§ 28a'],
+    ['§ 28a Abs 1 2. und 5. Fall', '§ 28a'],
+    ['§ 28a Abs 1 1. bis 3. Fall', '§ 28a'],
+    ['§ 28a Abs 1 erster Fall und zweiter Fall', '§ 28a'],
+    ['§ 2 Z 5a und 5b', '§ 2'],
+  ])(
+    'answers bare section-only "%s" offline with 0 RIS requests on both surfaces',
+    async (citation, provision, read = citation) => {
+      const result = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: AS_OF,
+      });
+      const guidance = `'${read}' names a provision, ${provision}, but no law, so nothing was searched. Add the law's abbreviation: '<abbr> ${provision}'. Formats: ris_list_reference topic citation_formats.`;
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(result.structuredContent).toEqual({ found: false, kind: 'norm', guidance });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each(['fünfter Fall', '2. Satz', 'Unterabsatz 1', 'Z 5b'])(
+    'rejects standalone sub-provision "%s" offline as unreadable norm with 0 RIS requests',
+    async (citation) => {
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(result.structuredContent).toEqual({
+        found: false,
+        kind: 'norm',
+        guidance: UNREADABLE_NORM(citation),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string[]]>([
+    ['Art 51 Abs 1 Satz 1 erster Satzteil GRC', ['GRC Art 51', 'CELEX 12016P/TXT']],
+    ['Art 6 Abs 1 Unterabsatz 1 DSGVO', ['DSGVO Art 6', 'CELEX 32016R0679']],
+    [
+      'Art 6 Abs 1 erster und zweiter Unterabsatz DSGVO',
+      ['DSGVO Art 6', 'CELEX 32016R0679', 'Abs 1 erster und zweiter Unterabsatz'],
+    ],
+    ['32016R0679 Art 6 Abs 1 Unterabsatz 1', ['Art 6 of CELEX 32016R0679']],
+    [
+      '32016R0679 Art 6 Abs 1 erster und zweiter Unterabsatz',
+      ['Art 6 of CELEX 32016R0679', 'Abs 1 erster und zweiter Unterabsatz'],
+    ],
+  ])(
+    'answers EU cite "%s" offline via EUR-Lex with 0 RIS requests on both surfaces',
+    async (citation, expectedSubstrings) => {
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(result.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+      for (const substring of expectedSubstrings) {
+        expect(result.structuredContent).toMatchObject({
+          guidance: expect.stringContaining(substring),
+        });
+      }
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string, string, 'Paragraph' | 'Artikel', string]>([
+    ['SMG §28a Abs1 5. Fall. SMG §28b', 'SMG', '28a', 'Paragraph', 'SMG §28b'],
+    ['SMG §28a Abs1 5.Fall. SMG §28b', 'SMG', '28a', 'Paragraph', 'SMG §28b'],
+    ['SMG §28a Abs1. 5. Fall. SMG §28b', 'SMG', '28a', 'Paragraph', 'SMG §28b'],
+    ['SMG §28a Abs1 2. und 5. Fall. SMG §28b', 'SMG', '28a', 'Paragraph', 'SMG §28b'],
+    ['B-VG Art140 Abs7 2. Halbsatz. B-VG Art144', 'B-VG', '140', 'Artikel', 'B-VG Art144'],
+    ['B-VG Art140 Abs7 2.Halbsatz. B-VG Art144', 'B-VG', '140', 'Artikel', 'B-VG Art144'],
+    ['StPO §35 Abs2 2. Satzteil. StPO §36', 'StPO', '35', 'Paragraph', 'StPO §36'],
+    ['EStG §3 Abs1 2. Teilstrich. EStG §4', 'EStG', '3', 'Paragraph', 'EStG §4'],
+    ['ZPO §1 Abs1 1. HS. ZPO §2', 'ZPO', '1', 'Paragraph', 'ZPO §2'],
+    ['ZPO §1 Abs1 1. UAbs. ZPO §2', 'ZPO', '1', 'Paragraph', 'ZPO §2'],
+    ['ZPO §1 Abs1 UAbs. 1. ZPO §2', 'ZPO', '1', 'Paragraph', 'ZPO §2'],
+    ['EStG §3 Abs1 UAbs. 1. 1. COVID-19-JuBG §1', 'EStG', '3', 'Paragraph', '1. COVID-19-JuBG §1'],
+    ['ZPO §1 Abs1 erster HS. 1. COVID-19-JuBG §1', 'ZPO', '1', 'Paragraph', '1. COVID-19-JuBG §1'],
+    ['ZPO §1 Abs1 letzter HS. 2. ErwSchG §1', 'ZPO', '1', 'Paragraph', '2. ErwSchG §1'],
+    [
+      'EStG §3 Abs1 erster UAbs. 1. COVID-19-JuBG §1',
+      'EStG',
+      '3',
+      'Paragraph',
+      '1. COVID-19-JuBG §1',
+    ],
+    ['EStG §3 Abs1 zweiter TS. 2. ErwSchG §1', 'EStG', '3', 'Paragraph', '2. ErwSchG §1'],
+    ['ZPO §1 Abs1 1.  HS. 1. COVID-19-JuBG §1', 'ZPO', '1', 'Paragraph', '1. COVID-19-JuBG §1'],
+    [
+      'ZPO §1 Abs1 1. und 2. HS. 1. COVID-19-JuBG §1',
+      'ZPO',
+      '1',
+      'Paragraph',
+      '1. COVID-19-JuBG §1',
+    ],
+    [
+      'ZPO §1 Abs1 erster und zweiter HS. 1. COVID-19-JuBG §1',
+      'ZPO',
+      '1',
+      'Paragraph',
+      '1. COVID-19-JuBG §1',
+    ],
+    ['SMG §28a Abs1 2. und 5.  Fall. SMG §28b', 'SMG', '28a', 'Paragraph', 'SMG §28b'],
+    ['DSG §1 Abs1 z. 2. DSG §2', 'DSG', '1', 'Paragraph', 'DSG §2'],
+    ['ZPO §1 Abs1. erster Satz. ZPO §2', 'ZPO', '1', 'Paragraph', 'ZPO §2'],
+    ['SMG §28a Abs1 fünfter Fall. SMG §28b', 'SMG', '28a', 'Paragraph', 'SMG §28b'],
+    // Negative controls: laws whose names start with a noun or short form still split cleanly.
+    ['ZPO §1. HS-QSG §2', 'ZPO', '1', 'Paragraph', 'HS-QSG §2'],
+    ['ZPO §1. TSG §2', 'ZPO', '1', 'Paragraph', 'TSG §2'],
+    ['ZPO §1. Fallschirmverordnung §2', 'ZPO', '1', 'Paragraph', 'Fallschirmverordnung §2'],
+  ])(
+    'splits ". "-joined chain "%s" after its sub-provision and names "%s"',
+    async (citation, title, section, sectionType, other) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: AS_OF,
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(
+          `The entry also cites ${other} — look it up as its own citation.`,
+        ),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string, string]>([
+    ['§ 2 z 5b PartG', 'PartG', '2'],
+    ['§ 2 z 5 PartG', 'PartG', '2'],
+    ['§ 2 z 5a und 5b PartG', 'PartG', '2'],
+    ['§§ 1 und 2 z 5b PartG', 'PartG', '1'],
+    ['PartG § 2 z 5b', 'PartG', '2'],
+    ['PartG § 2 z. 5b', 'PartG', '2'],
+    // Negative controls: a real "z" section suffix without a following Ziffer stays joined.
+    ['§ 2 z DSG', 'DSG', '2z'],
+    ['PartG § 2 z', 'PartG', '2z'],
+    ['PartG § 2z 5. Fall', 'PartG', '2z'],
+    ['§ 2z 1. COVID-19-JuBG', '1. COVID-19-JuBG', '2z'],
+  ])(
+    'handles lowercase "z" Ziffer vs section suffix in "%s" -> %s § %s',
+    async (citation, title, section) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of: AS_OF,
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Paragraph',
+      });
+    },
+  );
+
+  it('resolves ". "-joined chain "SMG §28a Abs1 5. Fall. SMG §28b" in one RIS request on both surfaces', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-smg-section-28a.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'SMG §28a Abs1 5. Fall. SMG §28b',
+      in_force_as_of: AS_OF,
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR40093185' },
+      resolution_note: expect.stringContaining(
+        'The entry also cites SMG §28b — look it up as its own citation.',
+      ),
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it('advertises the broadened sub-provisions on the tool and in citation_formats', () => {
+    const norm = RIS_CITATION_FORMATS.find((format) => format.kind === 'norm')!;
+    for (const surface of [risLookupCitation.description, norm.description]) {
+      expect(surface).toContain('Halbsatz');
+      expect(surface).toContain('Fall');
+      expect(surface).toContain('UAbs');
+      expect(surface).toContain('"(1)")');
+    }
+  });
+
+  // Worst-case linear-time checks on all new/modified sub-provision regexes and scanners.
+  it.each([
+    [
+      'repeated ordinal sub-provisions with no law',
+      (n: number) => `§ 1 ${'fünfter Fall '.repeat(Math.floor(n / 13))}`,
+    ],
+    [
+      'repeated numeric ordinal sub-provisions with no law',
+      (n: number) => `§ 1 ${'5. Fall '.repeat(Math.floor(n / 8))}`,
+    ],
+    [
+      'repeated lettered Z sub-provisions with no law',
+      (n: number) => `§ 1 ${'Z 5aa '.repeat(Math.floor(n / 6))}`,
+    ],
+    [
+      'repeated coordinated ordinals without a noun',
+      (n: number) => `§ 1 ${'erster und zweiter '.repeat(Math.floor(n / 19))}DSG`,
+    ],
+    [
+      'repeated chained ordinals without a noun',
+      (n: number) => `§ 1 ${'erster und '.repeat(Math.floor(n / 11))}DSG`,
+    ],
+    [
+      'repeated numeric coordinated ordinals without a noun',
+      (n: number) => `§ 1 ${'2. und '.repeat(Math.floor(n / 7))}DSG`,
+    ],
+    [
+      'repeated ". "-joined norms ending in "5. Fall"',
+      (n: number) => 'SMG §28a Abs1 5. Fall. '.repeat(Math.floor(n / 23)),
+    ],
+    [
+      'repeated ". "-joined norms ending in "1. HS"',
+      (n: number) => 'ZPO §1 Abs1 1. HS. '.repeat(Math.floor(n / 19)),
+    ],
+    [
+      'repeated ". "-joined norms ending in "erster HS. 1."',
+      (n: number) => 'ZPO §1 Abs1 erster HS. 1. '.repeat(Math.floor(n / 26)),
+    ],
+    [
+      'long whitespace run before dotted short noun followed by digit',
+      (n: number) => `ZPO §1 Abs1 1.${' '.repeat(n)}HS. 1. COVID-19-JuBG §1`,
+    ],
+    [
+      'one long line of ordinal sub-provisions ending in a break',
+      (n: number) => `§ 1 ${'erster Fall '.repeat(Math.floor(n / 12))}\nSMG`,
+    ],
+    [
+      'one long line of "§1 x" ending in a break',
+      (n: number) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`,
+    ],
+    [
+      'breaks throughout an ordinal citation',
+      (n: number) => `§ 28a Abs 1${'  \r\n'.repeat(Math.floor(n / 4))}fünfter Fall SMG`,
+    ],
+    [
+      'breaks throughout norms ending in "5. Fall"',
+      (n: number) => 'SMG §28a Abs1 5.\r\nFall.  \r\n'.repeat(Math.floor(n / 25)),
+    ],
+  ] as const)('linear time (#175): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it.each([
+    ['a digit run before a numeric ordinal noun', (n: number) => `§ 1 ${'1'.repeat(n)}. Fall SMG`],
+    ['a digit run in a noun-first cardinal', (n: number) => `§ 1 Fall ${'1'.repeat(n)} SMG`],
+    [
+      'repeated unclosed parentheses before an ordinal sub-provision',
+      (n: number) => `§ 1 ${'('.repeat(n)}erster Fall SMG`,
+    ],
+  ])('linear time (#175, 5k–320k): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {});
   });
 });
