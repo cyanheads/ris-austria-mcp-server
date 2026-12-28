@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.12](changelog/0.6.x/0.6.12.md) — 2026-12-28
+
+Accept empty optional inputs as omitted across all nine tools and strip extended Austrian sub-provisions in citation lookup.
+
 ## [0.6.11](changelog/0.6.x/0.6.11.md) — 2026-12-26
 
 Citation lookup again resolves the first section in compact ranges such as § 1 Abs 1-3 DSG.

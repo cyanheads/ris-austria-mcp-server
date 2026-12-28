@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 02:07:33
+Generated on: 2026-12-28 19:33:45
 
 ```text
 ris-austria-mcp-server/
@@ -137,7 +137,6 @@ ris-austria-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── refresh-ris-municipalities.ts
 │   ├── release-github.ts
 │   └── tree.ts
@@ -268,6 +267,7 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-avg-section-1.json
 │   │       ├── search-brkons-bfa-vg-section-21.json
 │   │       ├── search-brkons-bvg-article-10.json
+│   │       ├── search-brkons-bvg-article-140.json
 │   │       ├── search-brkons-bvwgg-section-1.json
 │   │       ├── search-brkons-bwg-section-70.json
 │   │       ├── search-brkons-celex.json
@@ -275,6 +275,7 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-dsg-section-1.json
 │   │       ├── search-brkons-dsg-section-6.json
 │   │       ├── search-brkons-estg-section-2.json
+│   │       ├── search-brkons-estg-section-3.json
 │   │       ├── search-brkons-gesundheitstelematikgesetz-section-24b.json
 │   │       ├── search-brkons-gewo-section-1.json
 │   │       ├── search-brkons-gspg-section-2.json
@@ -288,11 +289,13 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-nor40212006.json
 │   │       ├── search-brkons-notariatsordnung-section-1.json
 │   │       ├── search-brkons-orf-g.json
+│   │       ├── search-brkons-partg-section-2.json
 │   │       ├── search-brkons-passg-section-14.json
 │   │       ├── search-brkons-passgesetz-section-14.json
 │   │       ├── search-brkons-praemien-section-2.json
 │   │       ├── search-brkons-privatstiftungsgesetz-section-17.json
 │   │       ├── search-brkons-registergesetz-section-2.json
+│   │       ├── search-brkons-smg-section-28a.json
 │   │       ├── search-brkons-telekommunikationsgesetz-section-107.json
 │   │       ├── search-brkons-tkg-section-5.json
 │   │       ├── search-brkons-ugb-section-1.json
