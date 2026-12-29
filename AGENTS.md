@@ -266,7 +266,9 @@ src/
       document-link.ts                          # Reads ELI / Dokument.wxe links into application + number (no fetch)
       request-builder.ts                        # Per-application request mapping
       case-number.ts                            # Which hits carry a cited Geschäftszahl, and in what role
-      law-title.ts                              # Reads a shortened law name (PrivatstiftungsG) into its full title; matches a hit to it
+      law-title.ts                              # Reads a shortened or genitive law name (PrivatstiftungsG, Strafgesetzbuchs) into its title; matches a hit to it
+      spelled-gazette.ts                        # Normalizes spelled-out and screen-reader gazette citations into canonical short forms
+      sub-provisions.ts                         # Sub-provision tokens, spelled-out provision normalization, and canonical Roman-to-Arabic Artikel conversion
       normalizer.ts                             # Raw RIS envelope normalization
       types.ts                                  # Raw/domain types
       reference/                                # Static RIS vocabularies
