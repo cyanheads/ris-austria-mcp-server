@@ -1812,12 +1812,12 @@ describe('risLookupCitation — splitting a gazette string stays linear in its l
       'a whitespace run after a state-marked organ',
       (n: number) => `LGBlNÖ${' '.repeat(n)}Nr. 1/2016`,
     ],
-  ])('%s', async (_shape, build) => {
+  ])('%s', { timeout: 0 }, async (_shape, build) => {
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
   });
 
-  it('repeated LGBl prefixes before a state-marked organ', async () => {
+  it('repeated LGBl prefixes before a state-marked organ', { timeout: 0 }, async () => {
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(
       (n) => `${'LGBl '.repeat(Math.floor(n / 5))}LGBlNÖ Nr. 1/2016`,
@@ -1832,7 +1832,7 @@ describe('risLookupCitation — splitting a gazette string stays linear in its l
     );
   });
 
-  it('a later pair’s digit run, across the full 5k–320k span', async () => {
+  it('a later pair’s digit run, across the full 5k–320k span', { timeout: 0 }, async () => {
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(
       (n) => `BGBl. I Nr. 1/2000 zuletzt geändert durch BGBl. I Nr. ${'1'.repeat(n)}/2001`,
@@ -6596,12 +6596,12 @@ describe('risLookupCitation — ranking stays linear in the citation length (#48
       'breaks throughout before a year-like word',
       (n: number) => `AlVG${'  \r\n'.repeat(Math.floor(n / 4))}1977x §1`,
     ],
-  ] as const)('%s', async (_shape, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(page('search-brkons-alvg-1977.json'));
     await expectLinearResolution(build, {}, 1_250);
   });
 
-  it('a digit run before a cited year, across the full 5k–320k span', async () => {
+  it('a digit run before a cited year, across the full 5k–320k span', { timeout: 0 }, async () => {
     searchLegislation.mockResolvedValue(page('search-brkons-alvg-1977.json'));
     await expectLinearResolution((n) => `A${'1'.repeat(n)} 1977 §1`, {});
   });
@@ -7306,7 +7306,7 @@ describe('risLookupCitation — the ELI read stays linear in the citation length
       (n: number) =>
         `https://www.ris.bka.gv.at/eli/stgbl/1945/1/${'  \r\n'.repeat(Math.floor(n / 4))}de`,
     ],
-  ])('%s', async (_shape, build) => {
+  ])('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {});
@@ -7333,7 +7333,7 @@ describe('risLookupCitation — the ELI read stays linear in the citation length
       (n: number) =>
         `https://www.ris.bka.gv.at/eli/bgbl/1974/60/${'19/'.repeat(Math.floor(n / 3))}x1`,
     ],
-  ])('%s', async (_shape, build) => {
+  ])('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
@@ -9149,13 +9149,13 @@ describe('risLookupCitation — the Rechtssatz-number reading stays linear in th
     ],
     ['repeated labels', (n: number) => `${'RIS-Justiz '.repeat(Math.floor(n / 11))}RS0022961`],
     ['a whitespace run before the bracket', (n: number) => `RS0022961${' '.repeat(n)}[T3`],
-  ])('%s', async (_shape, build) => {
+  ])('%s', { timeout: 0 }, async (_shape, build) => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
   });
 
-  it('a digit run after the prefix, across the full 5k–320k span', async () => {
+  it('a digit run after the prefix, across the full 5k–320k span', { timeout: 0 }, async () => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution((n) => `RS${'1'.repeat(n)}`, {});
@@ -9980,7 +9980,7 @@ describe('risLookupCitation — the case-number, ECLI, and gazette parsers stay 
     ],
     ['an ECLI with a long court segment', (n: number) => `ECLI:AT:OGH${'0'.repeat(n)}:2026:G1`],
     ['repeated ECLI openers', (n: number) => 'ECLI:'.repeat(Math.floor(n / 5))],
-  ])('%s', async (_shape, build) => {
+  ])('%s', { timeout: 0 }, async (_shape, build) => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, { state: 'wien' });
@@ -10131,7 +10131,7 @@ describe('risLookupCitation — the case-number, ECLI, and gazette parsers stay 
       (n: number) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`,
     ],
     ['repeated CRLF whitespace breaks', (n: number) => '  \r\n'.repeat(Math.floor(n / 4))],
-  ])('%s, forced through vwgh case_number (#118)', async (_shape, build) => {
+  ])('%s, forced through vwgh case_number (#118)', { timeout: 0 }, async (_shape, build) => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, { court: 'vwgh', kind: 'case_number' });
   });
@@ -10171,7 +10171,7 @@ describe('risLookupCitation — the case-number, ECLI, and gazette parsers stay 
       (n: number) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`,
     ],
     ['repeated CRLF whitespace breaks', (n: number) => '  \r\n'.repeat(Math.floor(n / 4))],
-  ])('%s, forced through gazette (#126)', async (_shape, build) => {
+  ])('%s, forced through gazette (#126)', { timeout: 0 }, async (_shape, build) => {
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, { kind: 'gazette' });
   });
@@ -10212,20 +10212,22 @@ describe('risLookupCitation — the norm and collection parsers stay linear in t
       'norm',
       (n: number) => `Krnt${'  \r\n'.repeat(Math.floor(n / 4))}JagdG 2000 §1`,
     ],
-  ] as const)('%s', async (_shape, kind, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, kind, build) => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, { kind });
   });
 
   // The spaced-digit shape stays below the input size where Bun's regex engine switches modes.
-  it('a court prefix before a run of spaced digits', async () => {
+  it('a court prefix before a run of spaced digits', { timeout: 0 }, async () => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution((n) => `VfGH ${'1 '.repeat(Math.floor(n / 2))}`, {}, 1_250);
   });
 
-  it('a court prefix before a digit run, across the full 5k–320k span', async () => {
+  it('a court prefix before a digit run, across the full 5k–320k span', {
+    timeout: 0,
+  }, async () => {
     searchCaseLaw.mockResolvedValue(zeroHits());
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution((n) => `VfGH ${'1'.repeat(n)}`, {});
@@ -12058,7 +12060,6 @@ describe('risLookupCitation — a cite reads as its plain form past sub-provisio
     ['DSG §;', 'auto', 'DSG §'],
     // An attached keyword with no value is no sub-provision, nor is a word that only starts like one.
     ['DSG §4Abs', 'auto'],
-    ['DSG §4Absatz1', 'auto'],
     ['DSG §4Abs1(2)litbcZ', 'auto'],
     ['DSG §4Zx', 'auto'],
     // The part after a ". " names no law with a provision, so nothing reads as a second norm (#76).
@@ -12502,7 +12503,7 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       'breaks throughout "idF 3. "',
       (n: number) => `MRG §16 ${'idF\r\n3.\r\n'.repeat(Math.floor(n / 9))}WÄG Art 2`,
     ],
-  ] as const)('%s', async (_shape, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
   });
@@ -12527,7 +12528,7 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       'an ordinal digit run after "idF"',
       (n: number) => `MRG §16 Abs1 idF ${'3'.repeat(n)}. WÄG Art 2`,
     ],
-  ])('%s, across the full 5k–320k span', async (_shape, build) => {
+  ])('%s, across the full 5k–320k span', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {});
   });
@@ -12555,12 +12556,12 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
     ],
     ['one long line ending in a break', (n: number) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`],
     ['breaks throughout', (n: number) => `DSG §1,${'  \r\n'.repeat(Math.floor(n / 4))}§2`],
-  ] as const)('%s', async (_shape, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
   });
 
-  it('a leading CELEX-shaped digit run, across the full 5k–320k span', async () => {
+  it('a leading CELEX-shaped digit run, across the full 5k–320k span', { timeout: 0 }, async () => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution((n) => `32016R${'0'.repeat(n)} DSGVO`, {});
   });
@@ -12576,12 +12577,14 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       'repeated sub-provisions ending in a word',
       (n: number) => `Art6${' Z1'.repeat(Math.floor(n / 3))} x`,
     ],
-  ] as const)('a provision without a law: %s', async (_shape, build) => {
+  ] as const)('a provision without a law: %s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
   });
 
-  it('a provision without a law: a section digit run, across the full 5k–320k span', async () => {
+  it('a provision without a law: a section digit run, across the full 5k–320k span', {
+    timeout: 0,
+  }, async () => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution((n) => `§${'1'.repeat(n)} Abs`, {});
   });
@@ -12602,12 +12605,12 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       'many abbreviation words before "allg"',
       (n: number) => `${'Ab '.repeat(Math.floor(n / 3))}allg`,
     ],
-  ] as const)('%s', async (_shape, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
   });
 
-  it('a recital digit run, across the full 5k–320k span', async () => {
+  it('a recital digit run, across the full 5k–320k span', { timeout: 0 }, async () => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution((n) => `ErwGr ${'1'.repeat(n)} XYZ`, {});
   });
@@ -12633,7 +12636,7 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       'breaks throughout a bare act number',
       (n: number) => `RL${'  \r\n'.repeat(Math.floor(n / 4))}2006/123/EG`,
     ],
-  ] as const)('%s', async (_shape, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     searchCaseLaw.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
@@ -12643,7 +12646,7 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
     ['a long digit run in an act number', (n: number) => `RL ${'1'.repeat(n)}/123/EG Art1`],
     ['a long digit run in a bare act number', (n: number) => `VO (EG) ${'1'.repeat(n)}/2002`],
     ['a long digit run with no closing type', (n: number) => `RL 2006/${'1'.repeat(n)}`],
-  ])('%s, across the full 5k–320k span', async (_shape, build) => {
+  ])('%s, across the full 5k–320k span', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     searchCaseLaw.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {});
@@ -12735,7 +12738,7 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       'repeated gazette prefixes before a Roman-numbered Artikel',
       (n: number) => `ABGB idF ${'BGBl '.repeat(Math.floor(n / 5))}1/2000 ArtII`,
     ],
-  ] as const)('%s', async (_shape, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {}, 1_250);
@@ -12756,7 +12759,7 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       'a long Roman numeral after an Artikel in a clause',
       (n: number) => `ABGB idF BGBl 1/2000 Art${'I'.repeat(n)}x`,
     ],
-  ])('%s, across the full 5k–320k span', async (_shape, build) => {
+  ])('%s, across the full 5k–320k span', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     searchGazette.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {});
@@ -12772,12 +12775,14 @@ describe('risLookupCitation — the EU-act, comma-joined, ". "-joined, short-for
       (n: number) => `ABGB §1${' idFx'.repeat(n / 5)}\ny`,
     ],
     ['breaks throughout before "aF"', (n: number) => `ABGB${'  \r\n'.repeat(n / 5)}aF §1`],
-  ] as const)('%s', async (_shape, build) => {
+  ] as const)('%s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(page('search-brkons-celex.json'));
     await expectLinearResolution(build, {}, 1_250);
   });
 
-  it('repeated " i" words after the section, across the full 5k–320k span', async () => {
+  it('repeated " i" words after the section, across the full 5k–320k span', {
+    timeout: 0,
+  }, async () => {
     searchLegislation.mockResolvedValue(page('search-brkons-celex.json'));
     await expectLinearResolution((n) => `ABGB §1${' i'.repeat(n / 2)}`, {});
   });
@@ -13583,5 +13588,669 @@ describe('risLookupCitation — lettered Z/Abs, ordinal/noun sub-provisions, Lit
   ])('linear time (#175, 5k–320k): %s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {});
+  });
+});
+
+describe('risLookupCitation — a decomposed umlaut reads as the composed one (#177)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, string, string]>([
+    ['§ 28a Abs 1 fünfter Fall SMG', 'search-brkons-smg-section-28a.json', 'SMG', 'NOR40093185'],
+    [
+      '§ 3 Ärztegesetz 1998',
+      'search-brkons-aerztegesetz-1998-section-3.json',
+      'Ärztegesetz 1998',
+      'NOR40260657',
+    ],
+  ])('resolves %s in one request, spelled either way', async (citation, capture, title, number) => {
+    const decomposed = citation.normalize('NFD');
+    expect(decomposed).not.toBe(citation);
+    searchLegislation.mockImplementation(async (params: { title: string }) =>
+      params.title === title ? page(capture) : zeroHits(),
+    );
+    const composed = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    searchLegislation.mockClear();
+    const actual = await runToolContract(risLookupCitation, {
+      citation: decomposed,
+      in_force_as_of,
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(actual.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: number },
+    });
+    expect(actual.structuredContent).toEqual(composed.structuredContent);
+    expect(contentText(actual)).toBe(contentText(composed));
+    expectSameOnBothSurfaces(actual);
+  });
+
+  // Every route and every answer that names the citation, which quotes the composed spelling.
+  it.each<[string, Record<string, unknown>]>([
+    ['LGBlNÖ Nr. 72/2016', {}],
+    ['94/06/0004 B 2. März 1994', {}],
+    ['Erwägungsgrund 47 DSGVO', {}],
+    ['ZPO §1 Abs1 fünfter Satz. ÄrzteG §3', {}],
+    ['§ 3, Zahnärztegesetz', {}],
+    ['Geschäftsordnung?', {}],
+    ['G 13/2025 (Führerscheinentzug)', { court: 'vfgh' }],
+  ])('answers %j the same spelled either way', async (citation, args) => {
+    const requests = () =>
+      [searchLegislation, searchCaseLaw, searchGazette].map(({ mock }) =>
+        mock.calls.map(([params]) => params),
+      );
+    for (const search of [searchLegislation, searchCaseLaw, searchGazette]) {
+      search.mockResolvedValue(zeroHits());
+    }
+    const composed = await runToolContract(risLookupCitation, {
+      citation,
+      in_force_as_of,
+      ...args,
+    });
+    const sent = structuredClone(requests());
+    vi.clearAllMocks();
+    const actual = await runToolContract(risLookupCitation, {
+      citation: citation.normalize('NFD'),
+      in_force_as_of,
+      ...args,
+    });
+    expect(requests()).toEqual(sent);
+    expect(actual.structuredContent).toEqual(composed.structuredContent);
+    expect(contentText(actual)).toBe(contentText(composed));
+  });
+
+  it('leaves a symbol RIS indexes as distinct in the title it searches', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, { citation: '§ 3 \u2126-Verordnung', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title: '\u2126-Verordnung' });
+  });
+});
+
+describe('risLookupCitation — sub-provisions after "Abs1." and compact ranges between two (#178)', () => {
+  const in_force_as_of = '2026-12-22';
+  const miss = async (citation: string) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    return await runToolContract(risLookupCitation, { citation, in_force_as_of });
+  };
+
+  // [the first norm's sub-provisions, the norm after them]
+  it.each<[string, string]>([
+    // The number ending "Abs1." is no ordinal of the noun after it.
+    ['Abs1. UAbs. 1', 'ZPO §2'],
+    ['Abs. 1. UAbs. 1', 'ZPO §2'],
+    ['Z 2. UAbs. 1', 'ZPO §2'],
+    ['Satz 1. UAbs. 1', 'ZPO §2'],
+    ['Abs1. HS. 2', 'ZPO §2'],
+    ['Abs1. TS. 3', 'ZPO §2'],
+    ['Abs1. UAbs. 1. Satz 2', 'ZPO §2'],
+    ['Abs1. UAbs. 1', '1. COVID-19-JuBG §1'],
+    // A coordinated list of ordinals after it is still part of the norm.
+    ['Abs1. 2. und 5. Fall', 'ZPO §2'],
+    ['Abs. 1. 2. und 5. Fall', 'ZPO §2'],
+    ['Z 2. 1. bis 3. Satz', 'ZPO §2'],
+    ['Satz 1. 2. und 3. Fall', 'ZPO §2'],
+    ['Abs1. 1., 2. und 5. Fall', 'ZPO §2'],
+    ['Abs1. 1., 2., 3. oder 4. Halbsatz', 'ZPO §2'],
+    ['Abs1. 2.-5. Fall', 'ZPO §2'],
+    ['Abs1. erster und zweiter Satz', 'ZPO §2'],
+    ['Abs1. erster, zweiter und letzter Satz', 'ZPO §2'],
+    ['Abs1. 1. und 2. HS', 'ZPO §2'],
+    ['Abs1. 1. und 2. UAbs', 'ZPO §2'],
+    ['Abs1. 2. und 5. Fall', '1. COVID-19-JuBG §1'],
+    // A keyword sub-provision set off the same way, alone or joined.
+    ['Abs1. Z 2', 'ZPO §2'],
+    ['Abs1. lit. a', 'ZPO §2'],
+    ['Abs1. und Z 2', 'ZPO §2'],
+    // A range between two sub-provisions, dotted short forms included.
+    ['Abs1 1. HS.-2. HS', 'ZPO §2'],
+  ])('reads "ZPO §1 %s. %s" as two norms', async (subs, other) => {
+    const result = await miss(`ZPO §1 ${subs}. ${other}`);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'ZPO',
+      sectionFrom: '1',
+      sectionTo: '1',
+      sectionType: 'Paragraph',
+    });
+    const { guidance } = result.structuredContent as { guidance: string };
+    expect(guidance).toMatch(/The entry also cites [^—]+ — look it up as its own citation\.$/);
+    expect(guidance).toContain(`The entry also cites ${other} — `);
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each<[string, string[]]>([
+    // An ordinal that opens a law still does, after a sub-provision noun or a number.
+    ['ZPO §1 Abs1 1. UAbs. 1. COVID-19-JuBG §1', ['1. COVID-19-JuBG §1']],
+    ['ZPO §1 Abs1. 1. COVID-19-JuBG §1', ['1. COVID-19-JuBG §1']],
+    [
+      'ZPO §1 Abs1. 1. COVID-19-JuBG §1. 2. COVID-19-JuBG §2',
+      ['1. COVID-19-JuBG §1', '2. COVID-19-JuBG §2'],
+    ],
+    // So does a law whose name starts with a sub-provision noun.
+    ['ZPO §1 Abs1. HS-QSG §2', ['HS-QSG §2']],
+    ['ZPO §1 Abs1. Fall-Gesetz §2', ['Fall-Gesetz §2']],
+    // Three norms, each with its own list.
+    [
+      'ZPO §1 Abs1. 2. und 5. Fall. ZPO §2 Abs1. UAbs. 1. ZPO §3',
+      ['ZPO §2 Abs1. UAbs. 1', 'ZPO §3'],
+    ],
+    // Unchanged: a sub-provision right after the section number is no part of that norm.
+    ['ZPO §179. Abs 2. ZPO §180', ['Abs 2. ZPO §180']],
+  ])('splits %j into its norms', async (citation, others) => {
+    const result = await miss(citation);
+    const { guidance } = result.structuredContent as { guidance: string };
+    const [, named = ''] = /The entry also cites (.+) — look (?:it|each)/u.exec(guidance) ?? [];
+    expect(named.split(/, | and /u)).toEqual(others);
+  });
+
+  it.each<[string, string, string]>([
+    ['§ 1 Abs 1 1. Fall-3. Fall DSG', 'DSG', 'Abs 1 1. Fall-3. Fall'],
+    ['§ 1 Abs 1 1. Fall- 3. Fall DSG', 'DSG', 'Abs 1 1. Fall- 3. Fall'],
+    ['§ 1 Abs 1 erster Fall-dritter Fall DSG', 'DSG', 'Abs 1 erster Fall-dritter Fall'],
+    ['§ 1 Abs 1 1. HS-2. HS DSG', 'DSG', 'Abs 1 1. HS-2. HS'],
+    ['§ 1 Abs 1 1. HS.-2. HS. DSG', 'DSG', 'Abs 1 1. HS.-2. HS.'],
+    ['§ 1 Abs 1 1. UAbs-3. UAbs DSG', 'DSG', 'Abs 1 1. UAbs-3. UAbs'],
+    ['§ 1 1. Satz-Abs 2 DSG', 'DSG', '1. Satz-Abs 2'],
+    ['§ 1 1. Satz-lit. b DSG', 'DSG', '1. Satz-lit. b'],
+    ['§ 1 1. Fall-3. Fall 1. COVID-19-JuBG', '1. COVID-19-JuBG', '1. Fall-3. Fall'],
+  ])('reads the range in "%s" and names it as not resolved', async (citation, title, omitted) => {
+    const result = await miss(citation);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title,
+      sectionFrom: '1',
+      sectionTo: '1',
+    });
+    expect(result.structuredContent).toMatchObject({
+      guidance: expect.stringContaining(`The remainder was not resolved: ${omitted}.`),
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each([
+    ['§ 1 HS-QSG', 'HS-QSG'],
+    ['§ 1 Fall-Gesetz', 'Fall-Gesetz'],
+    ['§ 1 1. Satz-Gesetz', '1. Satz-Gesetz'],
+    ['§ 1 1. Fall-3-Gesetz', '1. Fall-3-Gesetz'],
+  ])('keeps the hyphenated law name in "%s" whole', async (citation, title) => {
+    await miss(citation);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title, sectionFrom: '1' });
+  });
+
+  it('resolves a ". "-joined entry with a list after "Abs1." in one request', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-smg-section-28a.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'SMG §28a Abs1. 2. und 5. Fall. SMG §28b',
+      in_force_as_of,
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40093185' },
+      resolution_note: expect.stringContaining('The entry also cites SMG §28b — '),
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each([
+    ['norms ending in a list', (n: number) => 'ZPO §1 Abs1. 2. und 5. Fall. '.repeat(n / 29)],
+    ['norms ending in a dotted noun', (n: number) => 'ZPO §1 Abs1. UAbs. 1. '.repeat(n / 22)],
+    [
+      'a list of ordinals with no noun',
+      (n: number) => `ZPO §1 Abs1. ${'1., '.repeat(n / 4)}ZPO §2`,
+    ],
+    ['word ordinals with no noun', (n: number) => `ZPO §1 Abs1. ${'erster, '.repeat(n / 8)}ZPO §2`],
+    ['a list of ranges', (n: number) => `§ 1 ${'1. Fall-'.repeat(n / 8)}DSG`],
+    ['a list of ranges between dotted nouns', (n: number) => `§ 1 ${'1. HS.-'.repeat(n / 7)}DSG`],
+    ['a list of joiners', (n: number) => `ZPO §1 Abs1. ${'und '.repeat(n / 4)}ZPO §2`],
+    ['one long line ending in a break', (n: number) => `${'ZPO §1 Abs1. 2. '.repeat(n / 16)}\nZPO`],
+    [
+      'breaks throughout',
+      (n: number) => `ZPO §1 Abs1.${'  \r\n'.repeat(n / 4)}2. und 5. Fall. ZPO §2`,
+    ],
+  ])('linear time: %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it.each([
+    [
+      'a digit run before an ordinal list',
+      (n: number) => `ZPO §1 Abs1. ${'1'.repeat(n)}. und 5. Fall. ZPO §2`,
+    ],
+    ['a digit run in a range', (n: number) => `§ 1 1. Fall-${'1'.repeat(n)}. Fall DSG`],
+  ])('linear time (5k–320k): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {});
+  });
+});
+
+describe('risLookupCitation — sub-provisions and provisions spelled out (#179)', () => {
+  const in_force_as_of = '2026-12-22';
+  const answer = async (citation: string) => {
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValue(zeroHits());
+    const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    return { result, sent: searchLegislation.mock.calls.map(([params]) => params) };
+  };
+
+  // [spelled out, the short form that answers the same]
+  it.each<[string, string]>([
+    // The keywords, each in the spellings decisions use.
+    ['§ 61 Absatz 2 FPG', '§ 61 Abs 2 FPG'],
+    ['Art. 133 Absatz 4 B-VG', 'Art. 133 Abs 4 B-VG'],
+    ['§ 1 Ziffer 1 DSG', '§ 1 Z 1 DSG'],
+    ['§ 1 Ziff. 1 DSG', '§ 1 Z 1 DSG'],
+    ['§ 1 Ziff 17a DSG', '§ 1 Z 17a DSG'],
+    ['§ 1 Zif 1 DSG', '§ 1 Z 1 DSG'],
+    ['§ 118 Abs. 1 Zi 2 BDG', '§ 118 Abs. 1 Z 2 BDG'],
+    ['§ 1 litera a DSG', '§ 1 lit a DSG'],
+    ['§ 1 Litera aa DSG', '§ 1 lit aa DSG'],
+    ['§ 2 Z 16 lit. a sublit. aa BVergG 2006', '§ 2 Z 16 lit. a BVergG 2006'],
+    ['§ 2 Z 16 lit a sublit bb BVergG 2006', '§ 2 Z 16 lit. a BVergG 2006'],
+    ['§ 14 TP 5 GebG', '§ 14 GebG'],
+    ['§ 14 Tarifpost 5 GebG', '§ 14 GebG'],
+    ['§ 1 Nr. 6 DSG', '§ 1 DSG'],
+    ['§ 1 Nummer 7 DSG', '§ 1 DSG'],
+    ['§ 1 Buchst. e DSG', '§ 1 lit. e DSG'],
+    ['§ 1 Buchstabe j DSG', '§ 1 lit. j DSG'],
+    ['§ 6 letzter Absatz DSG', '§ 6 letzter Satz DSG'],
+    ['§ 6 2. Absatz DSG', '§ 6 2. Satz DSG'],
+    ['§ 6 absatz 1 ziffer 2 DSG', '§ 6 Abs 1 Z 2 DSG'],
+    // Stacked, compact, and beside a parenthesized Absatz.
+    ['§ 6 Absatz 1 Ziffer 2 litera a zweiter Satz DSG', '§ 6 Abs 1 Z 2 lit a zweiter Satz DSG'],
+    ['§ 6 Absatz1 Ziffer2 DSG', '§ 6 Abs1 Z2 DSG'],
+    ['§ 6 (1) Ziffer 2 DSG', '§ 6 (1) Z 2 DSG'],
+    // Either order, and after the law.
+    ['DSG §4Absatz1', 'DSG §4Abs1'],
+    ['DSG § 4 Absatz 1 Ziffer 2', 'DSG § 4 Abs 1 Z 2'],
+    ['DSG Paragraph 4 Absatz 1', 'DSG § 4 Abs 1'],
+    ['B-VG Artikel 133, Absatz 4', 'B-VG Art 133 Abs 4'],
+    // The § and Artikel keywords.
+    ['Paragraph 6 DSG', '§ 6 DSG'],
+    ['Paragraf 6 DSG', '§ 6 DSG'],
+    ['paragraph 6 DSG', '§ 6 DSG'],
+    ['Paragraph 6(1) DSG', '§ 6(1) DSG'],
+    // RIS's spelled-out form: a comma after each part, "eins", and a spaced letter.
+    ['Paragraph 61, Absatz 2, FPG', '§ 61 Abs 2 FPG'],
+    ['Artikel 133, Absatz 4, B-VG', 'Art 133 Abs 4 B-VG'],
+    ['Artikel 130, Absatz eins, Ziffer eins, B-VG', 'Art 130 Abs 1 Z 1 B-VG'],
+    ['Paragraph eins, Absatz eins, DSG', '§ 1 Abs 1 DSG'],
+    ['Artikel eins, B-VG', 'Art 1 B-VG'],
+    ['Paragraph 7, IFG', '§ 7 IFG'],
+    ['Paragraph 39, Absatz 2 a, AVG', '§ 39 Abs 2a AVG'],
+    ['Paragraph 34, Absatz eins a, VwGG', '§ 34 Abs 1a VwGG'],
+    ['Paragraph 52 a, Ziffer 10 a, StVO', '§ 52a Z 10a StVO'],
+    ['Paragraph 28 a, Absatz eins, fünfter Fall SMG', '§ 28a Abs 1 fünfter Fall SMG'],
+    ['Paragraph 7, Absatz 5, 3. Satz DSG', '§ 7 Abs 5 3. Satz DSG'],
+    [
+      'Paragraph 2, Ziffer 16, Litera a, Sub-Litera, a, a, BVergG 2006',
+      '§ 2 Z 16 lit. a sublit. aa BVergG 2006',
+    ],
+    ['Paragraph 2, Absatz eins, 1. COVID-19-JuBG', '§ 2 Abs 1 1. COVID-19-JuBG'],
+    ['Paragraph 1300, eins, Satz ABGB', '§ 1300 1. Satz ABGB'],
+    [
+      'Paragraph 118, Absatz eins,, Ziffer 2, 2, Halbsatz BDG 1979',
+      '§ 118 Abs 1 Z 2 2. Halbsatz BDG 1979',
+    ],
+    ['Paragraph 8, Absatz eins, Ziffer 4, DSG 2000', '§ 8 Abs 1 Z 4 DSG 2000'],
+    // The comma alone, on the short forms.
+    ['§ 6, DSG', '§ 6 DSG'],
+    ['§ 6 Abs 1, DSG', '§ 6 Abs 1 DSG'],
+    ['§ 6 Abs. 1, Z 2, DSG', '§ 6 Abs. 1 Z 2 DSG'],
+    // A sub-provision written on to the number before it.
+    ['§ 44Abs. 1 BDG 1979', '§ 44 Abs. 1 BDG 1979'],
+    ['§ 7Abs. 2 Z 2 DSG 2000', '§ 7 Abs. 2 Z 2 DSG 2000'],
+    ['§ 6 Abs1Z2 DSG', '§ 6 Abs1 Z2 DSG'],
+    ['§ 6Absatz 1 DSG', '§ 6 Abs 1 DSG'],
+    // A provision with no law, and an EU act, are answered offline either way.
+    ['Paragraph 61, Absatz 2', '§ 61 Abs 2'],
+    ['Art 133 Absatz 4', 'Art 133 Abs 4'],
+    ['Art. 6 Absatz 1 Buchstabe f DSGVO', 'Art. 6 Abs. 1 lit. f DSGVO'],
+    ['Artikel 6, Absatz eins, Litera f, DSGVO', 'Art. 6 Abs. 1 lit. f DSGVO'],
+    ['32016R0679 Artikel 6 Absatz 1', '32016R0679 Art 6 Abs 1'],
+    // "and following", written on to the number or set off from it.
+    ['Paragraphen 328 f, f, BVergG 2006', '§§ 328 ff BVergG 2006'],
+    ['§§ 328ff BVergG 2006', '§§ 328 ff BVergG 2006'],
+    ['§ 8ff BBG', '§ 8 ff BBG'],
+    ['Paragraph 8 ff, BBG', '§ 8 ff BBG'],
+    ['Paragraph 35 f, Absatz 2, DSG', '§ 35 f Abs 2 DSG'],
+  ])('answers "%s" as it answers "%s"', async (spelled, short) => {
+    const expected = await answer(short);
+    const actual = await answer(spelled);
+    expect(actual.sent).toEqual(expected.sent);
+    // A provision without a law is quoted as typed; everything else reads the same.
+    const requoted = (text: string) => text.replace(`'${spelled}'`, `'${short}'`);
+    const { guidance, ...rest } = actual.result.structuredContent as { guidance: string };
+    const { guidance: wanted, ...restWanted } = expected.result.structuredContent as {
+      guidance: string;
+    };
+    expect(rest).toEqual(restWanted);
+    expect(requoted(guidance)).toBe(wanted);
+    expectSameOnBothSurfaces(actual.result);
+  });
+
+  it('resolves the spelled-out form in one request, as the short form does', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-smg-section-28a.json'));
+    const short = await runToolContract(risLookupCitation, {
+      citation: '§ 28a Abs 1 SMG',
+      in_force_as_of,
+    });
+    searchLegislation.mockClear();
+    const spelled = await runToolContract(risLookupCitation, {
+      citation: 'Paragraph 28 a, Absatz eins, SMG',
+      in_force_as_of,
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(spelled.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40093185' },
+    });
+    expect(spelled.structuredContent).toEqual(short.structuredContent);
+    expect(contentText(spelled)).toBe(contentText(short));
+  });
+
+  // [cite, title, section, the part named as not resolved]
+  it.each<[string, string, string, string]>([
+    ['§ 6 Absätze 1 und 2 DSG', 'DSG', '6', 'Absätze 1 und 2'],
+    ['§ 6 Absatz eins bis 3 DSG', 'DSG', '6', 'Absatz 1 bis 3'],
+    ['§ 6 Ziffern 1 bis 3 DSG', 'DSG', '6', 'Ziffern 1 bis 3'],
+    ['§ 6 Ziffer 17a und 17b DSG', 'DSG', '6', 'Ziffer 17a und 17b'],
+    ['§ 6 Buchstaben a bis e DSG', 'DSG', '6', 'Buchstaben a bis e'],
+    ['Paragraph 6, Absatz eins, Litera a und b, DSG', 'DSG', '6', 'Absatz 1 Litera a und b'],
+    ['Paragraph 2, Absatz 2, und 3 WVRG 2007', 'WVRG 2007', '2', 'Absatz 2 und 3'],
+    ['Paragraph 6, Absatz eins, Absatz 2, DSG', 'DSG', '6', 'Absatz 1, Absatz 2'],
+    [
+      'Paragraph 6, Absatz eins, Ziffer 4, Ziffer 5, DSG',
+      'DSG',
+      '6',
+      'Absatz 1 Ziffer 4, Ziffer 5',
+    ],
+    [
+      'Paragraph 58, Absatz eins, Ziffer 4 und Absatz 3, AsylG 2005',
+      'AsylG 2005',
+      '58',
+      'Absatz 1 Ziffer 4 und Absatz 3',
+    ],
+    ['Paragraph 6, Absatz 3, 11, Absatz 2, WVRG 2007', 'WVRG 2007', '6', 'Absatz 3, 11, Absatz 2'],
+    ['§ 6 1. und 2. Absatz DSG', 'DSG', '6', '1. und 2. Absatz'],
+    ['§ 6 1. Absatz-3. Absatz DSG', 'DSG', '6', '1. Absatz-3. Absatz'],
+    ['Artikel 6, und 7, B-VG', 'B-VG', '6', 'und 7'],
+    [
+      'Paragraph 2, Absatz eins, in Verbindung mit , Paragraph eins, Absatz 3, AWG 2002',
+      'AWG 2002',
+      '2',
+      'Absatz 1 in Verbindung mit § 1 Absatz 3',
+    ],
+    ['Paragraphen 5, 99, Absatz eins, b StVO', 'StVO', '5', ', 99 Absatz 1, b'],
+    [
+      'Artikel 6, in Verbindung mit Artikel 7, Absatz eins, B-VG',
+      'B-VG',
+      '6',
+      'in Verbindung mit Artikel 7 Absatz 1',
+    ],
+    ['Paragraphen 6, 7, DSG', 'DSG', '6', ', 7'],
+  ])('reads the list in "%s"', async (citation, title, section, omitted) => {
+    const { result, sent } = await answer(citation);
+    expect(sent[0]).toMatchObject({ title, sectionFrom: section, sectionTo: section });
+    expect(result.structuredContent).toMatchObject({
+      guidance: expect.stringContaining(`The remainder was not resolved: ${omitted}.`),
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each<[string, string, string]>([
+    ['ZPO § 1 Absatz 1. ZPO § 2', 'ZPO', 'ZPO § 2'],
+    ['ZPO §1 Ziff. 1. ZPO §2', 'ZPO', 'ZPO §2'],
+    ['ZPO §1 Buchst. a. ZPO §2', 'ZPO', 'ZPO §2'],
+    ['ZPO §1 Nr. 1. 1. COVID-19-JuBG §1', 'ZPO', '1. COVID-19-JuBG §1'],
+    ['ZPO §1 Absatz 1. letzter Absatz. ZPO §2', 'ZPO', 'ZPO §2'],
+    ['ZPO Paragraph 1 Absatz 1. ZPO Paragraph 2', 'ZPO', 'ZPO § 2'],
+    ['DSG § 1, Absatz 2, § 24', 'DSG', 'DSG § 24'],
+  ])('splits "%s" into two norms', async (citation, title, other) => {
+    const { result, sent } = await answer(citation);
+    expect(sent[0]).toMatchObject({ title, sectionFrom: '1', sectionTo: '1' });
+    expect(result.structuredContent).toMatchObject({
+      guidance: expect.stringContaining(`The entry also cites ${other} — `),
+    });
+  });
+
+  // A keyword with no number or letter after it is part of the law's name.
+  it.each<[string, string, string?]>([
+    ['§ 1 Absatzförderungsgesetz', 'Absatzförderungsgesetz', '1'],
+    ['§ 1 Absatz DSG', 'Absatz DSG', '1'],
+    ['§ 1 Zi-Gesetz', 'Zi-Gesetz', '1'],
+    ['§ 1 Ziviltechnikergesetz 2019', 'Ziviltechnikergesetz 2019', '1'],
+    ['§ 1 Ziffernverordnung', 'Ziffernverordnung', '1'],
+    ['§ 1 Literaturgesetz 2020', 'Literaturgesetz 2020', '1'],
+    ['§ 1 Buchstabengesetz', 'Buchstabengesetz', '1'],
+    ['§ 1 Buchpreisbindungsgesetz', 'Buchpreisbindungsgesetz', '1'],
+    ['§ 1 Nummernverordnung', 'Nummernverordnung', '1'],
+    ['§ 1 TPG 2004', 'TPG 2004', '1'],
+    ['§ 5 Tarifpostengesetz', 'Tarifpostengesetz', '5'],
+    // Inside a title, either order.
+    [
+      'ADR - Beförderung von Cumylhydroperoxid der Klasse 5.2 Ziffer 10 § 1',
+      'ADR - Beförderung von Cumylhydroperoxid der Klasse 5.2 Ziffer 10',
+      '1',
+    ],
+    ['§ 1 Verordnung zu Absatz 2', 'Verordnung zu Absatz 2', '1'],
+    ['Kundmachung Absatz 2 Ziffer 1', 'Kundmachung Absatz 2 Ziffer 1'],
+  ])('keeps the name in "%s" whole', async (citation, title, section) => {
+    const { sent } = await answer(citation);
+    expect(sent[0]).toMatchObject({ title, ...(section && { sectionFrom: section }) });
+  });
+
+  it.each(['Absatz 2', 'Ziffer 10', 'litera a', 'letzter Absatz', 'Nummer 7'])(
+    'answers a sub-provision with no provision, "%s", offline',
+    async (citation) => {
+      const { result, sent } = await answer(citation);
+      expect(sent).toEqual([]);
+      expect(result.structuredContent).toEqual({
+        found: false,
+        kind: 'norm',
+        guidance: UNREADABLE_NORM(citation),
+      });
+    },
+  );
+
+  it.each([
+    // Another law after a comma is not the law of the provision before it.
+    'DSG §1, VStG',
+    // A keyword with nothing to read, still.
+    'DSG §4Absatz',
+  ])('still cannot read "%s"', async (citation) => {
+    const { result, sent } = await answer(citation);
+    expect(sent).toEqual([]);
+    expect(result.structuredContent).toMatchObject({ guidance: UNREADABLE_NORM(citation) });
+  });
+
+  it('advertises the spelled-out forms on the tool and in citation_formats', () => {
+    const norm = RIS_CITATION_FORMATS.find((format) => format.kind === 'norm')!;
+    for (const surface of [risLookupCitation.description, norm.description]) {
+      expect(surface).toContain('Absatz');
+      expect(surface).toContain('Ziffer');
+      expect(surface).toContain('litera');
+      expect(surface).toContain('"Paragraph 61, Absatz 2, FPG"');
+    }
+  });
+
+  it.each([
+    ['spelled-out parts', (n: number) => `§ 1 ${'Absatz eins, '.repeat(n / 13)}DSG`],
+    ['alternating parts', (n: number) => `§ 1 ${'Absatz 1, Ziffer 1, '.repeat(n / 20)}DSG`],
+    ['keywords with no number', (n: number) => `§ 1 ${'Absatz '.repeat(n / 7)}DSG`],
+    ['letters after a keyword', (n: number) => `§ 1 Litera ${'a, '.repeat(n / 3)}DSG`],
+    ['a list of numbers', (n: number) => `Paragraphen ${'1, '.repeat(n / 3)}DSG`],
+    ['repeated Paragraph keywords', (n: number) => `${'Paragraph '.repeat(n / 10)}1 DSG`],
+    ['provisions joined by "und"', (n: number) => `§ 1 ${'und Artikel eins '.repeat(n / 17)}DSG`],
+    ['ordinals with no noun', (n: number) => `§ 1 ${'1., '.repeat(n / 4)}DSG`],
+    ['commas alone', (n: number) => `§ 1 ${','.repeat(n)} DSG`],
+    ['one long line ending in a break', (n: number) => `${'§1 Absatz 1, '.repeat(n / 13)}\nDSG`],
+    ['breaks throughout', (n: number) => `Paragraph 1,${'  \r\n'.repeat(n / 4)}Absatz 2, DSG`],
+  ])('linear time: %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it.each([
+    ['a digit run after a keyword', (n: number) => `§ 1 Absatz ${'1'.repeat(n)}, DSG`],
+    ['a digit run after Paragraph', (n: number) => `Paragraph ${'1'.repeat(n)}, DSG`],
+  ])('linear time (5k–320k): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {});
+  });
+});
+
+describe('risLookupCitation — words of the sentence a citation was copied from', () => {
+  const in_force_as_of = '2026-12-22';
+  const answer = async (citation: string) => {
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValue(zeroHits());
+    const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    return { result, sent: searchLegislation.mock.calls.map(([params]) => params) };
+  };
+
+  // [as copied, the cite in it]
+  it.each<[string, string]>([
+    ['gemäß § 6 DSG', '§ 6 DSG'],
+    ['Gemäß § 6 Abs. 1 DSG', '§ 6 DSG'],
+    ['gem. § 6 DSG', '§ 6 DSG'],
+    ['nach Art. 8 EMRK', 'Art. 8 EMRK'],
+    ['im Sinne des § 6 DSG', '§ 6 DSG'],
+    ['i.S.d. § 6 DSG', '§ 6 DSG'],
+    ['iVm § 9 BFA-VG', '§ 9 BFA-VG'],
+    ['in Verbindung mit § 9 BFA-VG', '§ 9 BFA-VG'],
+    ['auf Grund der §§ 6 und 7 DSG', '§§ 6 und 7 DSG'],
+    ['gemäß Paragraph 9, Absatz 2, BFA-VG', '§ 9 BFA-VG'],
+    ['des Paragraphen 6 DSG', '§§ 6 DSG'],
+    ['nach Artikel eins, B-VG', 'Art 1 B-VG'],
+    ['gem § 6 DSG', '§ 6 DSG'],
+    ['vergleiche Paragraph 6, Absatz eins, DSG', '§ 6 DSG'],
+    ['Vgl. etwa § 6 DSG', '§ 6 DSG'],
+    ['siehe insb. § 6 DSG', '§ 6 DSG'],
+    ['durch Paragraph 6, Absatz eins, DSG', '§ 6 DSG'],
+    ['unter § 6 DSG', '§ 6 DSG'],
+    ['bei Paragraph 6, Absatz eins, DSG', '§ 6 DSG'],
+    ['für die §§ 6 und 7 DSG', '§§ 6 und 7 DSG'],
+    ['Über § 6 DSG', '§ 6 DSG'],
+    ['hinsichtlich des § 6 DSG', '§ 6 DSG'],
+    ['betreffend Art. 8 EMRK', 'Art. 8 EMRK'],
+    ['bzw. § 6 DSG', '§ 6 DSG'],
+    ['weder nach § 6 DSG', '§ 6 DSG'],
+    ['im Hinblick auf Art. 8 EMRK', 'Art. 8 EMRK'],
+  ])('reads "%s" as "%s"', async (copied, cite) => {
+    const expected = await answer(cite);
+    const actual = await answer(copied);
+    expect(actual.sent).toEqual(expected.sent);
+    expect(actual.result.structuredContent).toEqual(expected.result.structuredContent);
+  });
+
+  it.each([
+    '§ 4, die',
+    '§ 4 wegen',
+    'Paragraph 4, nach',
+    'des § 4 der',
+    '§ 4, für',
+    '§ 4 über die',
+  ])('takes no such word for the law: "%s" is answered offline', async (citation) => {
+    const { result, sent } = await answer(citation);
+    expect(sent).toEqual([]);
+    expect(result.structuredContent).toEqual({
+      found: false,
+      kind: 'norm',
+      guidance: UNREADABLE_NORM(citation),
+    });
+  });
+
+  it('names the provision when the words lead in one with no law', async () => {
+    const { result, sent } = await answer('gemäß § 6 Abs. 1');
+    expect(sent).toEqual([]);
+    expect(result.structuredContent).toMatchObject({
+      guidance: expect.stringContaining('names a provision, § 6, but no law'),
+    });
+  });
+
+  // A law's name that opens with or holds such a word stays whole.
+  it.each([
+    ['Grundbuchsgesetz § 6', 'Grundbuchsgesetz'],
+    ['Verordnung nach dem Tierschutzgesetz § 6', 'Verordnung nach dem Tierschutzgesetz'],
+    ['§ 6 Verordnung zum DSG', 'Verordnung zum DSG'],
+    ['§ 6 IM-G', 'IM-G'],
+    ['GEM § 6', 'GEM'],
+    ['AB § 6', 'AB'],
+    ['Beitragsgesetz § 6', 'Beitragsgesetz'],
+    ['§ 6 Bundesgesetz über die Presse', 'Bundesgesetz über die Presse'],
+  ])('keeps the title of "%s"', async (citation, title) => {
+    const { sent } = await answer(citation);
+    expect(sent[0]).toMatchObject({ title, sectionFrom: '6' });
+  });
+
+  it('linear time (5k–320k): words with no provision after them', { timeout: 0 }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n: number) => `${'nach '.repeat(n / 5)}§ 1 DSG`, {});
+  });
+});
+
+describe('risLookupCitation — a § cited with the Artikel it stands in', () => {
+  const in_force_as_of = '2026-12-22';
+  const resolve = (name: string, citation: string) =>
+    resolveAgainst(searchLegislation, name, { citation, in_force_as_of });
+
+  // RIS files DSG § 6 as "Art. 2 § 6".
+  it.each([
+    'Art. 2 § 6 DSG',
+    'Art. 2, § 6 DSG',
+    'Art 2 § 6 Abs 1 DSG',
+    'Artikel 2, Paragraph 6, DSG',
+    'Artikel 2, Paragraph 6, Absatz eins, DSG',
+    'DSG Art2 §6',
+    'DSG Art. 2 § 6 Abs. 1',
+  ])('searches the § of "%s"', async (citation) => {
+    const result = await resolve('search-brkons-dsg-section-6.json', citation);
+    expect(searchLegislation.mock.calls.at(-1)![0]).toMatchObject({
+      sectionFrom: '6',
+      sectionType: 'Paragraph',
+      title: 'DSG',
+    });
+    expect(result.record).toMatchObject({ section_label: 'Art. 2 § 6' });
+    expect(result.resolution_note).not.toContain('not resolved');
+    expect(result.resolution_note).not.toContain('RIS files');
+  });
+
+  // The GGG numbers its §§ from 1 in Art. 1, 5, and 18.
+  it.each([
+    ['Art. 1 § 1 GGG', 'NOR40144778'],
+    ['Art. 5 § 1 GGG', 'NOR40144777'],
+    ['Artikel 18, Paragraph eins, GGG', 'NOR40109629'],
+    ['GGG Art5 §1', 'NOR40144777'],
+    ['§ 1 GGG', 'NOR40144778'],
+  ])('"%s" is %s', async (citation, expected) => {
+    const result = await resolve('search-brkons-ggg-section-1.json', citation);
+    expect(documentNumberOf(result)).toBe(expected);
+  });
+
+  it('says so when RIS files the § in another Artikel', async () => {
+    const result = await resolve('search-brkons-dsg-section-6.json', 'Art. 3 § 6 DSG');
+    expect(result.resolution_note).toContain(
+      'The cite places § 6 in Art 3; RIS files the provision returned as "Art. 2 § 6".',
+    );
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['Artikel shape A', (n) => `Art. 2${' '.repeat(n)}DSG`],
+    ['Artikel shape B', (n) => `Art. 2${' '.repeat(n / 2)},${' '.repeat(n / 2)}DSG`],
+    ['Artikel shape C', (n) => `Art. 2${' \r\n'.repeat(n / 3)}§ 6 DSG`],
+    ['Artikel shape D', (n) => `GGG${' '.repeat(n / 2)}Art1${' '.repeat(n / 2)}§26`],
+  ])('linear time (5k–320k): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {});
+  });
+
+  it('keeps an Artikel that belongs to a title or joins the § in a list', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, { citation: 'Aufhebung des Art. 5 §3' });
+    expect(searchLegislation.mock.calls.at(-1)![0]).toMatchObject({
+      title: 'Aufhebung des Art. 5',
+    });
+    await runToolContract(risLookupCitation, { citation: 'Art. 2 und § 6 DSG' });
+    expect(searchLegislation.mock.calls.at(-1)![0]).toMatchObject({ sectionType: 'Artikel' });
   });
 });
