@@ -1,0 +1,77 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "20",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "LGBLA_WI_20261109_40",
+              "Applikation": "LgblAuth",
+              "Organ": "LReg Wien",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/lgbl/WI/2026/40/20261109"
+            },
+            "Landesrecht": {
+              "Kurztitel": "Bauordnung für Wien – BO für Wien; Änderung; Wiener Kurzzeitvermietungsregistergesetz – WKVRG; Erlassung",
+              "Titel": "Gesetz, mit dem die Bauordnung für Wien geändert wird und ein Wiener Register für Kurzzeitvermietungen nach der Verordnung (EU) 2024/1028 (Wiener Kurzzeitvermietungsregistergesetz – WKVRG) eingerichtet wird",
+              "Kundmachungsdatum": "2026-11-09",
+              "Bundesland": "Wien",
+              "LgblAuth": {
+                "Lgblnummer": "LGBl. Nr. 40/2026",
+                "Typ": "Landesgesetz",
+                "Gesetzgebungsperiode": "22",
+                "BeschlussDatum": "2026-10-20",
+                "Sitzungsnummer": "15",
+                "SitzungsnummerLink": "https://www.wien.gv.at/infodat/ergdt?detvid=201962",
+                "Initiativantrag": "Initiativantrag",
+                "InitiativantragLink": "https://www.wien.gv.at/infodat/ergdt?detvid=201996",
+                "Materialien": "Materialien",
+                "MaterialienLink": "https://www.wien.gv.at/infodat/ergdt?detvid=201962",
+                "CelexNummer": {
+                  "item": "32024R1028"
+                },
+                "EuropeanLegislationIdentifier": "https://www.ris.bka.gv.at/eli/lgbl/WI/2026/40/20261109"
+              }
+            }
+          },
+          "Dokumentliste": {
+            "ContentReference": {
+              "ContentType": "MainDocument",
+              "Name": "Hauptdokument",
+              "Urls": {
+                "ContentUrl": [
+                  {
+                    "DataType": "Xml",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_WI_20261109_40/LGBLA_WI_20261109_40.xml"
+                  },
+                  {
+                    "DataType": "Html",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_WI_20261109_40/LGBLA_WI_20261109_40.html"
+                  },
+                  {
+                    "DataType": "Rtf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_WI_20261109_40/LGBLA_WI_20261109_40.rtf"
+                  },
+                  {
+                    "DataType": "Authentisch",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/LgblAuth/LGBLA_WI_20261109_40/LGBLA_WI_20261109_40.pdf"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

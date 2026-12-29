@@ -14285,3 +14285,3239 @@ describe('risLookupCitation — a § cited with the Artikel it stands in', () =>
     ]);
   });
 });
+
+describe('risLookupCitation — outer/unmatched parentheses and trailing ")" on sub-provisions (#186)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, string, string]>([
+    ['(§ 6 Abs 1 DSG)', '§ 6 Abs 1 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['((§ 6 DSG))', '§ 6 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['(§ 6 DSG).', '§ 6 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['(§ 6 DSG.)', '§ 6 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['§ 6 Abs 1 DSG)', '§ 6 Abs 1 DSG', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['(DSG §6(1))', 'DSG §6(1)', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['DSG §6(1))', 'DSG §6(1)', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['(DSG §1)', 'DSG §1', 'search-brkons-dsg-section-1.json', 'NOR40139563'],
+    ['(DSG §1', 'DSG §1', 'search-brkons-dsg-section-1.json', 'NOR40139563'],
+    ['(ABGB)', 'ABGB', 'search-brkons-abgb-section-879.json', 'NOR12018602'],
+  ])(
+    'resolves wrapped/unmatched norm "%s" identically to "%s"',
+    async (wrapped, plain, fx, doc) => {
+      searchLegislation.mockResolvedValue(page(fx));
+      const expected = await runToolContract(risLookupCitation, {
+        citation: plain,
+        in_force_as_of,
+      });
+      searchLegislation.mockClear();
+      const actual = await runToolContract(risLookupCitation, {
+        citation: wrapped,
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(actual.structuredContent).toEqual(expected.structuredContent);
+      expect(actual.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: doc },
+      });
+      expectSameOnBothSurfaces(actual);
+    },
+  );
+
+  it('resolves parenthesized consolidated ELI as norm (never gazette)', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-nor12029618.json'));
+    const plain = await runToolContract(risLookupCitation, {
+      citation: 'https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618',
+    });
+    searchLegislation.mockClear();
+    searchGazette.mockClear();
+    const wrapped = await runToolContract(risLookupCitation, {
+      citation: '(https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618)',
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(wrapped.structuredContent).toEqual(plain.structuredContent);
+    expect(wrapped.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR12029618' },
+    });
+    expectSameOnBothSurfaces(wrapped);
+  });
+
+  it('resolves wrapped ELI with closing punctuation or unmatched paren', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-nor12029618.json'));
+    for (const citation of [
+      '(https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618).',
+      '((https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618))',
+      '(https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618',
+    ]) {
+      searchLegislation.mockClear();
+      const result = await runToolContract(risLookupCitation, { citation });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'NOR12029618' },
+      });
+    }
+  });
+
+  it.each<[string, string]>([
+    ['(Art. 6 DSGVO)', 'Art. 6 DSGVO'],
+    ['((EU) 2016/679)', '(EU) 2016/679'],
+    ['Art. 6 Abs. 1 lit. a) DSGVO', 'Art. 6 Abs. 1 lit. a DSGVO'],
+    ['Art. 6 Abs. 1 Buchst. a) DSGVO', 'Art. 6 Abs. 1 lit. a DSGVO'],
+    ['(Art. 6 Abs. 1 lit. a) DSGVO)', 'Art. 6 Abs. 1 lit. a DSGVO'],
+  ])('answers wrapped/trailing-")" EU act "%s" offline (0 RIS calls)', async (citation, plain) => {
+    const expected = await runToolContract(risLookupCitation, { citation: plain });
+    const actual = await runToolContract(risLookupCitation, { citation });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(actual.structuredContent).toEqual(expected.structuredContent);
+    expect(actual.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('EUR-Lex'),
+    });
+    expectSameOnBothSurfaces(actual);
+  });
+
+  it.each<[string, string, string]>([
+    ['(RS0022961)', 'RS0022961', 'search-justiz-rs0022961.json'],
+    ['((RS0022961))', 'RS0022961', 'search-justiz-rs0022961.json'],
+    ['(RS0022961', 'RS0022961', 'search-justiz-rs0022961.json'],
+    ['RS0022961)', 'RS0022961', 'search-justiz-rs0022961.json'],
+    ['(RIS-Justiz RS0022961 [T3])', 'RIS-Justiz RS0022961 [T3]', 'search-justiz-rs0022961.json'],
+    [
+      '(ECLI:AT:VFGH:2026:G13.2025)',
+      'ECLI:AT:VFGH:2026:G13.2025',
+      'search-ecli-vfgh-g13-2025.json',
+    ],
+    ['(G 13/2025)', 'G 13/2025', 'search-vfgh-g13-2025-both.json'],
+    ['(W213 2337298-1)', 'W213 2337298-1', 'search-bvwg-w213-2337298-1.json'],
+    [
+      '(VwGH 27.6.2022, Ra 2021/03/0328)',
+      'VwGH 27.6.2022, Ra 2021/03/0328',
+      'search-vwgh-ra-2025-07-0289-both.json',
+    ],
+    [
+      '(OGH 6 Ob 236/23h (22.1.2022))',
+      'OGH 6 Ob 236/23h (22.1.2022)',
+      'search-justiz-6ob236-23h-both.json',
+    ],
+    [
+      'OGH 6 Ob 236/23h (22.1.2022))',
+      'OGH 6 Ob 236/23h (22.1.2022)',
+      'search-justiz-6ob236-23h-both.json',
+    ],
+    ['(VfSlg 19.632/2012)', 'VfSlg 19.632/2012', 'search-vfgh-vfslg-19632-both.json'],
+    ['(VwSlg 18.000 A/2010)', 'VwSlg 18.000 A/2010', 'search-vwgh-vwslg-18000-a.json'],
+  ])(
+    'resolves wrapped/unmatched case-law/collection "%s" identically to "%s"',
+    async (wrapped, plain, fx) => {
+      searchCaseLaw.mockResolvedValue(page(fx));
+      const expected = await runToolContract(risLookupCitation, { citation: plain });
+      const expectedCalls = searchCaseLaw.mock.calls.map(([p]) => p);
+      searchCaseLaw.mockClear();
+      const actual = await runToolContract(risLookupCitation, { citation: wrapped });
+      expect(searchCaseLaw.mock.calls.map(([p]) => p)).toEqual(expectedCalls);
+      expect(actual.structuredContent).toEqual(expected.structuredContent);
+      expectSameOnBothSurfaces(actual);
+    },
+  );
+
+  it('resolves wrapped gazette "(BGBl. I Nr. 165/1999)" identically to unwrapped', async () => {
+    searchGazette.mockResolvedValue(page('search-bgblpdf-165-1999-part1.json'));
+    const expected = await runToolContract(risLookupCitation, { citation: 'BGBl. I Nr. 165/1999' });
+    searchGazette.mockClear();
+    const actual = await runToolContract(risLookupCitation, { citation: '(BGBl. I Nr. 165/1999)' });
+    expect(actual.structuredContent).toEqual(expected.structuredContent);
+    expectSameOnBothSurfaces(actual);
+  });
+
+  it.each<[string, string, string, string, string]>([
+    ['§ 2 Z 1 lit a) GGG', 'GGG', '2', 'search-brkons-ggg-section-2.json', 'NOR40279819'],
+    ['(§ 2 Z 1 lit a) GGG)', 'GGG', '2', 'search-brkons-ggg-section-2.json', 'NOR40279819'],
+    ['§ 2 Z 1) GGG', 'GGG', '2', 'search-brkons-ggg-section-2.json', 'NOR40279819'],
+    ['§ 6 Abs 1) DSG', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['(§ 6 Abs 1) DSG)', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+  ])('drops trailing ")" on sub-provisions in "%s"', async (citation, title, section, fx, doc) => {
+    searchLegislation.mockResolvedValue(page(fx));
+    const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title,
+      sectionFrom: section,
+      sectionTo: section,
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: doc },
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it('drops stacked lit. a) sublit. aa) before BVergG 2018 and keeps . -chains intact', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, {
+      citation: '§ 2 Z 16 lit. a) sublit. aa) BVergG 2018',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'BVergG 2018',
+      sectionFrom: '2',
+      sectionTo: '2',
+    });
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-ggg-section-2.json'));
+    const chain = await runToolContract(risLookupCitation, {
+      citation: 'GGG §2 Z1 lit a). GGG §3',
+      in_force_as_of,
+    });
+    expect(chain.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40279819' },
+      resolution_note: expect.stringContaining('The entry also cites GGG §3'),
+    });
+    expectSameOnBothSurfaces(chain);
+  });
+
+  it('preserves negative controls: balanced inner parens, two-group parens, and bare a)', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, {
+      citation: '(§ 6 DSG) und (§ 7 DSG)',
+      in_force_as_of,
+    });
+    // Outer "(" closes at index 8 (before end), so outer parens are not unwrapped.
+    expect(searchLegislation.mock.calls[0]?.[0]?.title).toContain('und (§ 7 DSG)');
+
+    searchLegislation.mockClear();
+    await runToolContract(risLookupCitation, { citation: '§ 2 a) GGG', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]?.title).toBe('a) GGG');
+
+    searchLegislation.mockClear();
+    await runToolContract(risLookupCitation, {
+      citation: 'AufenthaltsG (NAG) § 1',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]?.title).toBe('AufenthaltsG (NAG)');
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['nested outer parens', (n) => `${'('.repeat(n / 2)}§ 6 DSG${')'.repeat(n / 2)}`],
+    ['unclosed openers', (n) => `${'('.repeat(n)}§ 6 DSG`],
+    ['unmatched closers', (n) => `§ 6 DSG${')'.repeat(n)}`],
+    ['repeated trailing-paren sub-provisions', (n) => `§ 2 ${'lit. a) '.repeat(n / 8)}GGG`],
+    [
+      'one unclosed opener before repeated trailing-paren sub-provisions',
+      (n) => `(${'lit. a) '.repeat(n / 8)}DSG`,
+    ],
+    [
+      'wrapped repeated trailing-paren numbered sub-provisions',
+      (n) => `(§ 2 ${'Z 1) '.repeat(n / 5)}GGG)`,
+    ],
+    ['one long line ending in a break inside parens', (n) => `(${'§1 x'.repeat(n / 4)}\ny)`],
+    ['breaks throughout inside parens', (n) => `(${'  \r\n'.repeat(n / 4)}§ 6 DSG)`],
+  ])('linear time (#186): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['nested parens around digit run', (n) => `(${'1'.repeat(n)})`],
+    ['unmatched closers after dots', (n) => `${'.'.repeat(n / 2)}${')'.repeat(n / 2)}`],
+    ['unclosed openers before dots', (n) => `${'('.repeat(n / 2)}${'.'.repeat(n / 2)}`],
+  ])('linear time (5k–320k, #186): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {});
+  });
+});
+
+describe('risLookupCitation — lead-in prepositions, definite articles, and genitive law titles (#184)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, string, string, string]>([
+    ['§ 879 des ABGB', 'ABGB', '879', 'search-brkons-abgb-section-879.json', 'NOR12018602'],
+    ['§ 13 Abs 3 des AVG', 'AVG', '13', 'search-brkons-avg-section-13.json', 'NOR40280794'],
+    ['§ 7 der MSV', 'MSV', '7', 'search-brkons-msv-section-7.json', 'NOR40270661'],
+    ['gemäß DSG § 6', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['nach ABGB § 879', 'ABGB', '879', 'search-brkons-abgb-section-879.json', 'NOR12018602'],
+    ['iSd DSG § 6', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['iVm DSG § 6', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['vgl. DSG § 6', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['im Sinne des DSG § 6', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['des ABGB § 879', 'ABGB', '879', 'search-brkons-abgb-section-879.json', 'NOR12018602'],
+    ['§§ 6 und 7 des DSG', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['§ 6 Abs 1 des DSG', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    ['(gemäß DSG § 6)', 'DSG', '6', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+  ])('resolves "%s" in 1 request as %s § %s → %s', async (citation, title, section, fx, doc) => {
+    searchLegislation.mockResolvedValue(page(fx));
+    const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title,
+      sectionFrom: section,
+      sectionTo: section,
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: doc },
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each([
+    'Art. 6 Abs. 1 der DSGVO',
+    'gemäß DSGVO Art. 6',
+    'Art. 1 des EG-Vertrages',
+    'ErwGr 47 der DSGVO',
+  ])('routes EU act "%s" offline to EUR-Lex (0 RIS requests)', async (citation) => {
+    const result = await runToolContract(risLookupCitation, { citation });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('EUR-Lex'),
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each<[string, string, string, 'Artikel' | 'Paragraph', string, string]>([
+    [
+      'Art. 130 Abs. 1 Z 1 des Bundes-Verfassungsgesetzes',
+      'Bundes-Verfassungsgesetz',
+      '130',
+      'Artikel',
+      'search-brkons-bvg-article-130.json',
+      'NOR40211956',
+    ],
+    [
+      'Art. 130 Abs. 1 Z 1 Bundes-Verfassungsgesetzes',
+      'Bundes-Verfassungsgesetz',
+      '130',
+      'Artikel',
+      'search-brkons-bvg-article-130.json',
+      'NOR40211956',
+    ],
+    [
+      '§ 6 des Datenschutzgesetzes',
+      'Datenschutzgesetz',
+      '6',
+      'Paragraph',
+      'search-brkons-dsg-section-6.json',
+      'NOR40195902',
+    ],
+    [
+      '§ 6 Datenschutzgesetzes',
+      'Datenschutzgesetz',
+      '6',
+      'Paragraph',
+      'search-brkons-dsg-section-6.json',
+      'NOR40195902',
+    ],
+    [
+      '§ 1 des Strafgesetzbuches',
+      'Strafgesetzbuch',
+      '1',
+      'Paragraph',
+      'search-brkons-stgb-section-1.json',
+      'NOR12029542',
+    ],
+    [
+      '§ 1 Strafgesetzbuches',
+      'Strafgesetzbuch',
+      '1',
+      'Paragraph',
+      'search-brkons-stgb-section-1.json',
+      'NOR12029542',
+    ],
+    [
+      '§ 1 des Strafgesetzbuchs',
+      'Strafgesetzbuch',
+      '1',
+      'Paragraph',
+      'search-brkons-stgb-section-1.json',
+      'NOR12029542',
+    ],
+    [
+      '§ 1 des Unternehmensgesetzbuches',
+      'Unternehmensgesetzbuch',
+      '1',
+      'Paragraph',
+      'search-brkons-ugb-section-1.json',
+      'NOR40069773',
+    ],
+    [
+      '§ 3 des Einkommensteuergesetzes 1988',
+      'Einkommensteuergesetz 1988',
+      '3',
+      'Paragraph',
+      'search-brkons-estg-section-3.json',
+      'NOR40275479',
+    ],
+    [
+      '(§ 6 des Datenschutzgesetzes)',
+      'Datenschutzgesetz',
+      '6',
+      'Paragraph',
+      'search-brkons-dsg-section-6.json',
+      'NOR40195902',
+    ],
+  ])(
+    'normalizes genitive "%s" BEFORE searching → "%s" (%s)',
+    async (citation, title, section, sectionType, fx, doc) => {
+      searchLegislation.mockResolvedValue(page(fx));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        record: { document_number: doc },
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string, string, string?]>([
+    ['Art. 1 des Bundes-Verfassungsgesetzes', 'Bundes-Verfassungsgesetz', '1'],
+    ['Art. 1 Bundes-Verfassungsgesetzes', 'Bundes-Verfassungsgesetz', '1'],
+    [
+      '§ 1 des Staatsbürgerschafts-Übergangsrechts 1985',
+      'Staatsbürgerschafts-Übergangsrecht 1985',
+      '1',
+    ],
+    [
+      '§ 1 des Statuts der Landeshauptstadt Graz',
+      'Statut der Landeshauptstadt Graz',
+      '1',
+      'steiermark',
+    ],
+    ['§ 1 des Immissionsschutzgesetzes – Luft', 'Immissionsschutzgesetz – Luft', '1'],
+  ])('sends nominative title for "%s" → "%s"', async (citation, title, section, state) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, {
+      citation,
+      in_force_as_of,
+      ...(state !== undefined && { state }),
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title,
+      sectionFrom: section,
+      sectionTo: section,
+      ...(state !== undefined && { state }),
+    });
+  });
+
+  it.each<[string, string]>([
+    ['Verordnung nach dem Tierschutzgesetz § 6', 'Verordnung nach dem Tierschutzgesetz'],
+    ['§ 6 Verordnung zum DSG', 'Verordnung zum DSG'],
+    ['§ 6 Bundesgesetz über die Presse', 'Bundesgesetz über die Presse'],
+    ['§ 1 Gesetz zum Schutze des Hausrechtes', 'Gesetz zum Schutze des Hausrechtes'],
+    [
+      'Art. 1 Änderung des Finanzausgleichsgesetzes 1985',
+      'Änderung des Finanzausgleichsgesetzes 1985',
+    ],
+    ['§ 1 Durchführung des Grenzgängerabkommens', 'Durchführung des Grenzgängerabkommens'],
+    ['AM-VO § 1', 'AM-VO'],
+    [
+      'In-vitro-Fertilisationsbehandlungs-Verordnung § 1',
+      'In-vitro-Fertilisationsbehandlungs-Verordnung',
+    ],
+    ['GEM § 6', 'GEM'],
+    ['AB § 6', 'AB'],
+  ])('keeps negative control "%s" intact → "%s"', async (citation, title) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title });
+  });
+
+  it('composes article + genitive normalization with version clauses (idF / aF)', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+    for (const citation of [
+      '§ 6 des Datenschutzgesetzes aF',
+      '§ 6 des Datenschutzgesetzes idF BGBl I 2017/120',
+    ]) {
+      searchLegislation.mockClear();
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'Datenschutzgesetz',
+        sectionFrom: '6',
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        record: { document_number: 'NOR40195902' },
+        resolution_note: expect.stringContaining('The version the cite names was not applied'),
+      });
+    }
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['lead-ins before law-first norm', (n) => `${'nach '.repeat(n / 5)}DSG § 6`],
+    ['repeated articles before law', (n) => `§ 6 ${'des '.repeat(n / 4)}ABGB`],
+    ['genitive law title with long prefix', (n) => `§ 6 des ${'a'.repeat(n)}gesetzes`],
+    ['one long line of lead-ins ending in break', (n) => `${'gemäß '.repeat(n / 6)}\nDSG § 6`],
+    [
+      'breaks throughout lead-in and genitive',
+      (n) => `gemäß${'  \r\n'.repeat(n / 4)}§ 6 des Datenschutzgesetzes`,
+    ],
+  ])('linear time (#184): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('linear time (5k–320k, #184): digit run inside genitive law title', {
+    timeout: 0,
+  }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `§ 6 des A${'1'.repeat(n)}gesetzes`, {});
+  });
+});
+
+describe('risLookupCitation — Refugee Convention aliases (GFK, FlKonv, Genfer Flüchtlingskonvention) and Abschnitt sub-provisions (#191)', () => {
+  const in_force_as_of = '2026-12-22';
+  const REFUGEE_TITLE = 'Konvention über die Rechtsstellung der Flüchtlinge';
+
+  it.each([
+    'Art. 1 GFK',
+    'art. 1 gfk',
+    'FlKonv Art1 AbschnA Z2;',
+    'Art. 1 Abschnitt A Z 2 GFK',
+    'Art. 1 Abschn. A Z 2 GFK',
+    'Art. 1 AbschnA Z 2 GFK',
+    'Art. 1 Abschnitt F lit. b GFK',
+    'GFK Art. 1 Abschnitt A Z 2',
+    'FlKonv Art1AbschnA Z2',
+    'Art. 1 Genfer Flüchtlingskonvention',
+    'Art. 1 der Genfer Flüchtlingskonvention',
+    '(Art. 1 Abschnitt A Z 2 der GFK)',
+    '(FlKonv Art1 AbschnA Z2;)',
+    'gemäß FlKonv Art1 AbschnA Z2;',
+    'gemäß Art. 1 Abschnitt A Z 2 der GFK',
+    'Art. 1 Abschnitt A lit. a) GFK',
+  ])('resolves "%s" → NOR40054674 in 1 request with no mismatch warning', async (citation) => {
+    searchLegislation.mockResolvedValue(page('search-brkons-refugee-conv-article-1.json'));
+    const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      application: 'BrKons',
+      title: REFUGEE_TITLE,
+      sectionFrom: '1',
+      sectionTo: '1',
+      sectionType: 'Artikel',
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR40054674' },
+      resolution_note: expect.stringContaining(`title "${REFUGEE_TITLE}"`),
+    });
+    const note = (result.structuredContent as { resolution_note: string }).resolution_note;
+    expect(note).not.toContain('RIS files the law returned under');
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each(['Art. 33 GFK', 'FlKonv Art 33', 'Art. 33 Genfer Flüchtlingskonvention'])(
+    'resolves "%s" → NOR40054706 in 1 request',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-refugee-conv-article-33.json'));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: REFUGEE_TITLE,
+        sectionFrom: '33',
+        sectionTo: '33',
+        sectionType: 'Artikel',
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        record: { document_number: 'NOR40054706' },
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each(['GFK', 'FlKonv', 'Genfer Flüchtlingskonvention'])(
+    'resolves bare "%s" to the Refugee Convention in 1 request',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-refugee-conv-article-1.json'));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        application: 'BrKons',
+        title: REFUGEE_TITLE,
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).not.toHaveProperty('sectionFrom');
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        record: { document_number: 'NOR40054674' },
+      });
+      const note = (result.structuredContent as { resolution_note: string }).resolution_note;
+      expect(note).not.toContain('RIS files the law returned under');
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it('strips Abschnitt across numbers, Roman numerals, EU acts, SectionOnly, and . -chains', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, { citation: '§ 1 Abschnitt 2 ABGB', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'ABGB',
+      sectionFrom: '1',
+      sectionType: 'Paragraph',
+    });
+
+    searchLegislation.mockClear();
+    await runToolContract(risLookupCitation, {
+      citation: 'Art. 1 Abschnitt II B-VG',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'B-VG',
+      sectionFrom: '1',
+      sectionType: 'Artikel',
+    });
+
+    searchLegislation.mockClear();
+    const eu = await runToolContract(risLookupCitation, { citation: 'Art. 1 Abschnitt A DSGVO' });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(eu.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('EUR-Lex'),
+    });
+
+    for (const bare of ['Art. 1 Abschnitt A Z 2', 'Art. 1 Abschn. A Z 2']) {
+      searchLegislation.mockClear();
+      const res = await runToolContract(risLookupCitation, { citation: bare });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(res.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining('names a provision, Art 1, but no law'),
+      });
+    }
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-refugee-conv-article-1.json'));
+    const chain = await runToolContract(risLookupCitation, {
+      citation: 'FlKonv Art1 Abschn. A Z2. AsylG 2005 §3',
+      in_force_as_of,
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(chain.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40054674' },
+      resolution_note: expect.stringContaining('The entry also cites AsylG 2005 §3'),
+    });
+    expectSameOnBothSurfaces(chain);
+  });
+
+  it('preserves negative controls: Abschnittsbevollmächtigter, titles with Abschnitt, and explicit state hint', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, {
+      citation: '§ 1 Abschnittsbevollmächtigter',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'Abschnittsbevollmächtigter',
+      sectionFrom: '1',
+    });
+
+    searchLegislation.mockClear();
+    await runToolContract(risLookupCitation, {
+      citation: 'Laichschonstätte Abschnitt der Traisen im Gemeindegebiet Türnitz',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'Laichschonstätte Abschnitt der Traisen im Gemeindegebiet Türnitz',
+    });
+
+    searchLegislation.mockClear();
+    await runToolContract(risLookupCitation, {
+      citation: 'Art. 1 GFK',
+      state: 'wien',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      application: 'LrKons',
+      state: 'wien',
+      title: 'GFK',
+      sectionFrom: '1',
+      sectionType: 'Artikel',
+    });
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['repeated Abschnitt sub-provisions', (n) => `Art. 1 ${'Abschnitt A '.repeat(n / 12)}GFK`],
+    ['repeated compact AbschnA sub-provisions', (n) => `Art. 1 ${'AbschnA '.repeat(n / 8)}GFK`],
+    [
+      'repeated Abschn. in chain',
+      (n) => `FlKonv Art1 ${'Abschn. A '.repeat(n / 10)}. AsylG 2005 §3`,
+    ],
+    ['repeated Roman I after Abschnitt', (n) => `Art. 1 Abschnitt ${'I'.repeat(n)}x GFK`],
+    [
+      'one long line of Abschnitt ending in break',
+      (n) => `${'Art. 1 Abschn. A '.repeat(n / 17)}\nGFK`,
+    ],
+    ['breaks throughout Abschnitt', (n) => `Art. 1${'  \r\n'.repeat(n / 4)}Abschnitt A GFK`],
+  ])('linear time (#191): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('linear time (5k–320k, #191): digit run after Abschnitt', { timeout: 0 }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `Art. 1 Abschnitt ${'1'.repeat(n)} GFK`, {});
+  });
+});
+
+describe('risLookupCitation — spelled-out gazette citations and BGBI prefix (#181)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, Record<string, unknown>, string, 'auto' | 'gazette']>([
+    [
+      'Bundesgesetzblatt Teil eins, Nr. 165 aus 1999',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil eins, Nr. 165 aus 1999',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'gazette',
+    ],
+    [
+      'Bundesgesetzblatt Teil 2, Nr. 35 aus 1997',
+      'search-bgblpdf-35-1997-part2.json',
+      { application: 'BgblPdf', number: '35/1997', part: 'part2' },
+      '1997_35_2',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil 3, Nr. 62 aus 2013',
+      'search-bgblauth-33-2013-part1.json',
+      { application: 'BgblAuth', number: '62/2013', part: 'part3' },
+      'BGBLA_2013_I_33',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil eins, 165 aus 1999',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil eins, , Nr 165 aus 1999',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil eins, Nummer 165 aus 1999',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil 1, Nr. 165 aus 1999',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil I, Nr. 165 aus 1999',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil zwei, Nr. 35 aus 1997',
+      'search-bgblpdf-35-1997-part2.json',
+      { application: 'BgblPdf', number: '35/1997', part: 'part2' },
+      '1997_35_2',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil II, Nr. 35 aus 1997',
+      'search-bgblpdf-35-1997-part2.json',
+      { application: 'BgblPdf', number: '35/1997', part: 'part2' },
+      '1997_35_2',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil drei, Nr. 62 aus 2013',
+      'search-bgblauth-33-2013-part1.json',
+      { application: 'BgblAuth', number: '62/2013', part: 'part3' },
+      'BGBLA_2013_I_33',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Teil III, Nr. 62 aus 2013',
+      'search-bgblauth-33-2013-part1.json',
+      { application: 'BgblAuth', number: '62/2013', part: 'part3' },
+      'BGBLA_2013_I_33',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt römisch zwei. Nr. 261 aus 2010',
+      'search-bgblauth-33-2013-part1.json',
+      { application: 'BgblAuth', number: '261/2010', part: 'part2' },
+      'BGBLA_2013_I_33',
+      'auto',
+    ],
+    [
+      'BGBl römisch eins 2008/2',
+      'search-bgblauth-33-2013-part1.json',
+      { application: 'BgblAuth', number: '2/2008', part: 'part1' },
+      'BGBLA_2013_I_33',
+      'auto',
+    ],
+    [
+      'Bundesgesetzblatt Nr. 194 aus 1961',
+      'search-bgblpdf-194-1961.json',
+      { application: 'BgblPdf', number: '194/1961' },
+      '1961_194_0',
+      'auto',
+    ],
+    [
+      'Reichsgesetzblatt Nr. 189 aus 1902',
+      'search-bgblalt-189-1902.json',
+      { application: 'BgblAlt', number: '189/1902' },
+      'rgb1902_0189_00685',
+      'auto',
+    ],
+    [
+      'RGBl. Nr. 189 aus 1902',
+      'search-bgblalt-189-1902.json',
+      { application: 'BgblAlt', number: '189/1902' },
+      'rgb1902_0189_00685',
+      'auto',
+    ],
+    [
+      'Staatsgesetzblatt Nr. 1 aus 1945',
+      'search-bgblpdf-1-1945.json',
+      { application: 'BgblPdf', number: '1/1945' },
+      '1945_1_0',
+      'auto',
+    ],
+    [
+      'StGBl. Nr. 1 aus 1945',
+      'search-bgblpdf-1-1945.json',
+      { application: 'BgblPdf', number: '1/1945' },
+      '1945_1_0',
+      'auto',
+    ],
+    [
+      'BGBl.I Nr 120 aus 2016',
+      'search-bgblauth-33-2013-part1.json',
+      { application: 'BgblAuth', number: '120/2016', part: 'part1' },
+      'BGBLA_2013_I_33',
+      'auto',
+    ],
+    [
+      '(Bundesgesetzblatt Teil eins, Nr. 165 aus 1999)',
+      'search-bgblpdf-165-1999-part1.json',
+      { application: 'BgblPdf', number: '165/1999', part: 'part1' },
+      '1999_165_1',
+      'auto',
+    ],
+    [
+      'BGBI. I Nr. 33/2013',
+      'search-bgblauth-33-2013-part1.json',
+      { application: 'BgblAuth', number: '33/2013', part: 'part1' },
+      'BGBLA_2013_I_33',
+      'auto',
+    ],
+  ])(
+    'resolves "%s" (%s) via 1 gazette request',
+    async (citation, fixture, expectedParams, docNum, kind) => {
+      searchGazette.mockResolvedValue(page(fixture));
+      const result = await runToolContract(risLookupCitation, { citation, kind, in_force_as_of });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(searchGazette).toHaveBeenCalledTimes(1);
+      expect(searchGazette.mock.calls[0]?.[0]).toEqual(expectedParams);
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'gazette',
+        record: { document_number: docNum },
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string, string]>([
+    ['Landesgesetzblatt Nr. 40 aus 2026', 'wien', '40/2026'],
+    ['Landesgesetzblatt Nummer 40 aus 2026', 'wien', '40/2026'],
+    ['LGBl.Nr. 64 aus 2010', 'tirol', '64/2010'],
+    ['LGBl. für Wien Nr. 39 aus 1987', 'wien', '39/1987'],
+  ])(
+    'routes state spelled-out gazette "%s" (state %s) as LGBl. %s',
+    async (citation, state, num) => {
+      searchGazette.mockResolvedValue(page('search-lgblauth-40-2026-wien.json'));
+      const result = await runToolContract(risLookupCitation, { citation, state });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(searchGazette).toHaveBeenCalledTimes(1);
+      expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+        application: 'LgblAuth',
+        number: num,
+        state,
+      });
+      expect(result.structuredContent).toMatchObject({ found: true, kind: 'gazette' });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it('normalizes every cite in a spelled-out gazette chain and names later cites cleanly', async () => {
+    searchGazette.mockResolvedValue(page('search-bgblpdf-165-1999-part1.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation:
+        'Bundesgesetzblatt Teil eins, Nr. 165 aus 1999, zuletzt geändert durch Bundesgesetzblatt Teil eins, Nr. 70 aus 2024',
+      in_force_as_of,
+    });
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '165/1999',
+      part: 'part1',
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      kind: 'gazette',
+      record: { document_number: '1999_165_1' },
+      resolution_note: expect.stringContaining('BGBl. I Nr. 70/2024 (zuletzt geändert durch)'),
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it('resolves Case 3 ("Paragraph 6, DSG, Bundesgesetzblatt Teil eins, Nr. 165 aus 1999") to DSG § 6, never the gazette', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'Paragraph 6, DSG, Bundesgesetzblatt Teil eins, Nr. 165 aus 1999',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      application: 'BrKons',
+      title: 'DSG',
+      sectionFrom: '6',
+      sectionTo: '6',
+      sectionType: 'Paragraph',
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR40195902' },
+    });
+    expectSameOnBothSurfaces(result);
+  });
+
+  it('preserves negative controls: bare gazette titles stay norm searches, dRGBl stays unread with 0 requests', async () => {
+    for (const title of [
+      'Bundesgesetzblattgesetz',
+      'Bundesgesetz über das Bundesgesetzblatt 2004',
+      'Verlautbarung der Verordnungen der Cybersicherheitsbehörde im Bundesgesetzblatt II',
+      'Index zum Landesgesetzblatt für Tirol',
+    ]) {
+      searchLegislation.mockClear();
+      searchGazette.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await lookup({ citation: title, in_force_as_of });
+      expect(searchGazette, title).not.toHaveBeenCalled();
+      expect(searchLegislation, title).toHaveBeenCalled();
+      expect(searchLegislation.mock.calls[0]?.[0], title).toMatchObject({ title });
+      expect(res.kind, title).toBe('norm');
+    }
+
+    searchLegislation.mockClear();
+    searchGazette.mockClear();
+    const drgbl = await runToolContract(risLookupCitation, {
+      citation: 'dRGBl. römisch eins S 807 aus 1938',
+      in_force_as_of,
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(drgbl.structuredContent).toMatchObject({ found: false });
+
+    const drgblChain = await runToolContract(risLookupCitation, {
+      citation:
+        'dRGBl. römisch eins S 807 aus 1938, zuletzt geändert durch Bundesgesetzblatt Teil eins, Nr. 46 aus 2025',
+      in_force_as_of,
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(drgblChain.structuredContent).toMatchObject({
+      found: false,
+      kind: 'gazette',
+      guidance: expect.stringContaining('BGBl. I Nr. 46/2025 (zuletzt geändert durch)'),
+    });
+    expectSameOnBothSurfaces(drgblChain);
+  });
+
+  it('handles state-suffixed organ with aus, state-missing spelled LGBl, forced kind norm on Case 3, and forced kind gazette on dRGBl', async () => {
+    searchGazette.mockResolvedValue(page('search-lgblauth-40-2026-wien.json'));
+    const noe = await lookup({ citation: 'LGBlNÖ Nr. 72 aus 2016' });
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'LgblAuth',
+      number: '72/2016',
+      state: 'niederoesterreich',
+    });
+    expect(noe.found).toBe(true);
+
+    searchGazette.mockClear();
+    const needsState = await runToolContract(risLookupCitation, {
+      citation: 'Landesgesetzblatt Nr. 40 aus 2026',
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(needsState.structuredContent).toMatchObject({
+      found: false,
+      kind: 'gazette',
+      guidance: expect.stringContaining('LGBl. Nr. 40/2026'),
+    });
+    expectSameOnBothSurfaces(needsState);
+
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+    const forcedNorm = await lookup({
+      citation: 'Paragraph 6, DSG, Bundesgesetzblatt Teil eins, Nr. 165 aus 1999',
+      kind: 'norm',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(forcedNorm).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR40195902' },
+    });
+
+    const forcedDrgbl = await lookup({
+      citation: 'dRGBl. römisch eins S 807 aus 1938',
+      kind: 'gazette',
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(forcedDrgbl).toMatchObject({ found: false, kind: 'gazette' });
+  });
+
+  it.each<[string, (n: number) => string]>([
+    [
+      'repeated "Bundesgesetzblatt Teil " without numbers',
+      (n) => 'Bundesgesetzblatt Teil '.repeat(Math.floor(n / 23)),
+    ],
+    [
+      'repeated commas and spaces after Teil eins',
+      (n) => `Bundesgesetzblatt Teil eins${', '.repeat(Math.floor(n / 2))}Nr. 165 aus 1999`,
+    ],
+    [
+      'repeated spelled-out gazette chains',
+      (n) =>
+        'Bundesgesetzblatt Teil eins, Nr. 165 aus 1999, zuletzt geändert durch '.repeat(
+          Math.floor(n / 70),
+        ),
+    ],
+    [
+      'one long line of spelled-out gazette prefixes ending in a break',
+      (n) => `${'Bundesgesetzblatt Teil '.repeat(Math.floor(n / 23))}\ny`,
+    ],
+    [
+      'breaks throughout a spelled-out gazette cite',
+      (n) => `Bundesgesetzblatt${'  \r\n'.repeat(Math.floor(n / 4))}Teil eins, Nr. 165 aus 1999`,
+    ],
+  ])('stays linear (#181): %s', { timeout: 0 }, async (_shape, build) => {
+    searchGazette.mockResolvedValue(zeroHits());
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['digit run before aus', (n) => `Bundesgesetzblatt Teil eins, Nr. ${'1'.repeat(n)} aus 1999`],
+    ['digit run after aus', (n) => `Bundesgesetzblatt Teil eins, Nr. 165 aus ${'1'.repeat(n)}`],
+  ])('stays linear (5k–320k, #181): %s', { timeout: 0 }, async (_shape, build) => {
+    searchGazette.mockResolvedValue(zeroHits());
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {});
+  });
+});
+
+describe('risLookupCitation — "in der (Stamm)Fassung", "i.d.F.", and "i. d. F." version clauses (#182)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each([
+    '§ 9 BFA-VG in der Fassung BGBl. I Nr. 56/2018',
+    '§ 9 BFA-VG, in der Fassung des BGBl. I Nr. 56/2018',
+    '§ 9 BFA-VG i.d.F. BGBl. I Nr. 56/2018',
+    '§ 9 BFA-VG i. d. F. BGBl. I Nr. 56/2018',
+    '§ 9 BFA-VG zuletzt in der Fassung BGBl. I Nr. 56/2018',
+    '§ 9 BFA-VG, zuletzt in der Fassung BGBl. I Nr. 56/2018',
+    'BFA-VG in der Fassung BGBl. I Nr. 56/2018 § 9',
+    'BFA-VG § 9 in der Fassung BGBl. I Nr. 56/2018',
+    'Paragraph 9, BFA-VG in der Fassung Bundesgesetzblatt Teil eins, Nr. 56 aus 2018',
+    '§ 9 BFA-VG in der Stammfassung BGBl. I Nr. 87/2012',
+    '§ 9 BFA-VG in der Stammfassung',
+  ])(
+    'resolves "%s" → BFA-VG § 9 (NOR40278181) in 1 request with version-not-applied note',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-bfa-vg-section-9.json'));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        application: 'BrKons',
+        title: 'BFA-VG',
+        sectionFrom: '9',
+        sectionTo: '9',
+        sectionType: 'Paragraph',
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'NOR40278181' },
+        resolution_note: expect.stringContaining('The version the cite names was not applied'),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string, string]>([
+    ['§ 254 ABGB in der Fassung des 2. ErwSchG', 'ABGB', '254'],
+    ['§ 59 Abs. 4 GSpG in der Fassung , der GSpG-Novelle 2008', 'GSpG', '59'],
+    ['MRG §16 Abs1 in der Fassung 3. WÄG Art 2', 'MRG', '16'],
+    ['MRG §16 Abs1 i.d.F. 3. WÄG Art 2', 'MRG', '16'],
+    ['MRG §16 Abs1 i. d. F. 3. WÄG Art 2', 'MRG', '16'],
+  ])(
+    'drops named amending act in "%s" → %s § %s with version-not-applied note',
+    async (citation, title, section) => {
+      searchLegislation.mockResolvedValue(
+        pageRefiled('search-brkons-celex.json', { abbreviation: title }),
+      );
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Paragraph',
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        resolution_note: expect.stringContaining('The version the cite names was not applied'),
+      });
+      expect(
+        (result.structuredContent as { resolution_note: string }).resolution_note,
+      ).not.toContain('also cites');
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each([
+    'BFA-VG in der Fassung BGBl. I Nr. 56/2018',
+    'BFA-VG i.d.F. BGBl. I Nr. 56/2018',
+    'BFA-VG i. d. F. BGBl. I Nr. 56/2018',
+    'BFA-VG in der Stammfassung BGBl. I Nr. 87/2012',
+  ])(
+    'routes provision-free "%s" to bare BFA-VG with version-not-applied note, never gazette',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-bfa-vg-section-9.json'));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toEqual({
+        application: 'BrKons',
+        inForceAsOf: in_force_as_of,
+        pageSize: 100,
+        title: 'BFA-VG',
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        resolution_note: expect.stringContaining('The version the cite names was not applied'),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it('preserves #82/#86 invariants and bare law titles carrying "in der Fassung" without provision or gazette', async () => {
+    // Amending-act Roman Artikel keeps gazette route
+    searchGazette.mockResolvedValue(zeroHits());
+    await lookup({ citation: 'AngG in der Fassung des BG 3.7.1975 BGBl 1975/418 ArtII Abs1' });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblPdf',
+      number: '418/1975',
+    });
+
+    // Gazette-named law before clause keeps gazette route
+    searchGazette.mockClear();
+    await lookup({
+      citation: '2. COVID-19-MaßnahmenV BGBl II 278/2021 in der Fassung BGBl II 394/2021 §11 Abs3',
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblAuth',
+      number: '278/2021',
+      part: 'part2',
+    });
+
+    // Cite opening with clause keeps gazette reading
+    for (const openClause of ['in der Fassung BGBl 1/2000 §1', 'i.d.F. BGBl 1/2000 §1']) {
+      searchGazette.mockClear();
+      searchLegislation.mockClear();
+      await lookup({ citation: openClause });
+      expect(searchLegislation, openClause).not.toHaveBeenCalled();
+      expect(searchGazette.mock.calls[0]?.[0], openClause).toMatchObject({ number: '1/2000' });
+    }
+
+    // Bare law title carrying "in der Fassung" without provision or gazette stays intact
+    searchLegislation.mockClear();
+    searchGazette.mockClear();
+    const title =
+      'Abänderung des Bundes-Verfassungsgesetzes in der Fassung von 1929 hinsichtlich des Schulwesens';
+    searchLegislation.mockResolvedValue(
+      pageRefiled('search-brkons-celex.json', { shortTitle: title }),
+    );
+    const bare = await runToolContract(risLookupCitation, {
+      citation: title,
+      in_force_as_of: '2026-12-29',
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title });
+    expect((bare.structuredContent as { resolution_note: string }).resolution_note).not.toContain(
+      'was not applied',
+    );
+  });
+
+  it('handles . -chains carrying "in der Fassung" / "i. d. F." ordinals and lowercase stammfassung', async () => {
+    for (const citation of [
+      'MRG §16 Abs1 in der Fassung 3. WÄG Art 2. ZPO §1',
+      'MRG §16 Abs1 i. d. F. des 3. WÄG Art 2. ZPO §1',
+    ]) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(
+        pageRefiled('search-brkons-celex.json', { abbreviation: 'MRG' }),
+      );
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'MRG',
+        sectionFrom: '16',
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        resolution_note: expect.stringContaining('The version the cite names was not applied'),
+      });
+      expect((res.structuredContent as { resolution_note: string }).resolution_note).toContain(
+        'The entry also cites ZPO §1',
+      );
+      expectSameOnBothSurfaces(res);
+    }
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-bfa-vg-section-9.json'));
+    const lowerStamm = await lookup({
+      citation: '§ 9 BFA-VG in der stammfassung',
+      kind: 'norm',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'BFA-VG',
+      sectionFrom: '9',
+    });
+    expect(lowerStamm).toMatchObject({
+      found: true,
+      kind: 'norm',
+      resolution_note: expect.stringContaining('The version the cite names was not applied'),
+    });
+  });
+
+  it.each<[string, (n: number) => string]>([
+    [
+      'repeated "in der Fassung " before section',
+      (n) => `ABGB ${'in der Fassung '.repeat(Math.floor(n / 15))}§1`,
+    ],
+    [
+      'repeated "in der Stammfassung " after law',
+      (n) => `§ 9 BFA-VG ${'in der Stammfassung '.repeat(Math.floor(n / 20))}`,
+    ],
+    ['repeated "i.d.F. " runs', (n) => `ABGB ${'i.d.F. '.repeat(Math.floor(n / 7))}§1`],
+    ['repeated "i. d. F. " runs', (n) => `ABGB ${'i. d. F. '.repeat(Math.floor(n / 9))}§1`],
+    [
+      'one long line of "in der Fassung" ending in a break',
+      (n) => `ABGB §1${' in der Fassung'.repeat(Math.floor(n / 15))}\ny`,
+    ],
+    [
+      'breaks throughout version clause',
+      (n) => `§ 9 BFA-VG${'  \r\n'.repeat(Math.floor(n / 4))}in der Fassung BGBl. I Nr. 56/2018`,
+    ],
+  ])('stays linear (#182): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('stays linear (5k–320k, #182): ordinal digit run after "in der Fassung "', {
+    timeout: 0,
+  }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(
+      (n) => `MRG §16 Abs1 in der Fassung ${'1'.repeat(n)}. WÄG Art 2`,
+      {},
+    );
+  });
+});
+
+describe('risLookupCitation — provision + law before a gazette reference resolves the provision (#189)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, string, string, 'Paragraph' | 'Artikel', 'auto' | 'norm']>([
+    [
+      '§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      '§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      'norm',
+    ],
+    [
+      '§ 28 Abs. 1 VwGVG BGBl. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      'VwGVG § 28 Abs. 1, BGBl. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      'VwGVG § 28 Abs. 1 BGBl. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      '§ 28 VwGVG, BGBI. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      '(§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013)',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      '§ 6 DSG, BGBl. I Nr. 165/1999',
+      'search-brkons-dsg-section-6.json',
+      'DSG',
+      '6',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      '§ 6 des DSG, BGBl. I Nr. 165/1999',
+      'search-brkons-dsg-section-6.json',
+      'DSG',
+      '6',
+      'Paragraph',
+      'auto',
+    ],
+    [
+      'Art. 1 GFK, BGBl. Nr. 55/1955',
+      'search-brkons-refugee-conv-article-1.json',
+      'Konvention über die Rechtsstellung der Flüchtlinge',
+      '1',
+      'Artikel',
+      'auto',
+    ],
+  ])(
+    'resolves "%s" (fixture %s) as norm %s %s (%s, kind %s) without version-not-applied note',
+    async (citation, fixture, title, section, sectionType, kind) => {
+      searchLegislation.mockResolvedValue(page(fixture));
+      const result = await runToolContract(risLookupCitation, { citation, kind, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        application: 'BrKons',
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({ found: true, kind: 'norm' });
+      expect(
+        (result.structuredContent as { resolution_note: string }).resolution_note,
+      ).not.toContain('was not applied');
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it('handles state and historical gazette organs, and composes with idF / idgF', async () => {
+    searchLegislation.mockResolvedValue(page('search-lrkons-stmk-baug-section-5.json'));
+    const stmk = await runToolContract(risLookupCitation, {
+      citation: '§ 5 Stmk. BauG, LGBl. Nr. 59/1995',
+      state: 'steiermark',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      application: 'LrKons',
+      state: 'steiermark',
+      title: 'Stmk. BauG',
+      sectionFrom: '5',
+    });
+    expect(stmk.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'LST40001048' },
+    });
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-vwgvg-section-28.json'));
+    const withIdf = await runToolContract(risLookupCitation, {
+      citation: '§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013 idF BGBl. I Nr. 57/2018',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(withIdf.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR40196850' },
+      resolution_note: expect.stringContaining('The version the cite names was not applied'),
+    });
+    expectSameOnBothSurfaces(withIdf);
+
+    searchLegislation.mockClear();
+    const withIdgf = await runToolContract(risLookupCitation, {
+      citation: '§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013 idgF',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(withIdgf.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR40196850' },
+    });
+    expect(
+      (withIdgf.structuredContent as { resolution_note: string }).resolution_note,
+    ).not.toContain('was not applied');
+  });
+
+  it('on norm miss, makes 0 gazette searches and names the clean norm miss before offering the gazette', async () => {
+    for (const [citation, expectedHead, expectedGazette] of [
+      [
+        '§ 999 VwGVG, BGBl. I Nr. 33/2013',
+        'No document for VwGVG § 999 in force on 2026-12-22.',
+        'BGBl. I Nr. 33/2013',
+      ],
+      [
+        'VwGVG § 999 Abs. 1, BGBl. I Nr. 33/2013',
+        'No document for VwGVG § 999 in force on 2026-12-22.',
+        'BGBl. I Nr. 33/2013',
+      ],
+      [
+        '§ 11 Abs. 3 2. COVID-19-MaßnahmenV, BGBl. II Nr. 278/2021',
+        'No document for 2. COVID-19-MaßnahmenV § 11 in force on 2026-12-22.',
+        'BGBl. II Nr. 278/2021',
+      ],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchGazette.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette, citation).not.toHaveBeenCalled();
+      expect(result.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+      const guidance = (result.structuredContent as { guidance: string }).guidance;
+      expect(guidance.startsWith(expectedHead), citation).toBe(true);
+      expect(guidance, citation).toContain(expectedGazette);
+      expect(guidance.indexOf(expectedHead)).toBeLessThan(guidance.indexOf(expectedGazette));
+      expectSameOnBothSurfaces(result);
+    }
+  });
+
+  it.each([
+    '2. COVID-19-MaßnahmenV BGBl II 278/2021 idF BGBl II 394/2021 §11 Abs3',
+    '4. COVID-19-SchutzmaßnahmenV BGBI II 58/2021 idF BGBl II 111/2021 §2',
+    'BGBl. I Nr. 33/2013',
+    'BGBl. I Nr. 33/2013 Art. 1',
+    'BGBl. I Nr. 33/2013 § 1',
+    'AngG idF BGBl 1975/418 ArtII',
+    '§ 1 BGBl. I Nr. 33/2013',
+    'Art. 1 des BGBl. I Nr. 33/2013',
+    'VwGVG, BGBl. I Nr. 33/2013',
+  ])('negative control "%s" keeps its gazette reading', async (citation) => {
+    searchGazette.mockResolvedValue(zeroHits());
+    const result = await lookup({ citation, in_force_as_of });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(result.kind).toBe('gazette');
+  });
+
+  it('handles historical RGBl/StGBl organs, state miss guidance with state hint, forced kind gazette, and version-clause miss parity', async () => {
+    for (const [citation, title, section] of [
+      ['§ 64 Tierseuchengesetz, RGBl. Nr. 177/1909', 'Tierseuchengesetz', '64'],
+      ['§ 1 Adelsaufhebungsgesetz, StGBl. Nr. 211/1919', 'Adelsaufhebungsgesetz', '1'],
+      ['§§ 28 und 29 VwGVG, BGBl. I Nr. 33/2013', 'VwGVG', '28'],
+      ['VwGVG §§ 28 und 29, BGBl. I Nr. 33/2013', 'VwGVG', '28'],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchGazette.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await lookup({ citation, in_force_as_of });
+      expect(searchGazette, citation).not.toHaveBeenCalled();
+      expect(searchLegislation.mock.calls[0]?.[0], citation).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionType: 'Paragraph',
+      });
+      expect(res.kind, citation).toBe('norm');
+    }
+
+    // State norm miss includes state hint in offered LGBl. recipe
+    searchLegislation.mockClear();
+    searchGazette.mockClear();
+    searchLegislation.mockResolvedValue(zeroHits());
+    const stateMiss = await runToolContract(risLookupCitation, {
+      citation: '§ 999 Stmk. BauG, LGBl. Nr. 59/1995',
+      state: 'steiermark',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(stateMiss.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('citation: "LGBl. Nr. 59/1995", state: \'steiermark\''),
+    });
+    expectSameOnBothSurfaces(stateMiss);
+
+    // Base gazette + idF miss offers base gazette, NOT amending gazette
+    searchLegislation.mockClear();
+    const baseAndIdf = await lookup({
+      citation: '§ 999 VwGVG, BGBl. I Nr. 33/2013 idF BGBl. I Nr. 57/2018',
+      in_force_as_of,
+    });
+    expect(baseAndIdf.guidance).toContain('BGBl. I Nr. 33/2013');
+    expect(baseAndIdf.guidance).not.toContain('57/2018');
+
+    // Explicit kind: 'gazette' still resolves the gazette issue
+    searchGazette.mockClear();
+    searchGazette.mockResolvedValue(page('search-bgblauth-33-2013-part1.json'));
+    const forcedGazette = await lookup({
+      citation: '§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013',
+      kind: 'gazette',
+    });
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(forcedGazette).toMatchObject({
+      found: true,
+      kind: 'gazette',
+      record: { document_number: 'BGBLA_2013_I_33' },
+    });
+  });
+
+  it.each<[string, (n: number) => string]>([
+    [
+      'long law text before gazette prefix',
+      (n) => `§ 28 Abs. 1 ${'A'.repeat(n)}, BGBl. I Nr. 33/2013`,
+    ],
+    [
+      'repeated gazette cites after provision',
+      (n) => `§ 28 VwGVG${', BGBl. I Nr. 33/2013'.repeat(Math.floor(n / 21))}`,
+    ],
+    [
+      'repeated bare gazette prefixes after provision',
+      (n) => `§ 28 VwGVG, ${'BGBl. '.repeat(Math.floor(n / 6))}`,
+    ],
+    [
+      'one long line of gazette cites ending in a break',
+      (n) => `§ 28 VwGVG${', BGBl. I Nr. 33/2013'.repeat(Math.floor(n / 21))}\ny`,
+    ],
+    [
+      'breaks throughout provision+law+gazette',
+      (n) => `§ 28 VwGVG${'  \r\n'.repeat(Math.floor(n / 4))}, BGBl. I Nr. 33/2013`,
+    ],
+  ])('stays linear (#189): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('stays linear (5k–320k, #189): long gazette number after provision+law', {
+    timeout: 0,
+  }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `§ 28 VwGVG, BGBl. I Nr. ${'1'.repeat(n)}/2013`, {});
+  });
+});
+
+describe('risLookupCitation — "idgF" and current-version markers (#190)', () => {
+  const in_force_as_of = '2026-12-29';
+
+  it.each<[string, string, string, string]>([
+    ['§ 28 VwGVG idgF', 'search-brkons-vwgvg-section-28.json', 'VwGVG', '28'],
+    ['§ 28 VwGVG, idgF', 'search-brkons-vwgvg-section-28.json', 'VwGVG', '28'],
+    ['§ 28 VwGVG idgF.', 'search-brkons-vwgvg-section-28.json', 'VwGVG', '28'],
+    ['§ 6 DSG i.d.g.F.', 'search-brkons-dsg-section-6.json', 'DSG', '6'],
+    ['§ 6 DSG i. d. g. F.', 'search-brkons-dsg-section-6.json', 'DSG', '6'],
+    ['§ 6 DSG idjgF', 'search-brkons-dsg-section-6.json', 'DSG', '6'],
+    ['§ 6 DSG i.d.j.g.F.', 'search-brkons-dsg-section-6.json', 'DSG', '6'],
+    ['§ 6 DSG in der geltenden Fassung', 'search-brkons-dsg-section-6.json', 'DSG', '6'],
+    ['§ 6 DSG in der jeweils geltenden Fassung', 'search-brkons-dsg-section-6.json', 'DSG', '6'],
+    ['§ 6 DSG in der derzeit geltenden Fassung', 'search-brkons-dsg-section-6.json', 'DSG', '6'],
+    [
+      '§ 6 des Datenschutzgesetzes idgF',
+      'search-brkons-dsg-section-6.json',
+      'Datenschutzgesetz',
+      '6',
+    ],
+    ['ABGB idgF § 879', 'search-brkons-abgb-section-879.json', 'ABGB', '879'],
+    ['ABGB § 879 idgF', 'search-brkons-abgb-section-879.json', 'ABGB', '879'],
+  ])(
+    'drops bare current-version marker in "%s" (fixture %s) → %s § %s with no version-not-applied note',
+    async (citation, fixture, title, section) => {
+      searchLegislation.mockResolvedValue(page(fixture));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        application: 'BrKons',
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Paragraph',
+      });
+      expect(result.structuredContent).toMatchObject({ found: true, kind: 'norm' });
+      expect(
+        (result.structuredContent as { resolution_note: string }).resolution_note,
+      ).not.toContain('was not applied');
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each([
+    'AsylG 2005 idgF',
+    'AsylG 2005, idgF',
+    'AsylG 2005 i.d.g.F.',
+    'AsylG 2005 in der geltenden Fassung',
+  ])(
+    'drops bare current-version marker on bare law "%s" in 1 request with no version note',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-asylg-section-3.json'));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toEqual({
+        application: 'BrKons',
+        inForceAsOf: in_force_as_of,
+        pageSize: 100,
+        title: 'AsylG 2005',
+      });
+      expect(result.structuredContent).toMatchObject({ found: true, kind: 'norm' });
+      expect(
+        (result.structuredContent as { resolution_note: string }).resolution_note,
+      ).not.toContain('was not applied');
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it.each<[string, string, string, string, 'Paragraph' | 'Artikel']>([
+    [
+      '§ 13 AVG idgF BGBl. I Nr. 86/2026',
+      'search-brkons-avg-section-13.json',
+      'AVG',
+      '13',
+      'Paragraph',
+    ],
+    [
+      'WrKonsÜbk Art. 61 idgF BGBl. Nr. 318/1969',
+      'search-brkons-celex.json',
+      'WrKonsÜbk',
+      '61',
+      'Artikel',
+    ],
+    [
+      '§ 28 VwGVG in der geltenden Fassung BGBl. I Nr. 88/2023',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+    ],
+  ])(
+    'routes "%s" (fixture %s) to norm %s %s (%s) WITH version-not-applied note',
+    async (citation, fixture, title, section, sectionType) => {
+      searchLegislation.mockResolvedValue(page(fixture));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        resolution_note: expect.stringContaining('The version the cite names was not applied'),
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it('preserves negative controls: standalone idgF, dated historical clauses, and gazette-before-idgF (#82)', async () => {
+    for (const standalone of ['idgF', 'in der geltenden Fassung']) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      await lookup({ citation: standalone, in_force_as_of });
+      expect(searchLegislation.mock.calls[0]?.[0], standalone).toMatchObject({ title: standalone });
+    }
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(zeroHits());
+    await lookup({
+      citation: 'ASVG in der vor dem 01.01.1989 geltenden Fassung §90',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'ASVG in der vor dem 01.01.1989 geltenden Fassung',
+      sectionFrom: '90',
+    });
+
+    searchLegislation.mockClear();
+    searchGazette.mockClear();
+    searchGazette.mockResolvedValue(zeroHits());
+    const tir = await lookup({ citation: 'Tir BauO LGBlTir 1928/12 idgF §3 Abs2', in_force_as_of });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette.mock.calls[0]?.[0]).toMatchObject({
+      application: 'LgblAuth',
+      number: '12/1928',
+      state: 'tirol',
+    });
+    expect(tir.kind).toBe('gazette');
+
+    // Word merely starting with idgF is not stripped
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(zeroHits());
+    await lookup({ citation: '§ 28 VwGVG idgFx', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({ title: 'VwGVG idgFx' });
+  });
+
+  it('handles idgF + spelled gazette, dotted i.d.g.F. + gazette, abbreviation-first/provision-free idgF + gazette, and . -chain with i. d. g. F.', async () => {
+    for (const [citation, fixture, title, section] of [
+      [
+        '§ 28 VwGVG idgF Bundesgesetzblatt Teil eins, Nr. 88 aus 2023',
+        'search-brkons-vwgvg-section-28.json',
+        'VwGVG',
+        '28',
+      ],
+      [
+        '§ 28 VwGVG i.d.g.F. BGBl. I Nr. 88/2023',
+        'search-brkons-vwgvg-section-28.json',
+        'VwGVG',
+        '28',
+      ],
+      [
+        '§ 28 VwGVG i. d. g. F. BGBl. I Nr. 88/2023',
+        'search-brkons-vwgvg-section-28.json',
+        'VwGVG',
+        '28',
+      ],
+      ['AVG idgF BGBl. I Nr. 86/2026 § 13', 'search-brkons-avg-section-13.json', 'AVG', '13'],
+      ['AVG idgF BGBl. I Nr. 86/2026', 'search-brkons-avg-section-13.json', 'AVG', undefined],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchGazette.mockClear();
+      searchLegislation.mockResolvedValue(page(fixture));
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette, citation).not.toHaveBeenCalled();
+      expect(searchLegislation.mock.calls[0]?.[0], citation).toMatchObject({
+        title,
+        ...(section !== undefined && { sectionFrom: section }),
+      });
+      expect(res.structuredContent, citation).toMatchObject({
+        found: true,
+        kind: 'norm',
+        resolution_note: expect.stringContaining('The version the cite names was not applied'),
+      });
+      expectSameOnBothSurfaces(res);
+    }
+
+    // Dotted i. d. g. F. ending the first norm of a . -chain splits only at the final dot
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-abgb-section-879.json'));
+    const chain = await runToolContract(risLookupCitation, {
+      citation: 'ABGB § 879 i. d. g. F. ZPO § 1',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'ABGB',
+      sectionFrom: '879',
+    });
+    const note = (chain.structuredContent as { resolution_note: string }).resolution_note;
+    expect(note).toContain('The entry also cites ZPO § 1');
+    expect(note).not.toContain('was not applied');
+    expectSameOnBothSurfaces(chain);
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['repeated "idgF " runs', (n) => `§ 28 VwGVG ${'idgF '.repeat(Math.floor(n / 5))}`],
+    ['repeated "i.d.g.F. " runs', (n) => `§ 6 DSG ${'i.d.g.F. '.repeat(Math.floor(n / 9))}`],
+    ['repeated "i. d. g. F. " runs', (n) => `§ 6 DSG ${'i. d. g. F. '.repeat(Math.floor(n / 12))}`],
+    [
+      'repeated "in der jeweils geltenden Fassung " runs',
+      (n) => `§ 6 DSG ${'in der jeweils geltenden Fassung '.repeat(Math.floor(n / 33))}`,
+    ],
+    [
+      'one long line of "idgF" ending in a break',
+      (n) => `§ 28 VwGVG${' idgF'.repeat(Math.floor(n / 5))}\ny`,
+    ],
+    [
+      'breaks throughout current-version marker',
+      (n) => `§ 28 VwGVG${'  \r\n'.repeat(Math.floor(n / 4))}in der geltenden Fassung`,
+    ],
+  ])('stays linear (#190): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('stays linear (5k–320k, #190): long law name before idgF', { timeout: 0 }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `§ 28 A${'1'.repeat(n)} idgF`, {});
+  });
+});
+
+describe('risLookupCitation — Roman-numbered Artikel (#183)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, string, string, 'Artikel' | 'Paragraph', string]>([
+    [
+      'EGZPO Art. XLII',
+      'search-brkons-egzpo-article-42.json',
+      'EGZPO',
+      '42',
+      'Artikel',
+      'NOR12020116',
+    ],
+    [
+      'Art. XLII EGZPO',
+      'search-brkons-egzpo-article-42.json',
+      'EGZPO',
+      '42',
+      'Artikel',
+      'NOR12020116',
+    ],
+    [
+      'EGZPO ArtXLII',
+      'search-brkons-egzpo-article-42.json',
+      'EGZPO',
+      '42',
+      'Artikel',
+      'NOR12020116',
+    ],
+    ['Art. III EGVG', 'search-brkons-egvg-article-3.json', 'EGVG', '3', 'Artikel', 'NOR40258126'],
+    ['art. III EGVG', 'search-brkons-egvg-article-3.json', 'EGVG', '3', 'Artikel', 'NOR40258126'],
+    ['EGJN Art. IX', 'search-brkons-egjn-article-9.json', 'EGJN', '9', 'Artikel', 'NOR12039771'],
+    ['Art. IX EGJN', 'search-brkons-egjn-article-9.json', 'EGJN', '9', 'Artikel', 'NOR12039771'],
+    [
+      'Art. XIIIa EGZPO',
+      'search-brkons-egzpo-article-13a.json',
+      'EGZPO',
+      '13a',
+      'Artikel',
+      'NOR12038557',
+    ],
+    [
+      'EGZPO Art. XIIIa',
+      'search-brkons-egzpo-article-13a.json',
+      'EGZPO',
+      '13a',
+      'Artikel',
+      'NOR12038557',
+    ],
+    ['Art. V § 1 GGG', 'search-brkons-ggg-section-1.json', 'GGG', '1', 'Paragraph', 'NOR40144777'],
+    ['GGG Art. V § 1', 'search-brkons-ggg-section-1.json', 'GGG', '1', 'Paragraph', 'NOR40144777'],
+    ['GGG Art. V, § 1', 'search-brkons-ggg-section-1.json', 'GGG', '1', 'Paragraph', 'NOR40144777'],
+    [
+      '(GGG Art. V, § 1)',
+      'search-brkons-ggg-section-1.json',
+      'GGG',
+      '1',
+      'Paragraph',
+      'NOR40144777',
+    ],
+    [
+      'Art. V § 1 GGG idgF',
+      'search-brkons-ggg-section-1.json',
+      'GGG',
+      '1',
+      'Paragraph',
+      'NOR40144777',
+    ],
+    [
+      'Art. XVII § 2 EGZPO',
+      'search-brkons-egzpo-article-17.json',
+      'EGZPO',
+      '2',
+      'Paragraph',
+      'NOR12160144',
+    ],
+    [
+      'Art. XLII EGZPO, RGBl. Nr. 112/1895',
+      'search-brkons-egzpo-article-42.json',
+      'EGZPO',
+      '42',
+      'Artikel',
+      'NOR12020116',
+    ],
+    [
+      'Art. III EGVG, BGBl. I Nr. 87/2008',
+      'search-brkons-egvg-article-3.json',
+      'EGVG',
+      '3',
+      'Artikel',
+      'NOR40258126',
+    ],
+  ])(
+    'resolves "%s" → %s (%s %s) in 1 request',
+    async (citation, fixtureName, title, section, sectionType, docNo) => {
+      searchLegislation.mockResolvedValue(page(fixtureName));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: docNo },
+      });
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it('handles Roman Artikel ranges, lists, and standalone provisions (0 RIS reqs)', async () => {
+    for (const [citation, expectedRemainder] of [
+      ['Art. II-IV EGVG', '-IV'],
+      ['Art. II und III EGVG', 'und III'],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'EGVG',
+        sectionFrom: '2',
+        sectionTo: '2',
+        sectionType: 'Artikel',
+      });
+      expect((res.structuredContent as { guidance: string }).guidance).toContain(
+        `The remainder was not resolved: ${expectedRemainder}.`,
+      );
+      expectSameOnBothSurfaces(res);
+    }
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(zeroHits());
+    const commaList = await runToolContract(risLookupCitation, {
+      citation: 'EGVG Art. II, Art. III',
+      in_force_as_of,
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'EGVG',
+      sectionFrom: '2',
+      sectionTo: '2',
+      sectionType: 'Artikel',
+    });
+    expect((commaList.structuredContent as { guidance: string }).guidance).toMatch(
+      /The entry also cites EGVG Art(?:\. III| 3)/,
+    );
+
+    // Standalone Roman Artikel return SectionOnly offline (0 RIS requests, never NOR30003767).
+    for (const [citation, label] of [
+      ['Art. I', 'Art 1'],
+      ['Art. XLII', 'Art 42'],
+    ] as const) {
+      searchLegislation.mockClear();
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(res.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(`names a provision, ${label}, but no law`),
+      });
+      expectSameOnBothSurfaces(res);
+    }
+  });
+
+  it('preserves negative controls: lowercase Roman, invalid Roman, Art 15 A, ABGB §1330 A, and amending-act gazettes', async () => {
+    for (const citation of ['Art. iv EGVG', 'Art. IIII EGVG', 'Art. VX EGVG', 'Art. IM EGVG']) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await lookup({ citation, in_force_as_of });
+      if (searchLegislation.mock.calls.length > 0) {
+        expect(searchLegislation.mock.calls[0]?.[0], citation).not.toHaveProperty('sectionFrom');
+      }
+      expect(res.found, citation).toBe(false);
+    }
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(zeroHits());
+    await lookup({ citation: 'Art 15 A B-VG', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'B-VG',
+      sectionFrom: '15A',
+      sectionType: 'Artikel',
+    });
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(zeroHits());
+    await lookup({ citation: 'ABGB §1330 A', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'ABGB',
+      sectionFrom: '1330',
+      sectionType: 'Paragraph',
+    });
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['repeated Art. prefixes with no Roman numeral', (n) => 'Art. '.repeat(Math.floor(n / 5))],
+    ['repeated Roman Artikel items', (n) => `EGZPO ${'Art. I '.repeat(Math.floor(n / 7))}`],
+    [
+      'one long line of Roman Artikel ending in a break',
+      (n) => `${'Art. I x '.repeat(Math.floor(n / 9))}\ny`,
+    ],
+    [
+      'breaks throughout Roman Artikel',
+      (n) => `Art. XLII${'  \r\n'.repeat(Math.floor(n / 4))}EGZPO`,
+    ],
+  ])('stays linear (#183): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('stays linear (5k–320k, #183): long invalid Roman run after Art.', {
+    timeout: 0,
+  }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `Art. ${'M'.repeat(n)} EGZPO`, {});
+  });
+});
+
+describe('risLookupCitation — Art. X § Y paragraph fallback & euGuidance fold-in (#185)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, string, string, string]>([
+    ['Art. 6 § 1 EMRK', 'search-brkons-emrk-article-6.json', '6', '1', 'NOR12016937'],
+    ['EMRK Art 8 § 1', 'search-brkons-emrk-article-8.json', '8', '1', 'NOR12016939'],
+    ['EMRK Art. 6 § 1', 'search-brkons-emrk-article-6.json', '6', '1', 'NOR12016937'],
+    ['Art. 6, § 1 EMRK', 'search-brkons-emrk-article-6.json', '6', '1', 'NOR12016937'],
+    ['EMRK Art. 6, § 1', 'search-brkons-emrk-article-6.json', '6', '1', 'NOR12016937'],
+    ['(EMRK Art. 6, § 1)', 'search-brkons-emrk-article-6.json', '6', '1', 'NOR12016937'],
+    ['Art. 6 § 1 lit. c EMRK', 'search-brkons-emrk-article-6.json', '6', '1', 'NOR12016937'],
+    ['Art. 6 § 1 der EMRK', 'search-brkons-emrk-article-6.json', '6', '1', 'NOR12016937'],
+  ])(
+    'resolves "%s" via 2-request Artikel fallback to %s with paragraph note',
+    async (citation, fixtureName, art, para, docNo) => {
+      searchLegislation.mockResolvedValueOnce(zeroHits()).mockResolvedValueOnce(page(fixtureName));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(2);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'EMRK',
+        sectionFrom: para,
+        sectionType: 'Paragraph',
+      });
+      expect(searchLegislation.mock.calls[1]?.[0]).toMatchObject({
+        title: 'EMRK',
+        sectionFrom: art,
+        sectionTo: art,
+        sectionType: 'Artikel',
+      });
+      expect(searchLegislation.mock.calls[0]?.[2]).toBe(searchLegislation.mock.calls[1]?.[2]);
+      expect(result.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: docNo },
+        resolution_note: expect.stringContaining(`read as paragraph ${para} of Art ${art}`),
+      });
+      expect(
+        (result.structuredContent as { resolution_note: string }).resolution_note,
+      ).not.toContain('also cites');
+      expectSameOnBothSurfaces(result);
+    },
+  );
+
+  it('rejects nonexistent § inside a §-bearing Artikel via the same-law § guard', async () => {
+    for (const [citation, fallbackFixture, title, art] of [
+      ['Art. 5 § 99 GGG', 'search-brkons-ggg-article-5.json', 'GGG', '5'],
+      ['GGG Art. 5 § 99', 'search-brkons-ggg-article-5.json', 'GGG', '5'],
+      ['Art. 17 § 99 EGZPO', 'search-brkons-egzpo-article-17.json', 'EGZPO', '17'],
+      ['Art. 2 § 99 DSG', 'search-brkons-nor40212006.json', 'DSG', '2'],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchLegislation
+        .mockResolvedValueOnce(zeroHits())
+        .mockResolvedValueOnce(page(fallbackFixture));
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation, citation).toHaveBeenCalledTimes(2);
+      expect(result.structuredContent, citation).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(`${title} Art ${art} § 99`),
+      });
+      expectSameOnBothSurfaces(result);
+    }
+  });
+
+  it('does not let an unrelated law carrying § on the same page block EMRK Art. 6', async () => {
+    const emrk = page('search-brkons-emrk-article-6.json');
+    const unrelated = page('search-brkons-ggg-article-5.json').hits[0]!;
+    searchLegislation.mockResolvedValueOnce(zeroHits()).mockResolvedValueOnce({
+      ...emrk,
+      hits: [...emrk.hits, unrelated],
+      total: emrk.total + 1,
+    });
+    const result = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 § 1 EMRK',
+      in_force_as_of,
+    });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR12016937' },
+    });
+  });
+
+  it('names Art X and section_type Artikel in guidance when both searches miss', async () => {
+    for (const [citation, date, art] of [
+      ['Art. 99 § 1 EMRK', '2026-12-22', '99'],
+      ['Art. 6 § 1 EMRK', '1900-01-01', '6'],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const result = await runToolContract(risLookupCitation, { citation, in_force_as_of: date });
+      expect(searchLegislation).toHaveBeenCalledTimes(2);
+      const guidance = (result.structuredContent as { guidance: string }).guidance;
+      expect(guidance).toContain(`EMRK Art ${art} § 1`);
+      expect(guidance).toContain(`section_from/to: '${art}', section_type: 'Artikel'`);
+      expectSameOnBothSurfaces(result);
+    }
+  });
+
+  it('preserves primary miss guidance with failurePhrase on fallback RIS failure, and rethrows caller abort', async () => {
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockRejectedValueOnce(serviceUnavailable('RIS down'));
+    const failed = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 § 1 EMRK',
+      in_force_as_of,
+    });
+    expect(failed.isError).not.toBe(true);
+    const guidance = (failed.structuredContent as { guidance: string }).guidance;
+    expect(guidance).toContain('No document for EMRK Art 6 § 1');
+    expect(guidance).toContain(
+      "The fallback search for Art 6 (section_type: 'Artikel') failed — RIS was unavailable",
+    );
+
+    searchLegislation.mockClear();
+    const abortController = new AbortController();
+    const abortError = new DOMException('Cancelled', 'AbortError');
+    searchLegislation.mockResolvedValueOnce(zeroHits()).mockImplementationOnce(async () => {
+      abortController.abort(abortError);
+      throw abortError;
+    });
+    const ctx = createMockContext({
+      errors: risLookupCitation.errors,
+      signal: abortController.signal,
+    });
+    await expect(
+      risLookupCitation.handler(
+        risLookupCitation.input.parse({ citation: 'Art. 6 § 1 EMRK', in_force_as_of }),
+        ctx,
+      ),
+    ).rejects.toThrow('Cancelled');
+  });
+
+  it('parses ordinal-led "1. ZPMRK Art. 1 § 1" identically to "Art. 1 § 1 1. ZPMRK"', async () => {
+    for (const citation of ['1. ZPMRK Art. 1 § 1', 'Art. 1 § 1 1. ZPMRK']) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      await lookup({ citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(2);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: '1. ZPMRK',
+        sectionFrom: '1',
+        sectionType: 'Paragraph',
+      });
+      expect(searchLegislation.mock.calls[1]?.[0]).toMatchObject({
+        title: '1. ZPMRK',
+        sectionFrom: '1',
+        sectionType: 'Artikel',
+      });
+    }
+  });
+
+  it('euGuidance cites Art X (never § Y) offline with 0 RIS requests for EU acts (#185 fold-in)', async () => {
+    for (const citation of ['Art. 6 § 1 DSGVO', 'DSGVO Art. 6 § 1', 'DSGVO Art. 6, § 1']) {
+      searchLegislation.mockClear();
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation, citation).not.toHaveBeenCalled();
+      expect(res.structuredContent, citation).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining('DSGVO Art 6 is EU law'),
+      });
+      const guidance = (res.structuredContent as { guidance: string }).guidance;
+      expect(guidance, citation).toContain("norm: 'DSGVO Art6'");
+      expect(guidance, citation).not.toContain('DSGVO § 1');
+      expectSameOnBothSurfaces(res);
+    }
+  });
+});
+
+describe('risLookupCitation — comma between Artikel and § in law-first cites (#187)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each([
+    'GGG Art. 5, § 1',
+    'GGG, Art. 5, § 1',
+    'GGG Art. 5, § 1 Abs. 1',
+    'Art. 5, § 1 GGG',
+    'GGG Art. 5 § 1',
+  ])(
+    'resolves "%s" → NOR40144777 (Art. 5 § 1) in 1 request with no also-cites clause',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-ggg-section-1.json'));
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'GGG',
+        sectionFrom: '1',
+        sectionType: 'Paragraph',
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'NOR40144777' },
+      });
+      expect((res.structuredContent as { resolution_note: string }).resolution_note).not.toContain(
+        'The entry also cites',
+      );
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('keeps subsequent comma-joined provisions in others after merging Art. 5, § 1', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-ggg-section-1.json'));
+    const twoParas = await runToolContract(risLookupCitation, {
+      citation: 'GGG Art. 5, § 1, § 2',
+      in_force_as_of,
+    });
+    expect(twoParas.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40144777' },
+      resolution_note: expect.stringContaining('The entry also cites GGG Art 5 § 2'),
+    });
+    expectSameOnBothSurfaces(twoParas);
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-ggg-section-1.json'));
+    const nextArt = await runToolContract(risLookupCitation, {
+      citation: 'GGG Art. 5, § 1, Art. 6',
+      in_force_as_of,
+    });
+    expect(nextArt.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40144777' },
+      resolution_note: expect.stringContaining('The entry also cites GGG Art. 6'),
+    });
+    expect(
+      (nextArt.structuredContent as { resolution_note: string }).resolution_note,
+    ).not.toContain('Art 5 Art. 6');
+  });
+
+  it('keeps negative controls as lists: Art. 7, Art. 18; Art. 2 Abs. 1, § 6; Art. 2 und/u § 6', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const twoArts = await lookup({ citation: 'B-VG Art. 7, Art. 18', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'B-VG',
+      sectionFrom: '7',
+      sectionType: 'Artikel',
+    });
+    expect(twoArts.guidance).toContain('The entry also cites B-VG Art. 18');
+
+    searchLegislation.mockClear();
+    const withSub = await lookup({ citation: 'DSG Art. 2 Abs. 1, § 6', in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'DSG',
+      sectionFrom: '2',
+      sectionType: 'Artikel',
+    });
+    expect(withSub.guidance).toContain('The entry also cites DSG § 6');
+
+    for (const [citation, rem] of [
+      ['DSG Art. 2 und § 6', 'und § 6'],
+      ['DSG Art. 2 u § 6', 'u § 6'],
+    ] as const) {
+      searchLegislation.mockClear();
+      const joined = await lookup({ citation, in_force_as_of });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'DSG',
+        sectionFrom: '2',
+        sectionType: 'Artikel',
+      });
+      expect(joined.guidance).toContain(`The remainder was not resolved: ${rem}.`);
+    }
+  });
+});
+
+describe('risLookupCitation — resolution_note and guidance for later provisions (#188)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, string, string, 'Artikel' | 'Paragraph', string]>([
+    ['DSG §5 iVm B-VG, Art 9', 'DSG', '5', 'Paragraph', 'The entry also cites B-VG Art 9'],
+    ['DSG §5 und B-VG, Art 9', 'DSG', '5', 'Paragraph', 'The entry also cites B-VG Art 9'],
+    ['DSG §5 sowie B-VG, Art 9', 'DSG', '5', 'Paragraph', 'The entry also cites B-VG Art 9'],
+    ['DSG §5 bzw. B-VG, Art 9', 'DSG', '5', 'Paragraph', 'The entry also cites B-VG Art 9'],
+    ['DSG §5 i.V.m. B-VG, Art 9', 'DSG', '5', 'Paragraph', 'The entry also cites B-VG Art 9'],
+    ['DSG §5 iVm B-VG, § 9', 'DSG', '5', 'Paragraph', 'The entry also cites B-VG § 9'],
+    ['DSG Art. 2 iVm B-VG, Art. 9', 'DSG', '2', 'Artikel', 'The entry also cites B-VG Art. 9'],
+    [
+      'DSG §5 iVm B-VG, Art 9, Art 10',
+      'DSG',
+      '5',
+      'Paragraph',
+      'The entry also cites B-VG Art 9 and B-VG Art 10',
+    ],
+    [
+      'DSG §5, §6 iVm B-VG, Art 9',
+      'DSG',
+      '5',
+      'Paragraph',
+      'The entry also cites DSG §6 and B-VG Art 9',
+    ],
+  ])(
+    'switches active law on comma-provision in "%s" (both hit and miss)',
+    async (citation, title, section, sectionType, expectedPhrase) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+      const hit = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionType,
+      });
+      expect((hit.structuredContent as { resolution_note: string }).resolution_note).toContain(
+        expectedPhrase,
+      );
+      expectSameOnBothSurfaces(hit);
+
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const miss = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect((miss.structuredContent as { guidance: string }).guidance).toContain(expectedPhrase);
+      expectSameOnBothSurfaces(miss);
+    },
+  );
+
+  it('carries Art N onto later comma-joined § items in lists and . -chains without leaking onto Art items', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-ggg-section-1.json'));
+    for (const [citation, expected] of [
+      ['GGG Art5 §1, §2', 'The entry also cites GGG Art 5 §2'],
+      ['GGG Art5 §1, §2, §3', 'The entry also cites GGG Art 5 §2 and GGG Art 5 §3'],
+      ['GGG Art. V § 1, § 2', 'The entry also cites GGG Art 5 § 2'],
+      ['GGG Art5 §1, Art 6', 'The entry also cites GGG Art 6'],
+    ] as const) {
+      searchLegislation.mockClear();
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(res.structuredContent, citation).toMatchObject({
+        found: true,
+        record: { document_number: 'NOR40144777' },
+        resolution_note: expect.stringContaining(expected),
+      });
+      if (citation.includes('Art 6')) {
+        expect(
+          (res.structuredContent as { resolution_note: string }).resolution_note,
+        ).not.toContain('Art 5 Art 6');
+      }
+      expectSameOnBothSurfaces(res);
+    }
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(zeroHits());
+    const chain = await runToolContract(risLookupCitation, {
+      citation: 'ZPO §179. GGG Art5 §1, §2',
+      in_force_as_of,
+    });
+    expect((chain.structuredContent as { guidance: string }).guidance).toContain(
+      'The entry also cites GGG Art5 §1 and GGG Art 5 §2',
+    );
+  });
+
+  it('captures joiners and second laws after law-first Art. N § M', async () => {
+    for (const [citation, fixtureName, title, section, expected] of [
+      [
+        'DSG Art. 2 § 6 iVm § 7',
+        'search-brkons-dsg-section-6.json',
+        'DSG',
+        '6',
+        'The remainder was not resolved: iVm § 7.',
+      ],
+      [
+        'GGG Art. 5 § 1 und § 2',
+        'search-brkons-ggg-section-1.json',
+        'GGG',
+        '1',
+        'The remainder was not resolved: und § 2.',
+      ],
+      [
+        'GGG Art. 5, § 1 iVm § 2',
+        'search-brkons-ggg-section-1.json',
+        'GGG',
+        '1',
+        'The remainder was not resolved: iVm § 2.',
+      ],
+      [
+        'GGG Art. 5 § 1 iVm B-VG Art. 9',
+        'search-brkons-ggg-section-1.json',
+        'GGG',
+        '1',
+        'The entry also cites B-VG Art. 9',
+      ],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(page(fixtureName));
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation, citation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0], citation).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionType: 'Paragraph',
+      });
+      expect(
+        (res.structuredContent as { resolution_note: string }).resolution_note,
+        citation,
+      ).toContain(expected);
+      expectSameOnBothSurfaces(res);
+    }
+  });
+
+  it.each<[string, string, string, 'Artikel' | 'Paragraph', string]>([
+    ['DSG Art2 iVm §6Abs1', 'DSG', '2', 'Artikel', 'iVm §6Abs1'],
+    ['DSG §5 iVm §6Abs1', 'DSG', '5', 'Paragraph', 'iVm §6Abs1'],
+    ['DSG §5Abs1 iVm §6Abs1', 'DSG', '5', 'Paragraph', 'Abs1 iVm §6Abs1'],
+    ['DSG §5Abs1Z2 iVm §6', 'DSG', '5', 'Paragraph', 'Abs1Z2 iVm §6'],
+    ['DSG Art2 iVm §6Abs1Z2', 'DSG', '2', 'Artikel', 'iVm §6Abs1Z2'],
+    ['DSG Art2 iVm §6Abs1, Z2', 'DSG', '2', 'Artikel', 'iVm §6Abs1, Z2'],
+    ['B-VG Art10 Abs1lit. b iVm §3', 'B-VG', '10', 'Artikel', 'Abs1lit. b iVm §3'],
+  ])(
+    'captures attached compact sub-provisions in "%s" remainder',
+    async (citation, title, section, sectionType, expectedOmitted) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionType,
+      });
+      expect((res.structuredContent as { guidance: string }).guidance).toContain(
+        `The remainder was not resolved: ${expectedOmitted}.`,
+      );
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('does not falsely switch law on a trailing lowercase litera letter before a comma', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const res = await lookup({ citation: 'DSG §5 Abs1 lit a und b, §6', in_force_as_of });
+    expect(res.guidance).toContain('The entry also cites DSG §6');
+    expect(res.guidance).not.toContain('also cites b §6');
+  });
+
+  it.each<[string, (n: number) => string]>([
+    [
+      'repeated word-joiner law candidates before comma',
+      (n) => `DSG §5${' und A'.repeat(Math.floor(n / 6))}, §6`,
+    ],
+    [
+      'repeated suspended-hyphen und before comma',
+      (n) => `DSG §5${' A- und'.repeat(Math.floor(n / 7))} B, §6`,
+    ],
+    [
+      'repeated compact Abs1 tokens after joiner',
+      (n) => `DSG Art2 iVm §6${'Abs1'.repeat(Math.floor(n / 4))}`,
+    ],
+    [
+      'one long line of comma provisions ending in a break',
+      (n) => `GGG Art5 §1${', §2'.repeat(Math.floor(n / 4))}\ny`,
+    ],
+    [
+      'breaks throughout joined provisions',
+      (n) => `DSG §5 iVm B-VG${'  \r\n'.repeat(Math.floor(n / 4))}, Art 9`,
+    ],
+  ])('stays linear (#188): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('stays linear (5k–320k, #188): long digit run after iVm § ending in .x', {
+    timeout: 0,
+  }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `GGG Art1 iVm §${'1'.repeat(n)}.x`, {});
+  });
+});
+
+describe('risLookupCitation — fix-round edge cases (#181–#190)', () => {
+  const in_force_as_of = '2026-12-29';
+
+  // Item 1: Abbreviation-first norms without sub-provisions followed by ", <gazette>" or ", <version>"
+  it.each<[string, string, string, string, 'Paragraph' | 'Artikel', boolean]>([
+    [
+      'StGB § 75, BGBl. Nr. 60/1974',
+      'search-brkons-stgb-section-1.json',
+      'StGB',
+      '75',
+      'Paragraph',
+      false,
+    ],
+    [
+      'DSG § 6, BGBl. I Nr. 165/1999',
+      'search-brkons-dsg-section-6.json',
+      'DSG',
+      '6',
+      'Paragraph',
+      false,
+    ],
+    [
+      'DSG § 6, Bundesgesetzblatt Teil eins, Nr. 165 aus 1999',
+      'search-brkons-dsg-section-6.json',
+      'DSG',
+      '6',
+      'Paragraph',
+      false,
+    ],
+    [
+      'VwGVG § 28, BGBl. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      false,
+    ],
+    [
+      'VwGVG § 28,BGBl. I Nr. 33/2013',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      false,
+    ],
+    [
+      'DSG §6Abs1, BGBl. I Nr. 165/1999',
+      'search-brkons-dsg-section-6.json',
+      'DSG',
+      '6',
+      'Paragraph',
+      false,
+    ],
+    [
+      'EGZPO Art. XLII, RGBl. Nr. 112/1895',
+      'search-brkons-egzpo-article-42.json',
+      'EGZPO',
+      '42',
+      'Artikel',
+      false,
+    ],
+    [
+      'BFA-VG § 9, in der Fassung BGBl. I Nr. 56/2018',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+    [
+      'BFA-VG § 9, zuletzt in der Fassung BGBl. I Nr. 56/2018',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+    [
+      'BFA-VG § 9, i.d.F. BGBl. I Nr. 56/2018',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+    [
+      'BFA-VG § 9, i. d. F. BGBl. I Nr. 56/2018',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+    [
+      'BFA-VG § 9, idF BGBl. I Nr. 56/2018',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+    [
+      'BFA-VG § 9, zuletzt idF BGBl. I Nr. 56/2018',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+    [
+      'BFA-VG § 9, in der Stammfassung',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+    [
+      'AVG § 13, idgF BGBl. I Nr. 86/2026',
+      'search-brkons-avg-section-13.json',
+      'AVG',
+      '13',
+      'Paragraph',
+      true,
+    ],
+    ['ABGB § 879, idgF', 'search-brkons-abgb-section-879.json', 'ABGB', '879', 'Paragraph', false],
+    ['ABGB § 879, idgF.', 'search-brkons-abgb-section-879.json', 'ABGB', '879', 'Paragraph', false],
+    [
+      'ABGB § 879, i.d.g.F.',
+      'search-brkons-abgb-section-879.json',
+      'ABGB',
+      '879',
+      'Paragraph',
+      false,
+    ],
+    [
+      'ABGB § 879, in der geltenden Fassung',
+      'search-brkons-abgb-section-879.json',
+      'ABGB',
+      '879',
+      'Paragraph',
+      false,
+    ],
+    [
+      'ABGB § 879, in der jeweils geltenden Fassung',
+      'search-brkons-abgb-section-879.json',
+      'ABGB',
+      '879',
+      'Paragraph',
+      false,
+    ],
+    ['EMRK Art. 6, idgF', 'search-brkons-emrk-article-6.json', 'EMRK', '6', 'Artikel', false],
+    [
+      'VwGVG § 28, BGBl. I Nr. 33/2013 idF BGBl. I Nr. 57/2018',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      true,
+    ],
+    [
+      'VwGVG § 28, (BGBl. I Nr. 33/2013)',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      'Paragraph',
+      false,
+    ],
+    [
+      'BFA-VG § 9, (idF BGBl. I Nr. 56/2018)',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      'Paragraph',
+      true,
+    ],
+  ])(
+    'Item 1: resolves abbreviation-first comma-tail "%s" → %s %s (%s, versionCited=%s)',
+    async (citation, fixture, title, section, sectionType, versionCited) => {
+      searchLegislation.mockResolvedValue(page(fixture));
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType,
+      });
+      expect(res.structuredContent).toMatchObject({ found: true, kind: 'norm' });
+      const note = (res.structuredContent as { resolution_note: string }).resolution_note;
+      if (versionCited) {
+        expect(note).toContain('The version the cite names was not applied');
+      } else {
+        expect(note).not.toContain('was not applied');
+      }
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('Item 1: extracts gazetteRef in miss guidance and preserves comma negative controls', async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const miss = await runToolContract(risLookupCitation, {
+      citation: 'VwGVG § 999, BGBl. I Nr. 33/2013',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'VwGVG',
+      sectionFrom: '999',
+      sectionType: 'Paragraph',
+    });
+    expect(miss.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('BGBl. I Nr. 33/2013'),
+    });
+    expectSameOnBothSurfaces(miss);
+
+    // Negative controls: non-clause comma tails still fail offline (0 RIS calls).
+    for (const unreadable of [
+      'DSG §1, Artenschutz',
+      'DSG §1, VStG',
+      'DSG §1, Artenschutz idF BGBl. I Nr. 165/1999',
+    ]) {
+      searchLegislation.mockClear();
+      searchGazette.mockClear();
+      const res = await runToolContract(risLookupCitation, {
+        citation: unreadable,
+        in_force_as_of,
+      });
+      expect(searchLegislation, unreadable).not.toHaveBeenCalled();
+      expect(searchGazette, unreadable).not.toHaveBeenCalled();
+      expect(res.structuredContent, unreadable).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining('Could not read a norm citation'),
+      });
+    }
+
+    // Multi-provision comma lists and GGG Art. 5, § 1 merge stay unchanged.
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-1.json'));
+    const multi = await lookup({ citation: 'DSG §1, §24', in_force_as_of });
+    expect(multi.resolution_note).toContain('The entry also cites DSG §24');
+
+    searchLegislation.mockClear();
+    searchLegislation.mockResolvedValue(page('search-brkons-ggg-section-1.json'));
+    const merged = await lookup({ citation: 'GGG Art. 5, § 1', in_force_as_of });
+    expect(merged.record).toMatchObject({ document_number: 'NOR40144777' });
+    expect(merged.resolution_note).not.toContain('also cites');
+  });
+
+  // Item 2: Parenthesized promulgation gazettes and version/current-version clauses
+  it.each<[string, string, string, string | undefined, boolean, string | undefined]>([
+    [
+      '§ 6 DSG (BGBl. I Nr. 165/1999)',
+      'search-brkons-dsg-section-6.json',
+      'DSG',
+      '6',
+      false,
+      undefined,
+    ],
+    [
+      '§ 6 DSG (Bundesgesetzblatt Teil eins, Nr. 165 aus 1999)',
+      'search-brkons-dsg-section-6.json',
+      'DSG',
+      '6',
+      false,
+      undefined,
+    ],
+    [
+      '§ 28 Abs. 1 VwGVG (BGBl. I Nr. 33/2013)',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      false,
+      undefined,
+    ],
+    [
+      '§ 5 Stmk. BauG (LGBl. Nr. 59/1995)',
+      'search-lrkons-stmk-baug-section-5.json',
+      'Stmk. BauG',
+      '5',
+      false,
+      'steiermark',
+    ],
+    [
+      '§ 9 BFA-VG (idF BGBl. I Nr. 56/2018)',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      true,
+      undefined,
+    ],
+    [
+      '§ 9 BFA-VG (in der Fassung BGBl. I Nr. 56/2018)',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      true,
+      undefined,
+    ],
+    [
+      '§ 9 BFA-VG (i.d.F. BGBl. I Nr. 56/2018)',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      true,
+      undefined,
+    ],
+    [
+      '§ 9 BFA-VG (zuletzt in der Fassung BGBl. I Nr. 56/2018)',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      true,
+      undefined,
+    ],
+    [
+      '§ 9 BFA-VG (in der Stammfassung)',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      true,
+      undefined,
+    ],
+    ['§ 28 VwGVG (idgF)', 'search-brkons-vwgvg-section-28.json', 'VwGVG', '28', false, undefined],
+    [
+      '§ 28 VwGVG (in der geltenden Fassung)',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      false,
+      undefined,
+    ],
+    [
+      '§ 13 AVG (idgF BGBl. I Nr. 86/2026)',
+      'search-brkons-avg-section-13.json',
+      'AVG',
+      '13',
+      true,
+      undefined,
+    ],
+    ['VwGVG (idgF) § 28', 'search-brkons-vwgvg-section-28.json', 'VwGVG', '28', false, undefined],
+    [
+      'VwGVG (in der geltenden Fassung) § 28',
+      'search-brkons-vwgvg-section-28.json',
+      'VwGVG',
+      '28',
+      false,
+      undefined,
+    ],
+    [
+      'BFA-VG (idF BGBl. I Nr. 56/2018) § 9',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      true,
+      undefined,
+    ],
+    [
+      'BFA-VG (in der Fassung BGBl. I Nr. 56/2018) § 9',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      '9',
+      true,
+      undefined,
+    ],
+    [
+      'AVG (idgF BGBl. I Nr. 86/2026) § 13',
+      'search-brkons-avg-section-13.json',
+      'AVG',
+      '13',
+      true,
+      undefined,
+    ],
+    [
+      'AsylG 2005 (idgF)',
+      'search-brkons-asylg-section-3.json',
+      'AsylG 2005',
+      undefined,
+      false,
+      undefined,
+    ],
+    [
+      'BFA-VG (idF BGBl. I Nr. 56/2018)',
+      'search-brkons-bfa-vg-section-9.json',
+      'BFA-VG',
+      undefined,
+      true,
+      undefined,
+    ],
+    ['ABGB (aF) § 879', 'search-brkons-abgb-section-879.json', 'ABGB', '879', true, undefined],
+    ['§ 879 ABGB (aF)', 'search-brkons-abgb-section-879.json', 'ABGB', '879', true, undefined],
+  ])(
+    'Item 2: strips parenthesized gazette/version in "%s" cleanly → title "%s"',
+    async (citation, fixture, title, section, versionCited, state) => {
+      searchLegislation.mockResolvedValue(page(fixture));
+      const res = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of,
+        ...(state !== undefined && { state }),
+      });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        ...(section !== undefined && { sectionFrom: section, sectionTo: section }),
+        ...(state !== undefined && { state }),
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]?.title).not.toContain('(');
+      expect(res.structuredContent).toMatchObject({ found: true, kind: 'norm' });
+      const note = (res.structuredContent as { resolution_note: string }).resolution_note;
+      if (versionCited) {
+        expect(note).toContain('The version the cite names was not applied');
+      } else {
+        expect(note).not.toContain('was not applied');
+      }
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('Item 2: preserves balanced parens in genuine law titles, offers clean gazetteRef on miss, and routes lawless parenthesized gazettes to gazette', async () => {
+    // Miss guidance offers clean gazetteRef without trailing ")"
+    searchLegislation.mockResolvedValue(zeroHits());
+    const miss = await runToolContract(risLookupCitation, {
+      citation: '§ 999 VwGVG (BGBl. I Nr. 33/2013)',
+      in_force_as_of,
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'VwGVG',
+      sectionFrom: '999',
+    });
+    expect((miss.structuredContent as { guidance: string }).guidance).toContain(
+      'citation: "BGBl. I Nr. 33/2013"',
+    );
+    expectSameOnBothSurfaces(miss);
+
+    // Balanced inner parens in genuine titles stay intact (even before a parenthesized gazette/idgF).
+    searchLegislation.mockClear();
+    await lookup({
+      citation: '§ 1 Wiener Mindestsicherungsgesetz (WMG) (LGBl. Nr. 38/2010)',
+      state: 'wien',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'Wiener Mindestsicherungsgesetz (WMG)',
+      sectionFrom: '1',
+    });
+
+    searchLegislation.mockClear();
+    await lookup({
+      citation: '§ 1 Staatsgrenze Österreich - Slowenien (Grenzabschn. II, IV bis VII u.a)',
+      in_force_as_of,
+    });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'Staatsgrenze Österreich - Slowenien (Grenzabschn. II, IV bis VII u.a)',
+      sectionFrom: '1',
+    });
+
+    searchLegislation.mockClear();
+    const eu = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 Verordnung (EU) 2016/679',
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(eu.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('EUR-Lex'),
+    });
+
+    // Lawless provision + parenthesized gazette stays gazette, never Titel="(".
+    searchLegislation.mockClear();
+    searchGazette.mockClear();
+    searchGazette.mockResolvedValue(zeroHits());
+    const noLaw = await lookup({ citation: '§ 1 (BGBl. I Nr. 33/2013)', in_force_as_of });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(noLaw.kind).toBe('gazette');
+  });
+
+  // Item 3: Hyphenated Reichs-gesetzblatt / Reichsgesetz-blatt resolves as RGBl. (BgblAlt), never BGBl.
+  it.each([
+    'Reichs-gesetzblatt Nr. 189 aus 1902',
+    'Reichsgesetz-blatt Nr. 189 aus 1902',
+    'Reichs-Gesetz-Blatt Nr. 189 aus 1902',
+    'Reichsgesetzblatt Nr. 189 aus 1902',
+  ])('Item 3: resolves "%s" as RGBl. in BgblAlt (never BGBl.)', async (citation) => {
+    searchGazette.mockResolvedValue(page('search-bgblalt-189-1902.json'));
+    const res = await runToolContract(risLookupCitation, { citation });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    expect(searchGazette.mock.calls[0]?.[0]).toEqual({
+      application: 'BgblAlt',
+      number: '189/1902',
+    });
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      kind: 'gazette',
+      record: { document_number: 'rgb1902_0189_00685' },
+    });
+    expectSameOnBothSurfaces(res);
+  });
+
+  // Item 4: . -chain carrying i.d.g.F. / idgF. + amending gazette keeps version clause intact
+  it.each([
+    'ZPO § 179 i.d.g.F. BGBl. I Nr. 86/2026. ZPO § 275',
+    'ZPO § 179 idgF. BGBl. I Nr. 86/2026. ZPO § 275',
+    'ZPO § 179 i.d.j.g.F. BGBl. I Nr. 86/2026. ZPO § 275',
+    'ZPO § 179 idjgF. BGBl. I Nr. 86/2026. ZPO § 275',
+    'ZPO § 179 i. d. g. F. BGBl. I Nr. 86/2026. ZPO § 275',
+    'ZPO § 179 i.d.g.F. des BGBl. I Nr. 86/2026. ZPO § 275',
+    'ZPO § 179 i.d.g.F., BGBl. I Nr. 86/2026. ZPO § 275',
+    'ZPO § 179, i.d.g.F. BGBl. I Nr. 86/2026. ZPO § 275',
+  ])(
+    'Item 4: keeps amending gazette on first norm in "%s" with versionCited and clean others',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(
+        pageRefiled('search-brkons-celex.json', { abbreviation: 'ZPO' }),
+      );
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'ZPO',
+        sectionFrom: '179',
+        sectionTo: '179',
+      });
+      const note = (res.structuredContent as { resolution_note: string }).resolution_note;
+      expect(note).toContain('The version the cite names was not applied');
+      expect(note).toContain('The entry also cites ZPO § 275 — look it up as its own citation.');
+      expect(note).not.toContain('also cites BGBl');
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each([
+    'ZPO § 179 i.d.g.F. ZPO § 275',
+    'ZPO § 179 idgF. ZPO § 275',
+    'ZPO § 179 i.d.j.g.F. ZPO § 275',
+    'ZPO § 179 idjgF. ZPO § 275',
+  ])(
+    'Item 4 negative control: bare "%s" still splits into two norms without versionCited',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(
+        pageRefiled('search-brkons-celex.json', { abbreviation: 'ZPO' }),
+      );
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'ZPO',
+        sectionFrom: '179',
+      });
+      const note = (res.structuredContent as { resolution_note: string }).resolution_note;
+      expect(note).not.toContain('was not applied');
+      expect(note).toContain('The entry also cites ZPO § 275 — look it up as its own citation.');
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  // Item 5: Section-first comma-separated Roman Artikel lists
+  it.each<[string, string, string, string]>([
+    ['Art. I, II EGVG', 'EGVG', '1', ', II'],
+    ['Art. I, II, III EGVG', 'EGVG', '1', ', II, III'],
+    ['Art. II, IV EGJN', 'EGJN', '2', ', IV'],
+    ['Artikel I, II, III EGVG', 'EGVG', '1', ', II, III'],
+    ['Art. XIII, XIIIa EGZPO', 'EGZPO', '13', ', XIIIa'],
+    ['Art. I und II EGVG', 'EGVG', '1', 'und II'],
+  ])(
+    'Item 5: resolves Roman Artikel list "%s" → %s Art %s (omitted "%s")',
+    async (citation, title, section, omitted) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Artikel',
+      });
+      expect((res.structuredContent as { guidance: string }).guidance).toContain(
+        `The remainder was not resolved: ${omitted}.`,
+      );
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('Item 5: handles bare Roman Artikel list offline and preserves negative controls', async () => {
+    searchLegislation.mockClear();
+    const bare = await runToolContract(risLookupCitation, {
+      citation: 'Art. I, II, III',
+      in_force_as_of,
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(bare.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('names a provision, Art 1, but no law'),
+    });
+    expect((bare.structuredContent as { guidance: string }).guidance).toContain(', II, III');
+
+    for (const [citation, title, section, sectionType] of [
+      ['Art. I, B-VG', 'B-VG', '1', 'Artikel'],
+      ['Art. 1, I-Law', 'I-Law', '1', 'Artikel'],
+      ['Art. I, I-Law', 'I-Law', '1', 'Artikel'],
+      ['§ 1, II EGVG', 'II EGVG', '1', 'Paragraph'],
+    ] as const) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await lookup({ citation, in_force_as_of });
+      expect(searchLegislation.mock.calls[0]?.[0], citation).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionType,
+      });
+      expect(res.guidance, citation).not.toContain('The remainder was not resolved');
+    }
+
+    // § 1, M / § 1, V stay SectionOnly (§ 1M / § 1V, 0 RIS calls, never a Roman Artikel list).
+    for (const [citation, label] of [
+      ['§ 1, M', '§ 1M'],
+      ['§ 1, V', '§ 1V'],
+    ] as const) {
+      searchLegislation.mockClear();
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation, citation).not.toHaveBeenCalled();
+      expect(res.structuredContent, citation).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(`names a provision, ${label}, but no law`),
+      });
+      expect((res.structuredContent as { guidance: string }).guidance, citation).not.toContain(
+        'The remainder was not resolved',
+      );
+    }
+
+    for (const bad of ['Art. i, ii EGVG', 'Art. I, IC EGVG', 'Art. I, IIII EGVG']) {
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await lookup({ citation: bad, in_force_as_of });
+      expect(res.guidance, bad).not.toContain('The remainder was not resolved');
+    }
+  });
+
+  // Item 6: Tool description narrows trailing ")" claim to accepting families only
+  it('Item 6: tool description narrows trailing ")" prose to Abs/Z/Nr/TP, lit/sublit/Buchst., and Abschnitt/Abschn.', () => {
+    expect(risLookupCitation.description).not.toMatch(
+      /HS\/TS\/UAbs,\s*with optional trailing "\)"/,
+    );
+    expect(risLookupCitation.description).toContain('accepting an optional trailing ")"');
+  });
+
+  // Item 7: Preserve Salzburg "S. <Abbr>" prefix in dropLeadIn
+  it.each<[string, string, string, string | undefined]>([
+    ['S. BG § 1', 'S. BG', '1', 'salzburg'],
+    ['S. LSG § 1', 'S. LSG', '1', 'salzburg'],
+    ['gemäß S. BG § 1', 'S. BG', '1', 'salzburg'],
+    ['im Sinne des S. BG § 1', 'S. BG', '1', 'salzburg'],
+    ['s. S. BG § 1', 'S. BG', '1', 'salzburg'],
+    ['s. DSG § 6', 'DSG', '6', undefined],
+    ['S. § 6 DSG', 'DSG', '6', undefined],
+    ['s. § 6 DSG', 'DSG', '6', undefined],
+  ])('Item 7: "%s" searches title "%s" § %s', async (citation, title, section, state) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, {
+      citation,
+      in_force_as_of,
+      ...(state !== undefined && { state }),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title,
+      sectionFrom: section,
+      sectionTo: section,
+      ...(state !== undefined && { state }),
+    });
+  });
+
+  // Linear-time guards across all edited scanners/regexes
+  it.each<[string, (n: number) => string]>([
+    [
+      'Item 1: repeated comma-clauses after abbreviation-first provision',
+      (n) => `DSG § 6${', idgF'.repeat(Math.floor(n / 6))}`,
+    ],
+    [
+      'Item 2: many unmatched opening parens before gazette',
+      (n) => `§ 6 DSG ${'('.repeat(n)}BGBl. I Nr. 165/1999`,
+    ],
+    ['Item 2: many unmatched opening parens before idgF', (n) => `§ 6 DSG ${'('.repeat(n)}idgF`],
+    [
+      'Item 4: repeated idgF. BGBl. in chain',
+      (n) => `ZPO § 179 ${'idgF. '.repeat(Math.floor(n / 6))}ZPO § 275`,
+    ],
+    [
+      'Item 5: repeated comma-separated Roman Artikel list',
+      (n) => `Art. I${', II'.repeat(Math.floor(n / 4))} EGVG`,
+    ],
+    [
+      'Item 7: repeated lead-in words before S. BG § 1',
+      (n) => `${'gemäß '.repeat(Math.floor(n / 6))}S. BG § 1`,
+    ],
+  ])('stays linear (fix-round): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+
+  it('stays linear (5k–320k, fix-round): long spaces after comma before BGBl.', {
+    timeout: 0,
+  }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `DSG § 6,${' '.repeat(n)}BGBl. I Nr. 165/1999`, {});
+  });
+});

@@ -1,0 +1,64 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "20",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "LGBL_ST_19950804_59",
+              "Applikation": "Lgbl",
+              "Organ": "LReg Steiermark",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=Lgbl&Dokumentnummer=LGBL_ST_19950804_59"
+            },
+            "Landesrecht": {
+              "Kurztitel": "Gesetz vom 4. April 1995, mit dem Bauvorschriften für das Land Steiermark\r\nerlassen werden (Steiermärkisches Baugesetz) und das Raumordnungsgesetz,\r\ndas Kanalgesetz, das Aufzugsgesetz, das Feuerpolizeigesetz, das Gasgesetz,\r\ndas Ortsbildgesetz, das Grazer Altstadterhaltungsgesetz und das Statut der\r\nLandeshauptstadt Graz geändert werden",
+              "Kundmachungsdatum": "1995-08-04",
+              "Bundesland": "Steiermark",
+              "Lgbl": {
+                "Fundstelle": "LGBl. Nr. 59/1995  Stück 14",
+                "Typ": "Landesgesetz"
+              }
+            }
+          },
+          "Dokumentliste": {
+            "ContentReference": {
+              "ContentType": "MainDocument",
+              "Name": "Hauptdokument",
+              "Urls": {
+                "ContentUrl": [
+                  {
+                    "DataType": "Xml",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Lgbl/LGBL_ST_19950804_59/LGBL_ST_19950804_59.xml"
+                  },
+                  {
+                    "DataType": "Html",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Lgbl/LGBL_ST_19950804_59/LGBL_ST_19950804_59.html"
+                  },
+                  {
+                    "DataType": "Rtf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Lgbl/LGBL_ST_19950804_59/LGBL_ST_19950804_59.rtf"
+                  },
+                  {
+                    "DataType": "Pdf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Lgbl/LGBL_ST_19950804_59/LGBL_ST_19950804_59.pdf"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

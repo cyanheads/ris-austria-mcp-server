@@ -1,0 +1,82 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "100",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "NOR40278181",
+              "Applikation": "BrKons",
+              "Organ": "BKA (Bundeskanzleramt)",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "Veroeffentlicht": "2026-06-11",
+              "Geaendert": "2026-06-11",
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/bgbl/i/2012/87/P9/NOR40278181"
+            },
+            "Bundesrecht": {
+              "Kurztitel": "BFA-Verfahrensgesetz",
+              "Eli": "https://ris.bka.gv.at/eli/bgbl/i/2012/87/P9/NOR40278181",
+              "BrKons": {
+                "Kundmachungsorgan": "BGBl. I Nr. 87/2012 zuletzt geändert durch BGBl. I Nr. 39/2026 ",
+                "Typ": "BG",
+                "Dokumenttyp": "Paragraph",
+                "ArtikelParagraphAnlage": "§ 9",
+                "Paragraphnummer": "9",
+                "StammnormPublikationsorgan": "BGBl. I Nr.",
+                "StammnormBgblnummer": "87/2012",
+                "NovellenPublikationsorgan": "BGBl. I Nr.",
+                "NovellenBgblnummer": "39/2026",
+                "NovellenBeziehung": "zuletzt geändert durch",
+                "Inkrafttretensdatum": "2026-06-12",
+                "Abkuerzung": "BFA-VG",
+                "Indizes": {
+                  "item": "41/02 Staatsbürgerschaft, Pass- und Melderecht, Fremdenrecht, Asylrecht"
+                },
+                "Aenderung": "",
+                "Schlagworte": "Privatleben, Asylrecht, Fremdenpolizeirecht, Niederlassungsgesetz",
+                "Gesetzesnummer": "20007944",
+                "GesamteRechtsvorschriftUrl": "https://ogd.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20007944"
+              }
+            }
+          },
+          "Dokumentliste": {
+            "ContentReference": {
+              "ContentType": "MainDocument",
+              "Name": "Hauptdokument",
+              "Urls": {
+                "ContentUrl": [
+                  {
+                    "DataType": "Xml",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278181/NOR40278181.xml"
+                  },
+                  {
+                    "DataType": "Html",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278181/NOR40278181.html"
+                  },
+                  {
+                    "DataType": "Rtf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278181/NOR40278181.rtf"
+                  },
+                  {
+                    "DataType": "Pdf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278181/NOR40278181.pdf"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,224 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "100",
+        "#text": "3"
+      },
+      "OgdDocumentReference": [
+        {
+          "Data": {
+            "Metadaten": {
+              "Technisch": {
+                "ID": "NOR40278090",
+                "Applikation": "BrKons",
+                "Organ": "BKA (Bundeskanzleramt)",
+                "ImportTimestamp": {
+                  "@xsi:nil": "true",
+                  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+                }
+              },
+              "Allgemein": {
+                "Veroeffentlicht": "2026-06-11",
+                "Geaendert": "2026-06-11",
+                "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/bgbl/i/2005/100/P3/NOR40278090"
+              },
+              "Bundesrecht": {
+                "Kurztitel": "Asylgesetz 2005",
+                "Eli": "https://ris.bka.gv.at/eli/bgbl/i/2005/100/P3/NOR40278090",
+                "BrKons": {
+                  "Kundmachungsorgan": "BGBl. I Nr. 100/2005 zuletzt geändert durch BGBl. I Nr. 39/2026 ",
+                  "Typ": "BG",
+                  "Dokumenttyp": "Paragraph",
+                  "ArtikelParagraphAnlage": "§ 3",
+                  "Paragraphnummer": "3",
+                  "StammnormPublikationsorgan": "BGBl. I Nr.",
+                  "StammnormBgblnummer": "100/2005",
+                  "NovellenPublikationsorgan": "BGBl. I Nr.",
+                  "NovellenBgblnummer": "39/2026",
+                  "NovellenBeziehung": "zuletzt geändert durch",
+                  "Inkrafttretensdatum": "2026-06-12",
+                  "Abkuerzung": "AsylG 2005",
+                  "Indizes": {
+                    "item": "41/02 Staatsbürgerschaft, Pass- und Melderecht, Fremdenrecht, Asylrecht"
+                  },
+                  "Aenderung": "",
+                  "Gesetzesnummer": "20004240",
+                  "GesamteRechtsvorschriftUrl": "https://ogd.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20004240"
+                }
+              }
+            },
+            "Dokumentliste": {
+              "ContentReference": {
+                "ContentType": "MainDocument",
+                "Name": "Hauptdokument",
+                "Urls": {
+                  "ContentUrl": [
+                    {
+                      "DataType": "Xml",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278090/NOR40278090.xml"
+                    },
+                    {
+                      "DataType": "Html",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278090/NOR40278090.html"
+                    },
+                    {
+                      "DataType": "Rtf",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278090/NOR40278090.rtf"
+                    },
+                    {
+                      "DataType": "Pdf",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278090/NOR40278090.pdf"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "Data": {
+            "Metadaten": {
+              "Technisch": {
+                "ID": "NOR40278091",
+                "Applikation": "BrKons",
+                "Organ": "BKA (Bundeskanzleramt)",
+                "ImportTimestamp": {
+                  "@xsi:nil": "true",
+                  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+                }
+              },
+              "Allgemein": {
+                "Veroeffentlicht": "2026-06-11",
+                "Geaendert": "2026-06-11",
+                "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/bgbl/i/2005/100/P3a/NOR40278091"
+              },
+              "Bundesrecht": {
+                "Kurztitel": "Asylgesetz 2005",
+                "Eli": "https://ris.bka.gv.at/eli/bgbl/i/2005/100/P3a/NOR40278091",
+                "BrKons": {
+                  "Kundmachungsorgan": "BGBl. I Nr. 100/2005 zuletzt geändert durch BGBl. I Nr. 39/2026 ",
+                  "Typ": "BG",
+                  "Dokumenttyp": "Paragraph",
+                  "ArtikelParagraphAnlage": "§ 3a",
+                  "Paragraphnummer": "3",
+                  "Paragraphbuchstabe": "a",
+                  "StammnormPublikationsorgan": "BGBl. I Nr.",
+                  "StammnormBgblnummer": "100/2005",
+                  "NovellenPublikationsorgan": "BGBl. I Nr.",
+                  "NovellenBgblnummer": "39/2026",
+                  "NovellenBeziehung": "zuletzt geändert durch",
+                  "Inkrafttretensdatum": "2026-06-12",
+                  "Abkuerzung": "AsylG 2005",
+                  "Indizes": {
+                    "item": "41/02 Staatsbürgerschaft, Pass- und Melderecht, Fremdenrecht, Asylrecht"
+                  },
+                  "Aenderung": "",
+                  "Gesetzesnummer": "20004240",
+                  "GesamteRechtsvorschriftUrl": "https://ogd.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20004240"
+                }
+              }
+            },
+            "Dokumentliste": {
+              "ContentReference": {
+                "ContentType": "MainDocument",
+                "Name": "Hauptdokument",
+                "Urls": {
+                  "ContentUrl": [
+                    {
+                      "DataType": "Xml",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278091/NOR40278091.xml"
+                    },
+                    {
+                      "DataType": "Html",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278091/NOR40278091.html"
+                    },
+                    {
+                      "DataType": "Rtf",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278091/NOR40278091.rtf"
+                    },
+                    {
+                      "DataType": "Pdf",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278091/NOR40278091.pdf"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "Data": {
+            "Metadaten": {
+              "Technisch": {
+                "ID": "NOR40278839",
+                "Applikation": "BrKons",
+                "Organ": "BKA (Bundeskanzleramt)",
+                "ImportTimestamp": {
+                  "@xsi:nil": "true",
+                  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+                }
+              },
+              "Allgemein": {
+                "Veroeffentlicht": "2026-07-02",
+                "Geaendert": "2026-07-02",
+                "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/bgbl/ii/2005/448/P3/NOR40278839"
+              },
+              "Bundesrecht": {
+                "Kurztitel": "Asylgesetz-Durchführungsverordnung 2005",
+                "Eli": "https://ris.bka.gv.at/eli/bgbl/ii/2005/448/P3/NOR40278839",
+                "BrKons": {
+                  "Kundmachungsorgan": "BGBl. II Nr. 448/2005 zuletzt geändert durch BGBl. II Nr. 160/2026 ",
+                  "Typ": "V",
+                  "Dokumenttyp": "Paragraph",
+                  "ArtikelParagraphAnlage": "§ 3",
+                  "Paragraphnummer": "3",
+                  "StammnormPublikationsorgan": "BGBl. II Nr.",
+                  "StammnormBgblnummer": "448/2005",
+                  "NovellenPublikationsorgan": "BGBl. II Nr.",
+                  "NovellenBgblnummer": "160/2026",
+                  "NovellenBeziehung": "zuletzt geändert durch",
+                  "Inkrafttretensdatum": "2026-07-01",
+                  "Abkuerzung": "AsylG-DV 2005",
+                  "Indizes": {
+                    "item": "41/02 Staatsbürgerschaft, Pass- und Melderecht, Fremdenrecht, Asylrecht"
+                  },
+                  "Aenderung": "",
+                  "Gesetzesnummer": "20004467",
+                  "GesamteRechtsvorschriftUrl": "https://ogd.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20004467"
+                }
+              }
+            },
+            "Dokumentliste": {
+              "ContentReference": {
+                "ContentType": "MainDocument",
+                "Name": "Hauptdokument",
+                "Urls": {
+                  "ContentUrl": [
+                    {
+                      "DataType": "Xml",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278839/NOR40278839.xml"
+                    },
+                    {
+                      "DataType": "Html",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278839/NOR40278839.html"
+                    },
+                    {
+                      "DataType": "Rtf",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278839/NOR40278839.rtf"
+                    },
+                    {
+                      "DataType": "Pdf",
+                      "Url": "https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40278839/NOR40278839.pdf"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

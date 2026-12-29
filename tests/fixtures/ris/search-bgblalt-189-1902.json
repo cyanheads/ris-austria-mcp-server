@@ -1,0 +1,43 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "20",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "rgb1902_0189_00685",
+              "Applikation": "BgblAlt",
+              "Organ": "BKA (Bundeskanzleramt)",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=BgblAlt&Dokumentnummer=rgb1902_0189_00685"
+            },
+            "Bundesrecht": {
+              "Titel": "Kundmachung des Eisenbahnministeriums wegen Abänderung der Concessionsurkunde vom 15. Jänner 1900, R. G. Bl. Nr. 18, betreffend die Concessionirung einer schmalspurigen Kleinbahn mit Dampfbetrieb von der Station Berg Isel der Localbahn Innsbruck—Hall in Tirol nach Igls\r\n",
+              "BgblAlt": {
+                "Fundstelle": "189/1902",
+                "Kundmachungsorgan": "Reichsgesetzblatt für die im Reichsrath vertretenen Königreiche und Länder",
+                "Typ": "Kundmachung",
+                "Stueck": "96",
+                "Beschlussdatum": "1902-09-22",
+                "Kundmachungsdatum": "1902-10-04",
+                "Anfangsseite": "685",
+                "AlexUrl": "https://alex.onb.ac.at/cgi-content/alex?aid=rgb&datum=19020004&seite=00000685"
+              }
+            }
+          },
+          "Dokumentliste": ""
+        }
+      }
+    }
+  }
+}

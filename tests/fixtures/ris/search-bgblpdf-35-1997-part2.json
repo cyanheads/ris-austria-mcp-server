@@ -1,0 +1,67 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "20",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "1997_35_2",
+              "Applikation": "BgblPdf",
+              "Organ": "BKA (Bundeskanzleramt)",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/Dokument.wxe?Abfrage=BgblPdf&Dokumentnummer=1997_35_2"
+            },
+            "Bundesrecht": {
+              "Kurztitel": "35. Verordnung: Änderung der Leistungsbeurteilungsverordnung",
+              "Titel": "Verordnung des Bundesministers für Unterricht und kulturelle Angelegenheiten, mit \r\nder die Leistungsbeurteilungsverordnung geändert wird",
+              "BgblPdf": {
+                "Fundstelle": "BGBl. II Nr. 35/1997",
+                "Teil": "Teil2",
+                "BeginnseiteStueck": "141",
+                "EndseiteStueck": "142",
+                "Kundmachungsdatum": "1997-01-31",
+                "Jahrgang": "1997",
+                "Bgblnummer": "35/1997",
+                "BeginnseiteBgbl": "141",
+                "EndseiteBgbl": "142",
+                "Typ": "Verordnung"
+              }
+            }
+          },
+          "Dokumentliste": {
+            "ContentReference": {
+              "ContentType": "MainDocument",
+              "Name": "Hauptdokument",
+              "Urls": {
+                "ContentUrl": [
+                  {
+                    "DataType": "Xml",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblPdf/1997_35_2/1997_35_2.xml"
+                  },
+                  {
+                    "DataType": "Html",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblPdf/1997_35_2/1997_35_2.html"
+                  },
+                  {
+                    "DataType": "Pdf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblPdf/1997_35_2/1997_35_2.pdf"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

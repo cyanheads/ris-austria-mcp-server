@@ -1,0 +1,82 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "20",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "BGBLA_2024_I_70",
+              "Applikation": "BgblAuth",
+              "Organ": "Parlament",
+              "Einbringer": "Parlament",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/bgbl/I/2024/70/20240704"
+            },
+            "Bundesrecht": {
+              "Kurztitel": "Änderung des Informationsordnungsgesetzes, des Datenschutzgesetzes, des Beamten-Dienstrechtsgesetzes 1979 und des Verwaltungsgerichtshofgesetzes 1985",
+              "Titel": "Bundesgesetz, mit dem das Informationsordnungsgesetz, das Datenschutzgesetz, das Beamten-Dienstrechtsgesetz 1979 und das Verwaltungsgerichtshofgesetz 1985 geändert werden",
+              "Eli": "https://www.ris.bka.gv.at/eli/bgbl/I/2024/70/20240704",
+              "BgblAuth": {
+                "Bgblnummer": "BGBl. I Nr. 70/2024",
+                "Teil": "Teil1",
+                "Ausgabedatum": "2024-07-04",
+                "Typ": "Bundesgesetz",
+                "Gesetzgebungsperiode": "XXVII",
+                "DatumNationalrat": "2024-06-13",
+                "NummerNationalrat": "268",
+                "Initiativantrag": {
+                  "item": "2594"
+                },
+                "AusschussberichtNationalrat": {
+                  "item": "2594"
+                },
+                "DatumBundesrat": "2024-06-27",
+                "NummerBundesrat": "968",
+                "AusschussberichtBundesrat": {
+                  "item": "11514"
+                },
+                "AlteDokumentnummer": "BGBLA_2024_I_70"
+              }
+            }
+          },
+          "Dokumentliste": {
+            "ContentReference": {
+              "ContentType": "MainDocument",
+              "Name": "Hauptdokument",
+              "Urls": {
+                "ContentUrl": [
+                  {
+                    "DataType": "Xml",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_I_70/BGBLA_2024_I_70.xml"
+                  },
+                  {
+                    "DataType": "Html",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_I_70/BGBLA_2024_I_70.html"
+                  },
+                  {
+                    "DataType": "Rtf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_I_70/BGBLA_2024_I_70.rtf"
+                  },
+                  {
+                    "DataType": "Authentisch",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2024_I_70/BGBLA_2024_I_70.pdf"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

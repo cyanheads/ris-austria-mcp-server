@@ -244,12 +244,18 @@ describe('risListReference', () => {
       result.entries
         .find((entry) => entry.value === kind)
         ?.details.find((detail) => detail.key === 'Resolves via')?.value ?? '';
+    const desc = (kind: string) =>
+      result.entries.find((entry) => entry.value === kind)?.label ?? '';
     expect(via('norm')).toContain('("EStG" → EStG 1988)');
     expect(via('gazette')).toContain('returns found: false naming each part');
     expect(via('norm')).toContain('searched once more spelled out ("PrivatstiftungsG"');
     expect(via('case_number')).toContain(
       'only a document that carries the cited number counts: the decision text, then',
     );
+    // Optional trailing ")" is claimed only for Abs/Z/Nr/TP, lit/sublit/Buchst., and Abschnitt/Abschn.,
+    // never for ordinal or numbered sub-provision nouns like Satz, Fall, or UAbs.
+    expect(desc('norm')).not.toMatch(/HS\/TS\/UAbs,\s*each accepting an optional trailing "\)"/);
+    expect(desc('norm')).toContain('these families accept an optional trailing ")"');
   });
 
   it('states in gazette_parts that BgblAlt has no full text and how to narrow it (#122)', async () => {

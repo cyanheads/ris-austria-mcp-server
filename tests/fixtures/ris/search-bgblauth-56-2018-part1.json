@@ -1,0 +1,88 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "20",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "BGBLA_2018_I_56",
+              "Applikation": "BgblAuth",
+              "Organ": "BMI (Bundesministerium für Inneres)",
+              "Einbringer": "BMI (Bundesministerium für Inneres)",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/bgbl/I/2018/56/20180814"
+            },
+            "Bundesrecht": {
+              "Kurztitel": "Fremdenrechtsänderungsgesetz 2018 – FrÄG 2018",
+              "Titel": "Bundesgesetz, mit dem das Niederlassungs- und Aufenthaltsgesetz, das Fremdenpolizeigesetz 2005, das Asylgesetz 2005, das BFA-Verfahrensgesetz, das BFA-Einrichtungsgesetz, das Grundversorgungsgesetz – Bund 2005, das Staatsbürgerschaftsgesetz 1985, das Universitätsgesetz 2002, das Hochschulgesetz 2005, das Ausländerbeschäftigungsgesetz, das Gedenkstättengesetz, das Meldegesetz 1991, das Personenstandsgesetz 2013, das Zivildienstgesetz 1986 und das Sicherheitspolizeigesetz geändert werden (Fremdenrechtsänderungsgesetz 2018 – FrÄG 2018)",
+              "Eli": "https://www.ris.bka.gv.at/eli/bgbl/I/2018/56/20180814",
+              "BgblAuth": {
+                "Bgblnummer": "BGBl. I Nr. 56/2018",
+                "Teil": "Teil1",
+                "Ausgabedatum": "2018-08-14",
+                "Typ": "Bundesgesetz",
+                "Gesetzgebungsperiode": "XXVI",
+                "DatumNationalrat": "2018-07-05",
+                "NummerNationalrat": "36",
+                "Regierungsvorlage": {
+                  "item": "189"
+                },
+                "AusschussberichtNationalrat": {
+                  "item": "207"
+                },
+                "Aenderung": {
+                  "item": "9998"
+                },
+                "DatumBundesrat": "2018-07-12",
+                "NummerBundesrat": "883",
+                "AusschussberichtBundesrat": {
+                  "item": "10020"
+                },
+                "CelexNummer": {
+                  "item": "32016L0801"
+                },
+                "AlteDokumentnummer": "COO_2026_100_2_1532051"
+              }
+            }
+          },
+          "Dokumentliste": {
+            "ContentReference": {
+              "ContentType": "MainDocument",
+              "Name": "Hauptdokument",
+              "Urls": {
+                "ContentUrl": [
+                  {
+                    "DataType": "Xml",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2018_I_56/BGBLA_2018_I_56.xml"
+                  },
+                  {
+                    "DataType": "Html",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2018_I_56/BGBLA_2018_I_56.html"
+                  },
+                  {
+                    "DataType": "Rtf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2018_I_56/BGBLA_2018_I_56.rtf"
+                  },
+                  {
+                    "DataType": "Authentisch",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2018_I_56/BGBLA_2018_I_56.pdf"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

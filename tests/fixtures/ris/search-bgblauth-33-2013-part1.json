@@ -1,0 +1,85 @@
+{
+  "OgdSearchResult": {
+    "OgdDocumentResults": {
+      "Hits": {
+        "@pageNumber": "1",
+        "@pageSize": "20",
+        "#text": "1"
+      },
+      "OgdDocumentReference": {
+        "Data": {
+          "Metadaten": {
+            "Technisch": {
+              "ID": "BGBLA_2013_I_33",
+              "Applikation": "BgblAuth",
+              "Organ": "BKA (Bundeskanzleramt)",
+              "Einbringer": "BKA (Bundeskanzleramt)",
+              "ImportTimestamp": {
+                "@xsi:nil": "true",
+                "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance"
+              }
+            },
+            "Allgemein": {
+              "DokumentUrl": "https://ogd.ris.bka.gv.at/eli/bgbl/I/2013/33/20130213"
+            },
+            "Bundesrecht": {
+              "Kurztitel": "Verwaltungsgerichtsbarkeits-Ausführungsgesetz 2013",
+              "Titel": "Bundesgesetz, mit dem ein Bundesgesetz über das Verfahren der Verwaltungsgerichte (Verwaltungsgerichtsverfahrensgesetz) und ein Bundesgesetz betreffend den Übergang zur zweistufigen Verwaltungsgerichtsbarkeit (Verwaltungsgerichtsbarkeits-Übergangsgesetz) erlassen und das Verwaltungsgerichtshofgesetz 1985, das Verfassungsgerichtshofgesetz 1953, das Einführungsgesetz zu den Verwaltungsverfahrensgesetzen 2008, das Allgemeine Verwaltungsverfahrensgesetz 1991, das Verwaltungsstrafgesetz 1991, das Verwaltungsvollstreckungsgesetz 1991, das EU-Verwaltungsstrafvollstreckungsgesetz, das Zustellgesetz, das Finanzstrafgesetz, die Exekutionsordnung, das Bundesministeriengesetz 1986, das Amtshaftungsgesetz, das Organhaftpflichtgesetz und das Bundesgesetzblattgesetz geändert werden (Verwaltungsgerichtsbarkeits-Ausführungsgesetz 2013)",
+              "Eli": "https://www.ris.bka.gv.at/eli/bgbl/I/2013/33/20130213",
+              "BgblAuth": {
+                "Bgblnummer": "BGBl. I Nr. 33/2013",
+                "Teil": "Teil1",
+                "Ausgabedatum": "2013-02-13",
+                "Typ": "Bundesgesetz",
+                "Gesetzgebungsperiode": "XXIV",
+                "DatumNationalrat": "2013-01-30",
+                "NummerNationalrat": "187",
+                "Regierungsvorlage": {
+                  "item": "2009"
+                },
+                "AusschussberichtNationalrat": {
+                  "item": "2112"
+                },
+                "Aenderung": {
+                  "item": "8882"
+                },
+                "DatumBundesrat": "2013-02-07",
+                "NummerBundesrat": "817",
+                "AusschussberichtBundesrat": {
+                  "item": "8891"
+                },
+                "AlteDokumentnummer": "COO_2026_100_2_812133"
+              }
+            }
+          },
+          "Dokumentliste": {
+            "ContentReference": {
+              "ContentType": "MainDocument",
+              "Name": "Hauptdokument",
+              "Urls": {
+                "ContentUrl": [
+                  {
+                    "DataType": "Xml",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2013_I_33/BGBLA_2013_I_33.xml"
+                  },
+                  {
+                    "DataType": "Html",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2013_I_33/BGBLA_2013_I_33.html"
+                  },
+                  {
+                    "DataType": "Rtf",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2013_I_33/BGBLA_2013_I_33.rtf"
+                  },
+                  {
+                    "DataType": "Authentisch",
+                    "Url": "https://ogd.ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2013_I_33/BGBLA_2013_I_33.pdf"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
