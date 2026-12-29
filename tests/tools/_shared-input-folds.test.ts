@@ -420,4 +420,34 @@ describe('section-prefix folding in ris_search_legislation (#125)', () => {
     expect(notice).not.toContain('Stripped');
     expect(recorded).toEqual([]);
   });
+
+  it('under RIS_FOLD_INPUT_SPELLINGS=false skips Art. III prefix stripping while converting bare Artikel Roman bounds (#183)', async () => {
+    const { legislation, searchLegislation } = await loadLegislationWithMockService('false');
+    const prefixed = await runToolContract(legislation, {
+      section_from: 'Art. III',
+      section_to: 'Art. III',
+      title: 'EGVG',
+    });
+    expect(prefixed.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+      sectionFrom: 'Art. III',
+      sectionTo: 'Art. III',
+    });
+    expect(recorded).toEqual([]);
+
+    const bare = await runToolContract(legislation, {
+      section_from: 'XLII',
+      section_to: 'XLII',
+      section_type: 'Artikel',
+      title: 'EGZPO',
+    });
+    expect(bare.isError).not.toBe(true);
+    expect(searchLegislation.mock.calls[1]![0]).toMatchObject({
+      sectionFrom: '42',
+      sectionTo: '42',
+      sectionType: 'Artikel',
+    });
+    expect((bare.structuredContent as Record<string, unknown>).notice).toContain('"42"');
+    expect(recorded).toEqual([]);
+  });
 });

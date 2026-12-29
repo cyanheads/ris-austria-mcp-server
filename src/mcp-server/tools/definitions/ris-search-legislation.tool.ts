@@ -28,6 +28,7 @@ import {
   type RisStateCode,
 } from '@/services/ris/request-builder.js';
 import { getRisService, type SharedSearchBudget } from '@/services/ris/ris-service.js';
+import { romanToArabic } from '@/services/ris/sub-provisions.js';
 import type { RisHit } from '@/services/ris/types.js';
 
 import { rejectDroppedFilters } from './_dropped-filters.js';
@@ -426,7 +427,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     section_from: filterText
       .optional()
       .describe(
-        'Start of a § / Artikel / Anlage number range, bare digits with optional letter or uppercase Roman numeral ("6", "1a", "IV"). Leading §/Paragraph/Art./Artikel/Anl./Anlage prefixes are stripped with a notice (and infer section_type when unset) unless RIS_FOLD_INPUT_SPELLINGS=false. Federal/state consolidated law only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
+        'Start of a § / Artikel / Anlage number range, bare digits with optional letter ("6", "1a") or — for Artikel — a canonical uppercase Roman numeral with optional lowercase letter suffix ("IV", "XIIIa"), converted to Arabic with a notice because RIS indexes Artikel under Arabic numbers (Anlage, Paragraph, Alle, and lowercase Roman stay as typed). Leading §/Paragraph/Art./Artikel/Anl./Anlage prefixes are stripped with a notice (and infer section_type when unset) unless RIS_FOLD_INPUT_SPELLINGS=false. Federal/state consolidated law only. Omit to leave unfiltered ("" reads as omitted; whitespace-only values are rejected).',
       ),
     section_to: filterText
       .optional()
@@ -507,7 +508,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       .string()
       .optional()
       .describe(
-        'The served page size when it differs from page_size; then any in_force_as_of date ignored because include_all_versions is true; then, when section_type came without section_from or section_to, that it was ignored; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed section range returns an empty page with the swapped bounds without a RIS request. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
+        'The served page size when it differs from page_size; then any in_force_as_of date ignored because include_all_versions is true; then, when section_type came without section_from or section_to, that it was ignored; then, when sort_direction came without sort_by, that it was ignored and the sort_by values to use; then any section_from/section_to prefix stripping (naming only stripped values and inferred or defaulted section_type); then any Roman-to-Arabic conversion on Artikel section bounds; then, under a force window open on one side (entered_force_to without entered_force_from, left_force_from without left_force_to), how many rows on this page have no date on that side and the bound that excludes them; then municipal-law cross-state filtering for Oberösterreich/Vorarlberg (where Bundesland cannot be sent upstream) or local coverage answers for Burgenland/Tirol; then zero-hit guidance — the likely cause and the concrete next call; or, when the check of a filter made only of symbols could not finish, that RIS may have dropped it. A reversed section range returns an empty page with the swapped bounds without a RIS request. A reversed force window (entered_force_from later than entered_force_to, or left_force_from later than left_force_to) is answered without a RIS request: 0 documents, and the swapped bounds to retry with in place of the guidance.',
       ),
   },
   enrichmentTrailer: { notice: spellingNoticeTrailer },
@@ -693,10 +694,13 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     let effectiveSectionTo = sectionTo;
     let effectiveSectionType = input.section_type;
     let sectionFoldNotice: string | undefined;
+    let fromFold: ReturnType<typeof foldSectionPrefix>;
+    let toFold: ReturnType<typeof foldSectionPrefix>;
+    let inferredDisagreement: readonly InferredSectionType[] | undefined;
 
     if (getServerConfig().foldInputSpellings) {
-      const fromFold = sectionFrom !== undefined ? foldSectionPrefix(sectionFrom) : undefined;
-      const toFold = sectionTo !== undefined ? foldSectionPrefix(sectionTo) : undefined;
+      fromFold = sectionFrom !== undefined ? foldSectionPrefix(sectionFrom) : undefined;
+      toFold = sectionTo !== undefined ? foldSectionPrefix(sectionTo) : undefined;
       if (fromFold !== undefined) {
         effectiveSectionFrom = fromFold.value;
         recordInputFold(
@@ -713,27 +717,51 @@ export const risSearchLegislation = tool('ris_search_legislation', {
           'in handler',
         );
       }
-      if (fromFold !== undefined || toFold !== undefined) {
-        const strippedFields = [
-          ...(fromFold !== undefined ? [`section_from "${fromFold.value}"`] : []),
-          ...(toFold !== undefined ? [`section_to "${toFold.value}"`] : []),
-        ].join(', ');
-        if (input.section_type === undefined) {
-          const inferredTypes = [
-            ...new Set<InferredSectionType>([
-              ...(fromFold !== undefined ? [fromFold.inferredType] : []),
-              ...(toFold !== undefined ? [toFold.inferredType] : []),
-            ]),
-          ];
-          if (inferredTypes.length === 1) {
-            effectiveSectionType = inferredTypes[0];
-            sectionFoldNotice = `Stripped section prefix: searched ${strippedFields} with section_type ${effectiveSectionType} (RIS expects bare section numbers).`;
-          } else {
-            sectionFoldNotice = `Stripped section prefix: searched ${strippedFields}; prefixes disagreed (${inferredTypes.join(' vs ')}), so section_type defaulted to Paragraph — set section_type explicitly to choose one.`;
-          }
+      if ((fromFold !== undefined || toFold !== undefined) && input.section_type === undefined) {
+        const inferredTypes = [
+          ...new Set<InferredSectionType>([
+            ...(fromFold !== undefined ? [fromFold.inferredType] : []),
+            ...(toFold !== undefined ? [toFold.inferredType] : []),
+          ]),
+        ];
+        if (inferredTypes.length === 1) effectiveSectionType = inferredTypes[0];
+        else inferredDisagreement = inferredTypes;
+      }
+    }
+
+    let romanSectionNotice: string | undefined;
+    if (effectiveSectionType === 'Artikel') {
+      const fromTrimmed = effectiveSectionFrom?.trim();
+      const toTrimmed = effectiveSectionTo?.trim();
+      const fromRoman = fromTrimmed !== undefined ? romanToArabic(fromTrimmed) : undefined;
+      const toRoman = toTrimmed !== undefined ? romanToArabic(toTrimmed) : undefined;
+      const converted: string[] = [];
+      if (fromRoman !== undefined && fromTrimmed !== undefined) {
+        converted.push(`section_from ${fromTrimmed} → "${fromRoman}"`);
+        effectiveSectionFrom = fromRoman;
+      }
+      if (toRoman !== undefined && toTrimmed !== undefined) {
+        converted.push(`section_to ${toTrimmed} → "${toRoman}"`);
+        effectiveSectionTo = toRoman;
+      }
+      if (converted.length > 0) {
+        romanSectionNotice = `Converted Roman Artikel to Arabic: ${converted.join(', ')} (RIS indexes Artikel under Arabic numbers).`;
+      }
+    }
+
+    if (fromFold !== undefined || toFold !== undefined) {
+      const strippedFields = [
+        ...(fromFold !== undefined ? [`section_from "${effectiveSectionFrom}"`] : []),
+        ...(toFold !== undefined ? [`section_to "${effectiveSectionTo}"`] : []),
+      ].join(', ');
+      if (input.section_type === undefined) {
+        if (inferredDisagreement === undefined) {
+          sectionFoldNotice = `Stripped section prefix: searched ${strippedFields} with section_type ${effectiveSectionType} (RIS expects bare section numbers).`;
         } else {
-          sectionFoldNotice = `Stripped section prefix: searched ${strippedFields} (RIS expects bare section numbers).`;
+          sectionFoldNotice = `Stripped section prefix: searched ${strippedFields}; prefixes disagreed (${inferredDisagreement.join(' vs ')}), so section_type defaulted to Paragraph — set section_type explicitly to choose one.`;
         }
+      } else {
+        sectionFoldNotice = `Stripped section prefix: searched ${strippedFields} (RIS expects bare section numbers).`;
       }
     }
 
@@ -741,7 +769,9 @@ export const risSearchLegislation = tool('ris_search_legislation', {
     if (reversed !== undefined) {
       ctx.enrich.total(0);
       ctx.enrich({ page: input.page ?? 1, pageSize: served.pageSize ?? 20 });
-      ctx.enrich.notice(joinNotices(served.notice, versionOverrideNotice, reversed));
+      ctx.enrich.notice(
+        joinNotices(served.notice, versionOverrideNotice, romanSectionNotice, reversed),
+      );
       return { results: [] };
     }
 
@@ -899,6 +929,7 @@ export const risSearchLegislation = tool('ris_search_legislation', {
       unusedSectionType,
       unusedSortDirectionNotice(input, SORT_VALUES),
       sectionFoldNotice,
+      romanSectionNotice,
       enteredForceTo !== undefined && enteredForceFrom === undefined
         ? openSideNotice(results, OPEN_SIDES.entry)
         : undefined,

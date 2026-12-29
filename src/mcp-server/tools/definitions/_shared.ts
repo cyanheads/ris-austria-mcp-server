@@ -20,6 +20,7 @@ import { composeText } from '@/services/ris/compose-text.js';
 import { foldStateName } from '@/services/ris/reference/index.js';
 import { type RisPageSize, UNRESOLVED_MINISTRY_REASON } from '@/services/ris/request-builder.js';
 import type { RisContentFormat } from '@/services/ris/ris-service.js';
+import { CANONICAL_ROMAN } from '@/services/ris/sub-provisions.js';
 
 /**
  * Markdown links to the renditions a `content_urls` object carries, in html/pdf/rtf/xml order.
@@ -505,11 +506,14 @@ export interface SectionPrefixFold {
 /**
  * Leading section prefix (`§`, `§§`, `Paragraph`, `Art.`, `Art`, `Artikel`, `Anl.`, `Anl`,
  * `Anlage`, case-insensitive; whitespace required after full words) followed by a bare RIS
- * section identifier (`\d+[A-Za-z]?` or uppercase Roman numeral `[IVXLCDM]+`). Anchored with
- * disjoint prefix heads and no nested quantifiers so execution stays linear on any input.
+ * section identifier (`\d+[A-Za-z]?` or canonical uppercase Roman numeral with optional single
+ * lowercase letter suffix, e.g. `IV`, `XIIIa`). Anchored with disjoint prefix heads and no nested
+ * quantifiers so execution stays linear on any input.
  */
-const SECTION_PREFIX =
-  /^(?:§§?\s*|[Pp][Aa][Rr][Aa][Gg][Rr][Aa][Pp][Hh]\s+|([Aa][Rr][Tt])(?:\.?\s*|[Ii][Kk][Ee][Ll]\s+)|([Aa][Nn][Ll])(?:\.?\s*|[Aa][Gg][Ee]\s+))(\d+[A-Za-z]?|[IVXLCDM]+)$/u;
+const SECTION_PREFIX = new RegExp(
+  String.raw`^(?:§§?\s*|[Pp][Aa][Rr][Aa][Gg][Rr][Aa][Pp][Hh]\s+|([Aa][Rr][Tt])(?:\.?\s*|[Ii][Kk][Ee][Ll]\s+)|([Aa][Nn][Ll])(?:\.?\s*|[Aa][Gg][Ee]\s+))(\d+[A-Za-z]?|${CANONICAL_ROMAN}[a-z]?)$`,
+  'u',
+);
 
 /**
  * Strip a leading section prefix from a `section_from`/`section_to` value when followed by a

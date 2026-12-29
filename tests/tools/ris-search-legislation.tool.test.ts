@@ -1831,7 +1831,7 @@ describe('risSearchLegislation — prefixed section_from/section_to folding (#12
     ['Art. 10', '10', 'Artikel'],
     ['Art.10', '10', 'Artikel'],
     ['ARTIKEL 10', '10', 'Artikel'],
-    ['Art. IV', 'IV', 'Artikel'],
+    ['Art. IV', '4', 'Artikel'],
     ['Anl. 1', '1', 'Anlage'],
     ['Anl 1', '1', 'Anlage'],
     ['Anlage 1', '1', 'Anlage'],
@@ -2087,5 +2087,127 @@ describe('risSearchLegislation — gazette_number and gazette_organ filters (#12
     expect(numDesc).toMatch(/original|latest/iu);
     expect(orgDesc).toMatch(/original|latest/iu);
     expect(orgDesc).toContain('LGBl');
+  });
+});
+
+describe('risSearchLegislation — Roman Artikel conversion (#183)', () => {
+  beforeEach(() => {
+    searchLegislation.mockResolvedValue(
+      parseSearchResponse(fixture('search-brkons-egzpo-article-42.json')),
+    );
+  });
+
+  it.each([
+    ['federal', 'BrKons', undefined],
+    ['wien', 'LrKons', 'wien'],
+  ] as const)(
+    'converts bare uppercase Roman Artikel bounds to Arabic on %s (%s) with a notice',
+    async (scope, application, state) => {
+      const result = await runToolContract(risSearchLegislation, {
+        in_force_as_of: '2026-12-22',
+        scope,
+        section_from: 'XLII',
+        section_to: 'XLII',
+        section_type: 'Artikel',
+        title: 'EGZPO',
+      });
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+        application,
+        sectionFrom: '42',
+        sectionTo: '42',
+        sectionType: 'Artikel',
+        ...(state !== undefined && { state }),
+      });
+      const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+      expect(notice).toContain('XLII');
+      expect(notice).toContain('"42"');
+      expect(contentText(result)).toContain(`> ${notice}`);
+    },
+  );
+
+  it.each([
+    ['Art. III', 'Art. III', '3', '3'],
+    ['Art. XIIIa', 'Art. XIIIa', '13a', '13a'],
+    ['Artikel II', 'Artikel IV', '2', '4'],
+    ['Art. II', 'IV', '2', '4'],
+  ] as const)(
+    'converts prefixed Roman Artikel %j–%j to %j–%j when section_type is unset',
+    async (section_from, section_to, expectedFrom, expectedTo) => {
+      const result = await runToolContract(risSearchLegislation, {
+        in_force_as_of: '2026-12-22',
+        section_from,
+        section_to,
+        title: 'EGVG',
+      });
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+        sectionFrom: expectedFrom,
+        sectionTo: expectedTo,
+        sectionType: 'Artikel',
+      });
+      const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+      expect(notice).toContain(`"${expectedFrom}"`);
+      expect(notice).toContain(`"${expectedTo}"`);
+      expect(contentText(result)).toContain(`> ${notice}`);
+    },
+  );
+
+  it.each([
+    { section_from: 'IV', section_to: 'II', section_type: 'Artikel' as const },
+    { section_from: 'Art. IV', section_to: 'Art. II' },
+  ])('catches reversed Roman Artikel range %j locally with 0 RIS requests', async (range) => {
+    const result = await runToolContract(risSearchLegislation, {
+      ...range,
+      in_force_as_of: '2026-12-22',
+      title: 'EGVG',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({ results: [], totalCount: 0 });
+    const notice = (result.structuredContent as Record<string, unknown>).notice as string;
+    expect(notice).toContain('section_from 4 is after section_to 2');
+    expect(notice).toContain('section_from 2, section_to 4');
+    expect(contentText(result)).toContain(`> ${notice}`);
+  });
+
+  it.each([
+    ['Anl. I', 'Anl. I', undefined, 'I', 'Anlage'],
+    ['Anlage II', 'Anlage II', undefined, 'II', 'Anlage'],
+    ['I', 'I', 'Anlage', 'I', 'Anlage'],
+    ['IV', 'IV', 'Alle', 'IV', 'Alle'],
+    ['IV', 'IV', 'Paragraph', 'IV', 'Paragraph'],
+    ['IIII', 'IIII', 'Artikel', 'IIII', 'Artikel'],
+    ['VX', 'VX', 'Artikel', 'VX', 'Artikel'],
+    ['IM', 'IM', 'Artikel', 'IM', 'Artikel'],
+    ['iv', 'iv', 'Artikel', 'iv', 'Artikel'],
+  ] as const)(
+    'leaves %j–%j (section_type %j) unconverted as %j',
+    async (section_from, section_to, section_type, expected, expectedType) => {
+      const result = await runToolContract(risSearchLegislation, {
+        section_from,
+        section_to,
+        ...(section_type !== undefined && { section_type }),
+        title: 'EGVG',
+      });
+      expect(result.isError).not.toBe(true);
+      expect(searchLegislation.mock.calls[0]![0]).toMatchObject({
+        sectionFrom: expected,
+        sectionTo: expected,
+        sectionType: expectedType,
+      });
+      const notice = (result.structuredContent as Record<string, unknown>).notice as
+        | string
+        | undefined;
+      expect(notice ?? '').not.toContain('Converted Roman');
+    },
+  );
+
+  it('documents Roman conversion on Artikel and that Anlage stays as typed', () => {
+    const fromDesc = risSearchLegislation.input.shape.section_from.description ?? '';
+    expect(fromDesc).toContain('Artikel');
+    expect(fromDesc).toContain('Anlage');
+    expect(fromDesc).toMatch(/Roman/i);
   });
 });

@@ -38,6 +38,7 @@ import {
   failSearchError,
   foldCodeCase,
   foldQuery,
+  foldSectionPrefix,
   isoDateString,
   joinNotices,
   reversedWindowNotice,
@@ -1842,5 +1843,40 @@ describe('blank optional inputs — "" reads as omitted across all nine read-onl
       guidance: expect.stringContaining("Could not classify ''"),
     });
     expect(readCommonMark(contentText(result))).toContain("Could not classify ''");
+  });
+});
+
+describe('foldSectionPrefix — Roman letter suffix and linear time (#183)', () => {
+  it.each([
+    ['Art. XIIIa', { inferredType: 'Artikel', value: 'XIIIa' }],
+    ['Art. IV', { inferredType: 'Artikel', value: 'IV' }],
+    ['Anlage II', { inferredType: 'Anlage', value: 'II' }],
+    ['Anl. I', { inferredType: 'Anlage', value: 'I' }],
+    ['§ 1a', { inferredType: 'Paragraph', value: '1a' }],
+  ] as const)('folds %j → %j', (raw, expected) => {
+    expect(foldSectionPrefix(raw)).toEqual(expected);
+  });
+
+  it.each(['Art. iv', 'Art. IIII', 'Art. VX', 'Art. IM', 'Art. XIIIab', 'Art. XIIIA'])(
+    'leaves %j untouched',
+    (raw) => {
+      expect(foldSectionPrefix(raw)).toBeUndefined();
+    },
+  );
+
+  it.each<[string, (size: number) => string]>([
+    ['long whitespace before digits', (size) => `Art.${' '.repeat(size)}1`],
+    ['long invalid Roman run', (size) => `Art. ${'M'.repeat(size)}`],
+    ['one long line ending in a break', (size) => `${'§1 x'.repeat(size / 4)}\ny`],
+    ['line breaks throughout', (size) => '  \r\n'.repeat(size / 4)],
+  ])('stays linear on %s', { timeout: 0 }, (_shape, make) => {
+    const small = make(SIZES[0]!);
+    for (const size of SIZES) {
+      const input = make(size);
+      const base = cpuMs(() => foldSectionPrefix(small));
+      const ms = cpuMs(() => foldSectionPrefix(input));
+      expect(ms, `${size} chars`).toBeLessThan(50);
+      expect(ms / base, `${size} chars`).toBeLessThan(256);
+    }
   });
 });
