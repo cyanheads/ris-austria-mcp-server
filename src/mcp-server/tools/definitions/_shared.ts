@@ -16,6 +16,7 @@ import {
 } from '@cyanheads/mcp-ts-core/utils';
 
 import { getServerConfig } from '@/config/server-config.js';
+import { composeText } from '@/services/ris/compose-text.js';
 import { foldStateName } from '@/services/ris/reference/index.js';
 import { type RisPageSize, UNRESOLVED_MINISTRY_REASON } from '@/services/ris/request-builder.js';
 import type { RisContentFormat } from '@/services/ris/ris-service.js';
@@ -110,13 +111,17 @@ export const isoDateString = z
  * advertises `/\S/u` in JSON Schema. On these `readOnlyHint: true` tools, mcp-ts-core's
  * `blank_as_absent` repair turns an optional `""` into `undefined` (omitted) for form-based
  * MCP clients, while whitespace-only values remain rejected with the message below.
+ *
+ * A decomposed letter ("u" plus a combining mark) is read as the composed one, the form RIS's
+ * text holds. `overwrite` leaves the advertised schema as it is.
  */
 export const filterText = z
   .string()
   .regex(
     /\S/u,
     'Blank or whitespace-only — send a value, or omit the field to leave it unfiltered.',
-  );
+  )
+  .overwrite(composeText);
 
 /** A possible German spelling, never a substitute for a literal first attempt. */
 export function umlautSpelling(value: string): string | undefined {

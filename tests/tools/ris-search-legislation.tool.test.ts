@@ -109,6 +109,16 @@ it('searches a typographic phrase with straight quotes and reports it once (#157
   expect(contentText(result).match(/straight double quotes/g)).toHaveLength(1);
 });
 
+it('searches a decomposed umlaut as the composed one RIS indexes, and names it so (#177)', async () => {
+  searchLegislation.mockResolvedValue(parseSearchResponse(fixture('search-zero-hits.json')));
+  const composed = await runToolContract(risSearchLegislation, { title: 'Ärztegesetz' });
+  const decomposed = await runToolContract(risSearchLegislation, { title: 'A\u0308rztegesetz' });
+  expect(searchLegislation.mock.calls[1]![0]).toMatchObject({ title: 'Ärztegesetz' });
+  expect(searchLegislation.mock.calls[1]![0]).toEqual(searchLegislation.mock.calls[0]![0]);
+  expect(decomposed.structuredContent).toEqual(composed.structuredContent);
+  expect(contentText(decomposed)).toBe(contentText(composed));
+});
+
 it('never suggests a spelling change on a hit (#164)', async () => {
   searchLegislation.mockResolvedValue(
     parseSearchResponse(fixture('search-brkons-dsg-section-1.json')),

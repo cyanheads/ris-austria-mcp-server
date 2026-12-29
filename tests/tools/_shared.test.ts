@@ -306,6 +306,15 @@ function argumentAt(path: readonly string[], value: unknown): unknown {
   return head === '[]' ? [inner] : { [head]: inner };
 }
 
+/** The value parsed at `path`, as {@link argumentAt} placed it. */
+function valueAt(path: readonly string[], parsed: unknown): unknown {
+  return path.reduce<unknown>(
+    (current, segment) =>
+      segment === '[]' ? (current as unknown[])[0] : (current as Record<string, unknown>)[segment],
+    parsed,
+  );
+}
+
 /**
  * The tools that filter what they return, each with the minimal sibling input its schema
  * requires: six that filter and page a result set, and ris_list_reference, which selects table
@@ -437,14 +446,16 @@ describe('free-text filters — blank and whitespace-only rejected at the schema
         ...(argumentAt(path, ' x ') as object),
       });
       expect(outcome.success).toBe(true);
-      const parsed = path.reduce<unknown>(
-        (current, segment) =>
-          segment === '[]'
-            ? (current as unknown[])[0]
-            : (current as Record<string, unknown>)[segment],
-        outcome.data,
-      );
-      expect(parsed).toBe(' x ');
+      expect(valueAt(path, outcome.data)).toBe(' x ');
+    });
+
+    it('reads a decomposed umlaut as the composed one RIS indexes (#177)', () => {
+      const outcome = definition.input.safeParse({
+        ...base,
+        ...(argumentAt(path, 'A\u0308rzte \u2126') as object),
+      });
+      expect(outcome.success).toBe(true);
+      expect(valueAt(path, outcome.data)).toBe('Ärzte \u2126');
     });
 
     it('advertises a pattern that rejects whitespace-only, so a schema-validating client rejects before the call', () => {
