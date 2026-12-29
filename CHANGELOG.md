@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.13](changelog/0.6.x/0.6.13.md) — 2026-12-28
+
+Citation lookup reads spelled-out provisions, more dotted and compact forms, and decomposed umlauts, which the search filters now compose too.
+
 ## [0.6.12](changelog/0.6.x/0.6.12.md) — 2026-12-28
 
 Accept empty optional inputs as omitted across all nine tools and strip extended Austrian sub-provisions in citation lookup.

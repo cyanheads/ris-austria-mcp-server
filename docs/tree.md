@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-12-28 19:33:45
+Generated on: 2026-12-28 23:24:16
 
 ```text
 ris-austria-mcp-server/
@@ -188,12 +188,14 @@ ris-austria-mcp-server/
 │   │       │   └── states.ts
 │   │       ├── case-number.ts
 │   │       ├── closing-marks.ts
+│   │       ├── compose-text.ts
 │   │       ├── document-link.ts
 │   │       ├── law-title.ts
 │   │       ├── normalizer.ts
 │   │       ├── parliamentary-materials.ts
 │   │       ├── request-builder.ts
 │   │       ├── ris-service.ts
+│   │       ├── sub-provisions.ts
 │   │       └── types.ts
 │   └── index.ts
 ├── tests/
@@ -278,6 +280,7 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-estg-section-3.json
 │   │       ├── search-brkons-gesundheitstelematikgesetz-section-24b.json
 │   │       ├── search-brkons-gewo-section-1.json
+│   │       ├── search-brkons-ggg-section-1.json
 │   │       ├── search-brkons-gspg-section-2.json
 │   │       ├── search-brkons-gvg-section-5.json
 │   │       ├── search-brkons-kfg-section-1.json
@@ -392,12 +395,14 @@ ris-austria-mcp-server/
 │   │   └── ris/
 │   │       ├── case-number.test.ts
 │   │       ├── closing-marks.test.ts
+│   │       ├── compose-text.test.ts
 │   │       ├── document-link.test.ts
 │   │       ├── law-title.test.ts
 │   │       ├── normalizer.test.ts
 │   │       ├── reference-examples.test.ts
 │   │       ├── request-builder.test.ts
-│   │       └── ris-service.test.ts
+│   │       ├── ris-service.test.ts
+│   │       └── sub-provisions.test.ts
 │   └── tools/
 │       ├── _dropped-filters.test.ts
 │       ├── _shared-input-folds.test.ts
