@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.14](changelog/0.6.x/0.6.14.md) — 2026-12-29
+
+Citation lookup adds spelled-out gazettes, version-clause and promulgation-gazette routing, outer parentheses, genitive titles, Art. X § Y fallback, and GFK/FlKonv aliases; lookup and legislation search now convert canonical Roman Artikel to Arabic.
+
 ## [0.6.13](changelog/0.6.x/0.6.13.md) — 2026-12-28
 
 Citation lookup reads spelled-out provisions, more dotted and compact forms, and decomposed umlauts, which the search filters now compose too.

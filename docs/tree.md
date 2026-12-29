@@ -1,6 +1,6 @@
 # ris-austria-mcp-server - Directory Structure
 
-Generated on: 2026-12-28 23:24:16
+Generated on: 2026-12-29 17:04:12
 
 ```text
 ris-austria-mcp-server/
@@ -195,6 +195,7 @@ ris-austria-mcp-server/
 │   │       ├── parliamentary-materials.ts
 │   │       ├── request-builder.ts
 │   │       ├── ris-service.ts
+│   │       ├── spelled-gazette.ts
 │   │       ├── sub-provisions.ts
 │   │       └── types.ts
 │   └── index.ts
@@ -243,6 +244,7 @@ ris-austria-mcp-server/
 │   │       ├── search-bgblalt-1-1920.json
 │   │       ├── search-bgblalt-1-1930.json
 │   │       ├── search-bgblalt-1-1938.json
+│   │       ├── search-bgblalt-189-1902.json
 │   │       ├── search-bgblalt-33-1868.json
 │   │       ├── search-bgblalt.json
 │   │       ├── search-bgblauth-158-2020-einspruch.json
@@ -250,25 +252,34 @@ ris-austria-mcp-server/
 │   │       ├── search-bgblauth-24-2018-part1.json
 │   │       ├── search-bgblauth-24-2018-part2.json
 │   │       ├── search-bgblauth-317-2026-part2.json
+│   │       ├── search-bgblauth-33-2013-part1.json
 │   │       ├── search-bgblauth-50-2025-part1.json
 │   │       ├── search-bgblauth-50-2025.json
+│   │       ├── search-bgblauth-56-2018-part1.json
+│   │       ├── search-bgblauth-70-2024-part1.json
 │   │       ├── search-bgblauth-celex.json
 │   │       ├── search-bgblpdf-1-1945.json
 │   │       ├── search-bgblpdf-165-1999-part1.json
 │   │       ├── search-bgblpdf-194-1961.json
 │   │       ├── search-bgblpdf-2003-12.json
 │   │       ├── search-bgblpdf-267-1967.json
+│   │       ├── search-bgblpdf-35-1997-part2.json
 │   │       ├── search-bgblpdf-50-1999.json
 │   │       ├── search-bgblpdf-celex.json
+│   │       ├── search-brkons-abgb-section-879.json
 │   │       ├── search-brkons-aerztegesetz-1998-section-3.json
 │   │       ├── search-brkons-alvg-1977.json
 │   │       ├── search-brkons-apog-section-62.json
 │   │       ├── search-brkons-asylg-section-1.json
+│   │       ├── search-brkons-asylg-section-3.json
 │   │       ├── search-brkons-aufenthaltsgesetz-section-6.json
 │   │       ├── search-brkons-ausstrg-section-43.json
 │   │       ├── search-brkons-avg-section-1.json
+│   │       ├── search-brkons-avg-section-13.json
 │   │       ├── search-brkons-bfa-vg-section-21.json
+│   │       ├── search-brkons-bfa-vg-section-9.json
 │   │       ├── search-brkons-bvg-article-10.json
+│   │       ├── search-brkons-bvg-article-130.json
 │   │       ├── search-brkons-bvg-article-140.json
 │   │       ├── search-brkons-bvwgg-section-1.json
 │   │       ├── search-brkons-bwg-section-70.json
@@ -276,15 +287,25 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-dsg-section-1-as-of-1995.json
 │   │       ├── search-brkons-dsg-section-1.json
 │   │       ├── search-brkons-dsg-section-6.json
+│   │       ├── search-brkons-egjn-article-9.json
+│   │       ├── search-brkons-egvg-article-3.json
+│   │       ├── search-brkons-egzpo-article-13a.json
+│   │       ├── search-brkons-egzpo-article-17.json
+│   │       ├── search-brkons-egzpo-article-42.json
+│   │       ├── search-brkons-emrk-article-6.json
+│   │       ├── search-brkons-emrk-article-8.json
 │   │       ├── search-brkons-estg-section-2.json
 │   │       ├── search-brkons-estg-section-3.json
 │   │       ├── search-brkons-gesundheitstelematikgesetz-section-24b.json
 │   │       ├── search-brkons-gewo-section-1.json
+│   │       ├── search-brkons-ggg-article-5.json
 │   │       ├── search-brkons-ggg-section-1.json
+│   │       ├── search-brkons-ggg-section-2.json
 │   │       ├── search-brkons-gspg-section-2.json
 │   │       ├── search-brkons-gvg-section-5.json
 │   │       ├── search-brkons-kfg-section-1.json
 │   │       ├── search-brkons-kschg-section-5.json
+│   │       ├── search-brkons-msv-section-7.json
 │   │       ├── search-brkons-multi.json
 │   │       ├── search-brkons-nor12009176.json
 │   │       ├── search-brkons-nor12017691.json
@@ -297,8 +318,11 @@ ris-austria-mcp-server/
 │   │       ├── search-brkons-passgesetz-section-14.json
 │   │       ├── search-brkons-praemien-section-2.json
 │   │       ├── search-brkons-privatstiftungsgesetz-section-17.json
+│   │       ├── search-brkons-refugee-conv-article-1.json
+│   │       ├── search-brkons-refugee-conv-article-33.json
 │   │       ├── search-brkons-registergesetz-section-2.json
 │   │       ├── search-brkons-smg-section-28a.json
+│   │       ├── search-brkons-stgb-section-1.json
 │   │       ├── search-brkons-telekommunikationsgesetz-section-107.json
 │   │       ├── search-brkons-tkg-section-5.json
 │   │       ├── search-brkons-ugb-section-1.json
@@ -329,8 +353,10 @@ ris-austria-mcp-server/
 │   │       ├── search-justiz-rs0133704.json
 │   │       ├── search-justiz-rw0001127.json
 │   │       ├── search-kmger.json
+│   │       ├── search-lgbl-59-1995-steiermark.json
 │   │       ├── search-lgblauth-10-2014-kaernten.json
 │   │       ├── search-lgblauth-103-2026-salzburg.json
+│   │       ├── search-lgblauth-40-2026-wien.json
 │   │       ├── search-lgblauth.json
 │   │       ├── search-lgblno.json
 │   │       ├── search-lrkons-abkuerzung.json
@@ -340,6 +366,7 @@ ris-austria-mcp-server/
 │   │       ├── search-lrkons-lno40026933.json
 │   │       ├── search-lrkons-lno40086080.json
 │   │       ├── search-lrkons-raumordnungsgesetz-tirol-section-2.json
+│   │       ├── search-lrkons-stmk-baug-section-5.json
 │   │       ├── search-lvwg-rechtssatz.json
 │   │       ├── search-lvwg-tirol.json
 │   │       ├── search-mrp.json
@@ -402,6 +429,7 @@ ris-austria-mcp-server/
 │   │       ├── reference-examples.test.ts
 │   │       ├── request-builder.test.ts
 │   │       ├── ris-service.test.ts
+│   │       ├── spelled-gazette.test.ts
 │   │       └── sub-provisions.test.ts
 │   └── tools/
 │       ├── _dropped-filters.test.ts
