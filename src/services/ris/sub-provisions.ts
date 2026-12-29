@@ -176,15 +176,22 @@ const SPACED_LETTER = String.raw`\s(?![Zz]\.?\s*\d|[Ii]\.?\s*[Vv]|[FfUu])[a-zA-Z
  * One part of a provision as RIS's spelled-out text or a caller writes it: a keyword and its
  * number (`numbered`) or letter (`lettered`), an ordinal or cardinal noun (`ordered`, `counted`),
  * a parenthesized Absatz, a §/Artikel number, or "ff" (`following`). That text writes "sublit. aa"
- * as "Sub-Litera, a, a", "1. Satz" as "eins, Satz" (`split`), and "ff" as "f, f". A number that
- * opens a law's name ("1. COVID-19-JuBG") is no part.
+ * as "Sub-Litera, a, a", "1. Satz" as "eins, Satz" (`split`), and "ff" as "f, f". A noun with its
+ * own number after it ("2, UAbs. 1") takes none from before the comma, and a number that opens a
+ * law's name ("1. COVID-19-JuBG") is no part.
  */
 const PART_AT = new RegExp(
-  String.raw`\s*(?:(?<numbered>${NUMBER_KEYWORD})\.?\s*(?:\d+|${EINS})(?:${COMPACT_LETTERS}|${SPACED_LETTER})?|(?<lettered>${LETTER_KEYWORD})(?:\.\s*|,\s*|\s+)(?<letter>[a-zA-Z]{1,2})(?<twice>,\s*\k<letter>)?(?![${LETTER}])|(?<compact>(?:sub)?lit)[a-z]{1,2}(?![${LETTER}])|${ORDINAL}(?:${ORDINAL_JOIN}${ORDINAL})*\s*(?<ordered>${ORDINAL_NOUN})\.?${NOUN_END}|(?<counted>${LONG_NOUN}|${SHORT_NOUN})\.?\s*(?:\d+|${EINS})|(?:\d+|${EINS}),\s*(?<split>${ORDINAL_NOUN})\.?${NOUN_END}(?!\s*(?:\d|${EINS}))|${PAREN_ABSATZ}|(?<marker>(?:§+|${ARTIKEL})\s*)?(?:\d+(?!\d|\.\s?[${LETTER}])|${EINS})(?:(?!ff)${COMPACT_LETTERS}|${SPACED_LETTER})?|(?<following>f,\s*f|ff?)\.?(?=\s|,|$))`,
+  String.raw`\s*(?:(?<numbered>${NUMBER_KEYWORD})\.?\s*(?:\d+|${EINS})(?:${COMPACT_LETTERS}|${SPACED_LETTER})?|(?<lettered>${LETTER_KEYWORD})(?:\.\s*|,\s*|\s+)(?<letter>[a-zA-Z]{1,2})(?<twice>,\s*\k<letter>)?(?![${LETTER}])|(?<compact>(?:sub)?lit)[a-z]{1,2}(?![${LETTER}])|${ORDINAL}(?:${ORDINAL_JOIN}${ORDINAL})*\s*(?<ordered>${ORDINAL_NOUN})\.?${NOUN_END}|(?<counted>${LONG_NOUN}|${SHORT_NOUN})\.?\s*(?:\d+|${EINS})|(?:\d+|${EINS}),\s*(?<split>${ORDINAL_NOUN})\.?${NOUN_END}(?!\.?\s*(?:\d|${EINS}))|${PAREN_ABSATZ}|(?<marker>(?:§+|${ARTIKEL})\s*)?(?:\d+(?!\d|\.\s?[${LETTER}])|${EINS})(?:(?!ff)${COMPACT_LETTERS}|${SPACED_LETTER})?|(?<following>f,\s*f|ff?)\.?(?=\s|,|$))`,
   'y',
 );
-/** The next letter of a list ("Litera a und b"). */
-const LIST_LETTER_AT = /\s*[a-z]{1,2}(?=\s|,|$)/y;
+/**
+ * The next letter of a list ("Litera a und b"), or the first of a range ("lit. a, c-e"). A hyphen
+ * before anything but a letter or a number is part of a law's name ("e-GovG").
+ */
+const LIST_LETTER_AT = new RegExp(
+  String.raw`\s*[a-z]{1,2}(?=\s|[,–&]|-\s*(?:[a-z]{1,2}(?![${LETTER}])|(?:§+\s*|${ARTIKEL}\s*)?\d)|$)`,
+  'y',
+);
 const COMMAS_AT = /\s*,[\s,]*/y;
 /** What joins two parts; the spelled-out text can leave a comma after it. */
 const JOINER_AT = new RegExp(String.raw`\s*(?:[–&-]|${WORD_JOINER})\s*(?:,\s*)?`, 'y');
@@ -195,6 +202,10 @@ const FIRST_PROVISION = [
   String.raw`(?<!§)§+\s*(?:\d|${EINS})`,
   String.raw`(?<![${LETTER}])${ARTIKEL}\s*(?:\d|${EINS})`,
 ].map((source) => new RegExp(source));
+/** An Artikel number with more than space or a comma between it and the end of the text. */
+const ARTIKEL_APART = new RegExp(
+  String.raw`(?<![${LETTER}])${ARTIKEL}\s*\d+(?!\d|[a-zA-Z]?\s*(?:,\s*)?$)`,
+);
 
 interface Part {
   /** What its keyword or noun names, one spelling per kind; absent for a number or a letter. */
@@ -250,14 +261,16 @@ function partAt(s: string, at: number, afterKeyword: boolean): Part | undefined 
  * A cite with the spelled-out provisions of its first norm written short. RIS repeats every cite
  * in its decision pages for screen readers as "Paragraph 61, Absatz 2, FPG" or "Artikel 130,
  * Absatz eins, Ziffer 2 a, B-VG", which read here as "§ 61 Absatz 2 FPG" and "Artikel 130 Absatz 1
- * Ziffer 2a B-VG". "Paragraph" reads as § wherever a number follows it; no title RIS files holds
- * the word. Everything else stays as written, the law's name and what follows it included.
+ * Ziffer 2a B-VG". "Paragraph" reads as § wherever a number follows it, which it does in no federal
+ * title ("… nach Paragrafen des Strafgesetzes 1945 …"). Everything else stays as written, the law's
+ * name and what follows it included.
  *
  * The comma that sets a part off from the next is dropped before a part of another kind, a word
- * joiner, and — in a cite opening with its provision — the law. One before a number, a §/Artikel,
- * or a part of a kind already named joins a list ("Absatz 1, Absatz 2"; "Z 4, Abs 3" after an Abs)
- * and stays. A cite that opens with its law keeps the comma before whatever is no part ("DSG §1,
- * VStG" cites two laws).
+ * joiner, and — in a cite opening with its provision — the law. One before a number, a letter, a
+ * §/Artikel, or a part of a kind already named joins a list ("Absatz 1, Absatz 2"; "lit. a, c-e";
+ * "Z 4, Abs 3" after an Abs) and stays. A cite that opens with its law keeps the comma before whatever is no part ("DSG §1,
+ * VStG" cites two laws), and every comma when its first § belongs to a later cite than its Artikel
+ * ("B-VG Art7 Abs1, StGB §2, Abs1").
  */
 export function readSpelledOut(cite: string): string {
   const s = cite.replace(PARAGRAPH_WORD, (_word, plural?: string) =>
@@ -265,7 +278,7 @@ export function readSpelledOut(cite: string): string {
   );
   let start: number | undefined;
   for (const pattern of FIRST_PROVISION) start ??= pattern.exec(s)?.index;
-  if (start === undefined) return s;
+  if (start === undefined || ARTIKEL_APART.test(s.slice(0, start))) return s;
   let at = start;
   let read = s.slice(0, at);
   const kinds: string[] = [];

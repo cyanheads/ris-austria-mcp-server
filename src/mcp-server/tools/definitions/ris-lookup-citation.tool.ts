@@ -569,6 +569,8 @@ function parseAbbreviationFirst(s: string): NormParse | null {
  * "§25a"). A longer name keeps the Artikel, which can be part of a title.
  */
 const LAW_AND_ARTICLE = new RegExp(String.raw`^(\S+(?:\s\d{4})?),?\s+${ARTIKEL}\s*(\d+[a-zA-Z]?)$`);
+/** The text before a § that a word joins to the Artikel before it ("DSG Art2 iVm §6"): no law. */
+const ENDS_IN_JOINER = new RegExp(`${WORD_JOINER}$`);
 
 /** The abbreviation-first reading of a cite as it stands, its law without the version note. */
 function readAbbreviationFirst(s: string): NormParse | null {
@@ -584,9 +586,10 @@ function readAbbreviationFirst(s: string): NormParse | null {
     if (section === undefined) continue;
     const abbreviation = lawOf(s.slice(0, head.index).trimEnd());
     if (paragraph) {
-      const [, law = abbreviation, inArticle] = LAW_AND_ARTICLE.exec(abbreviation) ?? [];
+      if (article !== null && ENDS_IN_JOINER.test(abbreviation)) break;
+      const [, lawAlone = abbreviation, inArticle] = LAW_AND_ARTICLE.exec(abbreviation) ?? [];
       return {
-        abbreviation: law,
+        abbreviation: lawAlone,
         section,
         sectionType: 'Paragraph',
         ...(inArticle !== undefined && { article: inArticle }),
@@ -612,10 +615,10 @@ const LEAD_IN = new RegExp(String.raw`^(?:${SENTENCE_WORD}\s+)+`);
 const SENTENCE_WORDS_ONLY = new RegExp(String.raw`^${SENTENCE_WORD}(?:\s+${SENTENCE_WORD})*$`);
 /**
  * The Artikel a cite opens with when a § follows it ("Art. 2 § 6 DSG", "Artikel 2, § 6 DSG"). The
- * § stands in that Artikel, so a comma between them joins no list.
+ * § stands in that Artikel, so a comma between them joins no list; "u" does ("Art. 2 u § 6 DSG").
  */
 const SECTION_IN_ARTICLE = new RegExp(
-  String.raw`^${ARTIKEL}\s*(\d+(?:\s?[a-zA-Z])?)\s*(?:,\s*)?(?=§+\s*\d)`,
+  String.raw`^${ARTIKEL}\s*(\d+(?:[a-zA-Z]|\s(?![Uu])[a-zA-Z])?)\s*(?:,\s*)?(?=§+\s*\d)`,
 );
 /** A cite opening with its provision, spelled out or not. */
 const OPENS_WITH_PROVISION = new RegExp(`^(?:§|${SPELLED_PROVISION})`, 'i');
@@ -626,7 +629,7 @@ const OPENS_WITH_PROVISION = new RegExp(`^(?:§|${SPELLED_PROVISION})`, 'i');
  * nothing.
  */
 function dropLeadIn(cite: string): string {
-  const rest = cite.slice(LEAD_IN.exec(cite)?.[0].length ?? 0);
+  const rest = cite.replace(LEAD_IN, '');
   return OPENS_WITH_PROVISION.test(rest) ? rest : cite;
 }
 
@@ -649,23 +652,18 @@ function dropLeadIn(cite: string): string {
  */
 function parseNorm(input: string): NormParse | SectionOnly | null {
   const cite = readSpelledOut(dropLeadIn(input.trim()));
-  const inArticle = SECTION_IN_ARTICLE.exec(cite);
-  const s = inArticle === null ? cite : cite.slice(inArticle[0].length);
-  const read =
+  const [opening = '', article] = SECTION_IN_ARTICLE.exec(cite) ?? [];
+  const s = cite.slice(opening.length);
+  const parsed =
     parseSectionOnly(s) ??
     parseChain(s) ??
     parseJoined(s) ??
     readProvisionList(s) ??
     parseSingle(s);
-  const parsed =
-    read !== null && 'abbreviation' in read && inArticle?.[1] !== undefined
-      ? { ...read, article: inArticle[1].replace(/\s/, '') }
-      : read;
-  return parsed &&
-    'abbreviation' in parsed &&
-    (SUB_PROVISION.test(parsed.abbreviation) || SENTENCE_WORDS_ONLY.test(parsed.abbreviation))
-    ? null
-    : parsed;
+  if (parsed === null || !('abbreviation' in parsed)) return parsed;
+  const { abbreviation } = parsed;
+  if (SUB_PROVISION.test(abbreviation) || SENTENCE_WORDS_ONLY.test(abbreviation)) return null;
+  return article === undefined ? parsed : { ...parsed, article: article.replace(/\s/, '') };
 }
 
 /** End of a spaced letter suffix: whitespace, list punctuation (not a hyphenated word like B-VG), or end. */
@@ -729,7 +727,9 @@ function scanCoordinatedOrdinalSub(s: string, start: number): number | undefined
 /**
  * A law may follow the first provision or the whole list. Consume only joins with a
  * provision on the right, so "Maß- und Eichgesetz" stays intact. Sticky matches run only
- * at the cursor, never again inside the token they consumed.
+ * at the cursor, never again inside the token they consumed. A cite opening with one provision
+ * and its sub-provisions is read here too: its law comes next, whatever number follows that
+ * ("Art 10 Abs 1 B-VG idF 3. WÄG Art 2").
  */
 function readProvisionList(s: string): NormParse | SectionOnly | null {
   const first = FIRST_PROVISION.exec(s);
@@ -800,7 +800,7 @@ function readProvisionList(s: string): NormParse | SectionOnly | null {
       if (LAW_START.test(afterJoin) && PROVISION_AFTER_LAW.test(afterJoin)) next = joinedNorm;
     }
   }
-  if (!joined && !following && !next) return null;
+  if (!joined && !(leading && sub) && !following && !next) return null;
   const law = tail.slice(0, next?.index).trim();
   const section = `${digits}${letter ?? ''}${suffix ? 'f' : ''}`;
   const omitted = joined
@@ -1963,10 +1963,10 @@ function pickRanked(hits: readonly RisHit[], rank: (hit: RisHit) => number): Ris
 }
 
 /**
- * How a label fits the cited section: `exact` with nothing in front ("§ 1") or with the Artikel
- * cited ("Art. 2 § 1"), `prefixed` when it ends in it, `lettered` when it adds a letter to it
- * ("§ 2a", with which RIS answers § 2 too), `other` for any other label or none. A citation
- * without a section fits every label.
+ * How a label fits the cited section: `exact` when it is the cite — with nothing in front ("§ 1"),
+ * or with the Artikel the cite gives ("Art. 2 § 1") — `prefixed` when it only ends in the section,
+ * `lettered` when it adds a letter to it ("§ 2a", with which RIS answers § 2 too), `other` for any
+ * other label or none. A citation without a section fits every label.
  */
 function sectionFit(
   label: string | undefined,

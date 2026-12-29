@@ -13988,6 +13988,11 @@ describe('risLookupCitation — sub-provisions and provisions spelled out (#179)
       'in Verbindung mit Artikel 7 Absatz 1',
     ],
     ['Paragraphen 6, 7, DSG', 'DSG', '6', ', 7'],
+    // A range of letters after a comma, and a dotted short noun after a list of numbers.
+    ['§ 2 lit. a, c-e DSG', 'DSG', '2', 'lit. a, c-e'],
+    ['§ 2 Abs. 1 lit. a, b–d DSG', 'DSG', '2', 'Abs. 1 lit. a, b–d'],
+    ['§ 6 Abs. 1 und 2, UAbs. 1 DSG', 'DSG', '6', 'Abs. 1 und 2 UAbs. 1'],
+    ['§ 6 Abs. 1, 2, HS. 2 DSG', 'DSG', '6', 'Abs. 1, 2 HS. 2'],
   ])('reads the list in "%s"', async (citation, title, section, omitted) => {
     const { result, sent } = await answer(citation);
     expect(sent[0]).toMatchObject({ title, sectionFrom: section, sectionTo: section });
@@ -14183,9 +14188,13 @@ describe('risLookupCitation — words of the sentence a citation was copied from
     expect(sent[0]).toMatchObject({ title, sectionFrom: '6' });
   });
 
-  it('linear time (5k–320k): words with no provision after them', { timeout: 0 }, async () => {
+  it.each<[string, (n: number) => string]>([
+    ['words before a provision', (n) => `${'nach '.repeat(n / 5)}§ 1 DSG`],
+    ['words with no provision after them', (n) => `${'nach '.repeat(n / 5)}DSG`],
+    ['words after a provision', (n) => `§ 1, ${'nach '.repeat(n / 5)}x`],
+  ])('linear time (5k–320k): %s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
-    await expectLinearResolution((n: number) => `${'nach '.repeat(n / 5)}§ 1 DSG`, {});
+    await expectLinearResolution(build, {});
   });
 });
 
@@ -14239,18 +14248,40 @@ describe('risLookupCitation — a § cited with the Artikel it stands in', () =>
     ['Artikel shape B', (n) => `Art. 2${' '.repeat(n / 2)},${' '.repeat(n / 2)}DSG`],
     ['Artikel shape C', (n) => `Art. 2${' \r\n'.repeat(n / 3)}§ 6 DSG`],
     ['Artikel shape D', (n) => `GGG${' '.repeat(n / 2)}Art1${' '.repeat(n / 2)}§26`],
+    ['Artikel shape E', (n) => `GGG Art1${' '.repeat(n / 2)},${' '.repeat(n / 2)}x §26, Abs1`],
+    ['Artikel shape F', (n) => `GGG ${'Art1 '.repeat(n / 5)}x §26, Abs1`],
+    ['Artikel shape G', (n) => `GGG Art1${' '.repeat(n / 2)}iVm${' '.repeat(n / 2)}§26Abs1`],
   ])('linear time (5k–320k): %s', { timeout: 0 }, async (_shape, build) => {
     searchLegislation.mockResolvedValue(zeroHits());
     await expectLinearResolution(build, {});
   });
 
-  it('keeps an Artikel that belongs to a title or joins the § in a list', async () => {
+  it('keeps an Artikel that belongs to a title', async () => {
     searchLegislation.mockResolvedValue(zeroHits());
     await runToolContract(risLookupCitation, { citation: 'Aufhebung des Art. 5 §3' });
     expect(searchLegislation.mock.calls.at(-1)![0]).toMatchObject({
       title: 'Aufhebung des Art. 5',
     });
-    await runToolContract(risLookupCitation, { citation: 'Art. 2 und § 6 DSG' });
-    expect(searchLegislation.mock.calls.at(-1)![0]).toMatchObject({ sectionType: 'Artikel' });
+  });
+
+  // The Artikel is the provision cited, whatever provision comes after it.
+  it.each([
+    ['Art. 2 und § 6 DSG', 'DSG', '2'],
+    ['Art. 2 u § 6 DSG', 'DSG', '2'],
+    ['DSG Art2 iVm §6Abs1, Z2', 'DSG', '2'],
+    ['B-VG Art10 Abs1lit. b iVm §3', 'B-VG', '10'],
+    ['B-VG Art7 Abs1, StGB §2, Abs1', 'B-VG', '7'],
+    ['Art 10 Abs 1, Z 2 B-VG idF 3. WÄG Art 2', 'B-VG', '10'],
+  ])('searches the Artikel of "%s"', async (citation, title, section) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(searchLegislation.mock.calls.map(([params]) => params)).toEqual([
+      expect.objectContaining({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Artikel',
+      }),
+    ]);
   });
 });
