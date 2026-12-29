@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { readSpelledOut, subProvisionSpans } from '@/services/ris/sub-provisions.js';
+import { readSpelledOut, romanToArabic, subProvisionSpans } from '@/services/ris/sub-provisions.js';
 
 describe('readSpelledOut (#179)', () => {
   it.each([
@@ -65,5 +65,139 @@ describe('subProvisionSpans (#178)', () => {
     ['HS-QSG §1', []],
   ])('finds the sub-provisions of %j', (cite, found) => {
     expect(subProvisionSpans(cite).map(({ start, end }) => cite.slice(start, end))).toEqual(found);
+  });
+});
+
+describe('trailing ")" on sub-provisions (#186)', () => {
+  it.each<[string, string[]]>([
+    ['Art. 6 Abs. 1 lit. a) DSGVO', ['Abs. 1', 'lit. a)']],
+    ['§ 2 Z 1 lit a) GGG', ['Z 1', 'lit a)']],
+    ['§ 2 Z 16 lit. a) sublit. aa) BVergG 2018', ['Z 16', 'lit. a)', 'sublit. aa)']],
+    ['Art. 6 Abs. 1 Buchst. a) DSGVO', ['Abs. 1', 'Buchst. a)']],
+    ['§ 2 Z 1) GGG', ['Z 1)']],
+    ['§ 6 Abs 1) DSG', ['Abs 1)']],
+    ['GGG §2 Z1 lit a). GGG §3', ['Z1', 'lit a)']],
+    // Bare letter + ")" without a keyword is never a sub-provision.
+    ['§ 2 a) GGG', []],
+  ])('subProvisionSpans finds %j', (cite, found) => {
+    expect(subProvisionSpans(cite).map(({ start, end }) => cite.slice(start, end))).toEqual(found);
+  });
+
+  it.each([
+    ['Paragraph 2, Ziffer 1, Litera a), GGG', '§ 2 Ziffer 1 Litera a) GGG'],
+    ['§ 2 Z 1, lit. a), sublit. aa), GGG', '§ 2 Z 1 lit. a) sublit. aa) GGG'],
+    ['Paragraph 6, Absatz 2 a), DSG', '§ 6 Absatz 2a) DSG'],
+    ['Paragraph 2, Litera a), b), DSG', '§ 2 Litera a), b) DSG'],
+  ])('readSpelledOut: %j → %j', (cite, short) => {
+    expect(readSpelledOut(cite)).toBe(short);
+  });
+});
+
+describe('Abschnitt / Abschn. / Abschn sub-provisions (#191)', () => {
+  it.each<[string, string[]]>([
+    ['Art. 1 Abschnitt A Z 2 GFK', ['Abschnitt A', 'Z 2']],
+    ['Art. 1 Abschn. A Z 2 GFK', ['Abschn. A', 'Z 2']],
+    ['Art. 1 Abschn A Z 2 GFK', ['Abschn A', 'Z 2']],
+    ['Art. 1 AbschnA Z 2 GFK', ['AbschnA', 'Z 2']],
+    ['FlKonv Art1 Abschn. A Z2. AsylG 2005 §3', ['Abschn. A', 'Z2']],
+    ['§ 1 Abschnitt 2 ABGB', ['Abschnitt 2']],
+    ['Art. 1 Abschnitt II B-VG', ['Abschnitt II']],
+    ['Art. 1 Abschnitt A) Z 2) GFK', ['Abschnitt A)', 'Z 2)']],
+    // Negative controls: words and law titles carrying Abschnitt/Abschn stay untouched.
+    ['§ 1 Abschnittsbevollmächtigter', []],
+    ['Laichschonstätte Abschnitt der Traisen im Gemeindegebiet Türnitz', []],
+    ['Staatsgrenze Österreich - Slowenien (Grenzabschn. II, IV bis VII u.a)', []],
+  ])('subProvisionSpans finds %j', (cite, found) => {
+    expect(subProvisionSpans(cite).map(({ start, end }) => cite.slice(start, end))).toEqual(found);
+  });
+
+  it.each([
+    ['Artikel 1, Abschnitt A, Ziffer 2, GFK', 'Artikel 1 Abschnitt A Ziffer 2 GFK'],
+    ['Artikel 1, Absatz 1, Abschnitt A, GFK', 'Artikel 1 Absatz 1 Abschnitt A GFK'],
+    ['Artikel 1, Abschnitt eins, B-VG', 'Artikel 1 Abschnitt 1 B-VG'],
+    ['FlKonv Art1 AbschnA Z2', 'FlKonv Art1 AbschnA Z2'],
+    ['§ 1 Abschnittsbevollmächtigter', '§ 1 Abschnittsbevollmächtigter'],
+  ])('readSpelledOut: %j → %j', (cite, short) => {
+    expect(readSpelledOut(cite)).toBe(short);
+  });
+});
+
+describe('canonical uppercase Roman numerals (#183)', () => {
+  it.each([
+    ['I', '1'],
+    ['III', '3'],
+    ['IV', '4'],
+    ['V', '5'],
+    ['IX', '9'],
+    ['XIIIa', '13a'],
+    ['XVII', '17'],
+    ['XLII', '42'],
+    ['XCIV', '94'],
+    ['CDXLIV', '444'],
+    ['CMXCIX', '999'],
+    ['MMMCMXCIX', '3999'],
+    ['Ia', '1a'],
+  ])('romanToArabic(%j) → %j', (roman, arabic) => {
+    expect(romanToArabic(roman)).toBe(arabic);
+  });
+
+  it.each([
+    '',
+    'iv',
+    'i',
+    'xlii',
+    'IIII',
+    'VV',
+    'VX',
+    'IM',
+    'IL',
+    'IC',
+    'ID',
+    'XD',
+    'XM',
+    'IIX',
+    'IVV',
+    'MMMM',
+    'XIIIab',
+    'XIIIA',
+    '42',
+    'A',
+  ])('romanToArabic rejects %j', (bad) => {
+    expect(romanToArabic(bad)).toBeUndefined();
+  });
+
+  it.each<[string, string[]]>([
+    ['EGZPO Art. XLII Abs. 1. UAbs. 1', ['Abs. 1', 'UAbs. 1']],
+    ['Art. XIIIa Abs. 2 EGZPO', ['Abs. 2']],
+  ])('subProvisionSpans handles Roman Artikel in %j', (cite, found) => {
+    expect(subProvisionSpans(cite).map(({ start, end }) => cite.slice(start, end))).toEqual(found);
+  });
+
+  it.each([
+    ['Artikel XLII, Absatz eins, EGZPO', 'Artikel XLII Absatz 1 EGZPO'],
+    ['Artikel XIIIa, Absatz 2, EGZPO', 'Artikel XIIIa Absatz 2 EGZPO'],
+    ['Artikel V, Paragraph eins, GGG', 'Artikel V, § 1 GGG'],
+    ['B-VG ArtVII Abs1, StGB §2, Abs1', 'B-VG ArtVII Abs1, StGB §2, Abs1'],
+    // Comma-separated Roman Artikel lists keep their listing commas (#183 fix-round).
+    ['Art. I, II EGVG', 'Art. I, II EGVG'],
+    ['Art. I, II, III EGVG', 'Art. I, II, III EGVG'],
+    ['Art. II, IV EGJN', 'Art. II, IV EGJN'],
+    ['Artikel I, II, III EGVG', 'Artikel I, II, III EGVG'],
+    ['Art. XIII, XIIIa EGZPO', 'Art. XIII, XIIIa EGZPO'],
+    ['Art. I, II, III', 'Art. I, II, III'],
+    ['Art. I und II EGVG', 'Art. I und II EGVG'],
+    ['Art. I, II, III, EGVG', 'Art. I, II, III EGVG'],
+    ['Art. I Abs. 1, II EGVG', 'Art. I Abs. 1, II EGVG'],
+    // Negative controls: non-Roman laws, hyphenated laws, non-Artikel lists, lowercase/invalid Roman.
+    ['Art. I, B-VG', 'Art. I B-VG'],
+    ['Art. 1, I-Law', 'Art. 1 I-Law'],
+    ['Art. I, I-Law', 'Art. I I-Law'],
+    ['§ 1, M', '§ 1 M'],
+    ['§ 1, V', '§ 1 V'],
+    ['Art. i, ii EGVG', 'Art. i, ii EGVG'],
+    ['Art. I, IC EGVG', 'Art. I IC EGVG'],
+    ['Art. I, IIII EGVG', 'Art. I IIII EGVG'],
+  ])('readSpelledOut handles Roman Artikel: %j → %j', (cite, short) => {
+    expect(readSpelledOut(cite)).toBe(short);
   });
 });

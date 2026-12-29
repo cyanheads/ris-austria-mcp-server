@@ -14,6 +14,7 @@ import {
   comparableLawName,
   lawNameStanding,
   matchShortLawName,
+  normalizeGenitiveLawTitle,
   originalGazetteYear,
   readShortLawName,
   withYear,
@@ -817,4 +818,100 @@ describe('originalGazetteYear', () => {
 it('withYear appends the cited year, if there is one', () => {
   expect(withYear('Jagdgesetz', { year: '2000' })).toBe('Jagdgesetz 2000');
   expect(withYear('Jagdgesetz', {})).toBe('Jagdgesetz');
+});
+
+describe('normalizeGenitiveLawTitle (#184)', () => {
+  it.each([
+    ['Bundes-Verfassungsgesetzes', 'Bundes-Verfassungsgesetz'],
+    ['Datenschutzgesetzes', 'Datenschutzgesetz'],
+    ['Strafgesetzbuches', 'Strafgesetzbuch'],
+    ['Strafgesetzbuchs', 'Strafgesetzbuch'],
+    ['Unternehmensgesetzbuches', 'Unternehmensgesetzbuch'],
+    ['Einkommensteuergesetzes 1988', 'Einkommensteuergesetz 1988'],
+    ['Staatsbürgerschafts-Übergangsrechts 1985', 'Staatsbürgerschafts-Übergangsrecht 1985'],
+    ['Statuts der Landeshauptstadt Graz', 'Statut der Landeshauptstadt Graz'],
+    ['Statutes der Landeshauptstadt Graz', 'Statut der Landeshauptstadt Graz'],
+    ['Immissionsschutzgesetzes – Luft', 'Immissionsschutzgesetz – Luft'],
+    ['Immissionsschutzgesetzes - Luft', 'Immissionsschutzgesetz - Luft'],
+    ['Staatsvertrages', 'Staatsvertrag'],
+    ['Staatsvertrags', 'Staatsvertrag'],
+    ['EG-Vertrages', 'EG-Vertrag'],
+    ['EG-Vertrags', 'EG-Vertrag'],
+    ['Grenzgängerabkommens', 'Grenzgängerabkommen'],
+    ['Übereinkommens über die Rechte des Kindes', 'Übereinkommen über die Rechte des Kindes'],
+    ['Bundesgesetzes über die Presse', 'Bundesgesetz über die Presse'],
+    ['Gesetzes zum Schutze des Hausrechtes', 'Gesetz zum Schutze des Hausrechtes'],
+    ['Niederlassungs- und Aufenthaltsgesetzes', 'Niederlassungs- und Aufenthaltsgesetz'],
+    ['Tiroler Jagdgesetzes 2004', 'Tiroler Jagdgesetz 2004'],
+    ['1. COVID-19-Justiz-Begleitgesetzes', '1. COVID-19-Justiz-Begleitgesetz'],
+    ['E-Government-Gesetzes', 'E-Government-Gesetz'],
+    ['Rechts der Europäischen Union', 'Recht der Europäischen Union'],
+  ])('%j → %j', (genitive, nominative) => {
+    expect(normalizeGenitiveLawTitle(genitive)).toBe(nominative);
+  });
+
+  it.each([
+    'Gesetz zum Schutze des Hausrechtes',
+    'Änderung des Finanzausgleichsgesetzes 1985',
+    'Durchführung des Grenzgängerabkommens',
+    'Abänderung des Bundes-Verfassungsgesetzes in der Fassung von 1929 hinsichtlich des Schulwesens',
+    'Übereinkommen über die Ausarbeitung eines europäischen Arzneibuches',
+    'Abkommen über Bestimmungen auf dem Gebiet des internationalen Wechselprivatrechts',
+    'Verordnung nach dem Tierschutzgesetz',
+    'Dienstrechts-Novelle 2020',
+    'Arbeitsrechts- und Sozialrechts-Änderungsgesetz',
+    'rechts',
+    'rechtes',
+    'artgerechtes',
+    'aufrechtes',
+    'senkrechtes',
+    'Datenschutzgesetz',
+    'ABGB',
+    '',
+  ])('leaves nominative or non-genitive title %j intact', (title) => {
+    expect(normalizeGenitiveLawTitle(title)).toBe(title);
+  });
+
+  it('leaves every nominative title in the sampled corpus untouched', () => {
+    for (const law of laws) {
+      expect(normalizeGenitiveLawTitle(law.shortTitle), law.shortTitle).toBe(law.shortTitle);
+    }
+  });
+
+  it.each<[string, (size: number) => string]>([
+    [
+      'repeated non-genitive words before a genitive tail',
+      (n) => `${'wort '.repeat(n / 5)}Datenschutzgesetzes`,
+    ],
+    ['repeated genitive suffix text in one token', (n) => `${'gesetzes'.repeat(n / 8)}x`],
+    [
+      'clause break followed by long genitive tail',
+      (n) => `Änderung des ${'Bundes-'.repeat(n / 7)}gesetzes`,
+    ],
+    ['one long line ending in a break', (n) => `${'wort '.repeat(n / 5)}\nDatenschutzgesetzes`],
+    ['breaks throughout', (n) => `Änderung${'  \r\n'.repeat(n / 4)}des Datenschutzgesetzes`],
+  ])(
+    'stays linear on %s',
+    (_shape, make) => {
+      const cpuMs = (text: string) => {
+        const start = process.threadCpuUsage();
+        let runs = 0;
+        let ms = 0;
+        do {
+          normalizeGenitiveLawTitle(text);
+          runs++;
+          const { user, system } = process.threadCpuUsage(start);
+          ms = (user + system) / 1_000;
+        } while (ms < 10);
+        return ms / runs;
+      };
+      for (let size = 5_000; size <= 320_000; size *= 2) {
+        const text = make(size);
+        expect(cpuMs(text), `${size} characters`).toBeLessThan(150);
+      }
+      const [small, large] = [make(5_000), make(320_000)];
+      expect(Math.min(...[0, 1, 2, 3, 4].map(() => cpuMs(large) / cpuMs(small)))).toBeLessThan(256);
+    },
+    0,
+  );
 });

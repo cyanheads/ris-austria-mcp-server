@@ -21,6 +21,50 @@ const LETTER = 'A-Za-zÄÖÜäöüß';
 /** The Artikel keyword, matched case-insensitively letter by letter so the rest keeps its case. */
 export const ARTIKEL = String.raw`[Aa][Rr][Tt](?:[Ii][Kk][Ee][Ll])?\.?`;
 
+/**
+ * Canonical uppercase Roman numeral (1–3999), strictly bounded to 15 characters max
+ * (`MMMDCCCLXXXVIII`) so matching stays linear on any input.
+ */
+export const CANONICAL_ROMAN =
+  '(?=[IVXLCDM])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})';
+
+/**
+ * Canonical uppercase Roman Artikel number (1–3999) with an optional single lowercase letter
+ * suffix ("XLII", "XIIIa"), ending before any letter or digit. Uppercase-only avoids lowercase
+ * German abbreviations ("Art. d. B-VG", "Art. v. …", "Art. i.V.m.", "Art. iv") and rejects
+ * non-canonical runs ("IIII", "VX", "IM").
+ */
+export const ROMAN_ARTIKEL_NUMBER = `${CANONICAL_ROMAN}[a-z]?(?![${LETTER}0-9])`;
+
+const ROMAN_DIGIT_VALUE = new Map<string, number>([
+  ['I', 1],
+  ['V', 5],
+  ['X', 10],
+  ['L', 50],
+  ['C', 100],
+  ['D', 500],
+  ['M', 1000],
+]);
+const CANONICAL_ROMAN_WITH_SUFFIX = new RegExp(`^(${CANONICAL_ROMAN})([a-z])?$`);
+
+/**
+ * Convert a canonical uppercase Roman numeral (1–3999) with an optional single lowercase letter
+ * suffix ("XLII" → "42", "XIIIa" → "13a") to Arabic. Returns `undefined` for lowercase,
+ * non-canonical, or non-Roman strings.
+ */
+export function romanToArabic(value: string): string | undefined {
+  const match = CANONICAL_ROMAN_WITH_SUFFIX.exec(value);
+  if (match?.[1] === undefined) return undefined;
+  const roman = match[1];
+  let total = 0;
+  for (let i = 0; i < roman.length; i++) {
+    const current = ROMAN_DIGIT_VALUE.get(roman.charAt(i)) ?? 0;
+    const next = ROMAN_DIGIT_VALUE.get(roman.charAt(i + 1)) ?? 0;
+    total += current < next ? -current : current;
+  }
+  return `${total}${match[2] ?? ''}`;
+}
+
 /** A parenthesized Absatz ("(1)", "(1a)", "(1aa)"), as legal writing and EU cites write it. */
 export const PAREN_ABSATZ = String.raw`\(\d+[a-zA-Z]{0,2}\)`;
 
@@ -85,21 +129,30 @@ const NUMBER_KEYWORD = `(?:${ci('Abs')}(?:${ci('atz')}(?:${ci('es')})?|(?:[äÄ]
 /** A keyword its letter follows: litera (lit), sublitera (sublit), and Buchstabe (Buchst). */
 const LETTER_KEYWORD = `(?:(?:${ci('sub')}-?)?${ci('lit')}(?:${ci('era')})?|${ci('Buchst')}(?:${ci('abe')}[Nn]?)?)`;
 
-/** A keyword and its number: "Abs 1a", "Absatz 2", "Z 5b", "Ziff. 1". */
-const NUMBERED = String.raw`${NUMBER_KEYWORD}\.?\s*\d+[a-zA-Z]{0,2}`;
+/** A keyword and its number: "Abs 1a", "Absatz 2", "Z 5b", "Ziff. 1", optionally followed by ")". */
+const NUMBERED = String.raw`${NUMBER_KEYWORD}\.?\s*\d+[a-zA-Z]{0,2}\)?`;
 /**
- * A keyword and its letter ("lit a", "litera aa", "Buchst. e"). It requires a dot, a space, or the
- * lowercase compact form ("lita"), so titles like "LitG", "LitG 2020", and "Literaturgesetz 2020"
- * are never clipped.
+ * A keyword and its letter ("lit a", "litera aa", "Buchst. e", "lit. a)"). It requires a dot,
+ * a space, or the lowercase compact form ("lita"), so titles like "LitG", "LitG 2020", and
+ * "Literaturgesetz 2020" are never clipped.
  */
-const LETTERED = String.raw`(?:${LETTER_KEYWORD}(?:\.\s*|\s+)[a-zA-Z]{1,2}|(?:sub)?lit[a-z]{1,2})`;
+const LETTERED = String.raw`(?:${LETTER_KEYWORD}(?:\.\s*|\s+)[a-zA-Z]{1,2}|(?:sub)?lit[a-z]{1,2})\)?`;
+/**
+ * An Abschnitt sub-provision ("Abschnitt A", "Abschn. A", "Abschn A", compact uppercase
+ * "AbschnA", numbered "Abschnitt 2", Roman "Abschnitt II"), optionally followed by ")". Compact
+ * form requires uppercase or digits (never lowercase `Abschn[a-z]`) so words like
+ * "Abschnittsbevollmächtigter" and titles carrying "Abschnitt" stay untouched.
+ */
+const ABSCHNITT_VALUE = String.raw`(?:\d+[a-zA-Z]{0,2}|[IVXLCDM]{2,10}|[A-Za-z])`;
+const ABSCHNITT_COMPACT_VALUE = String.raw`(?:\d+[a-zA-Z]{0,2}|[IVXLCDM]{2,10}|[A-Z])`;
+const ABSCHNITT = String.raw`(?:(?:${ci('Abschnitt')}${ci('e')}?|${ci('Abschn')})(?:\.\s*|\s+)${ABSCHNITT_VALUE}|${ci('Abschn')}${ABSCHNITT_COMPACT_VALUE})(?![${LETTER}0-9])\)?`;
 
 /**
  * Where a sub-provision noun ends: before no letter, and before a hyphen only when another
  * sub-provision follows it ("1. Fall-3. Fall"). So law titles like "Satzung",
  * "Fallschirmverordnung", "Alternativfinanzierungsgesetz", "HS-QSG", and "TSG" never match.
  */
-const NOUN_END = String.raw`(?![${LETTER}]|-(?!\s*(?:(?:\d+\.\s*|${ORDINAL_WORD}\s+)(?:${ORDINAL_NOUN})(?![${LETTER}])|(?:${LONG_NOUN}|${SHORT_NOUN}\.?)\s*\d|${NUMBERED}|${LETTERED}(?![${LETTER}]))))`;
+const NOUN_END = String.raw`(?![${LETTER}]|-(?!\s*(?:(?:\d+\.\s*|${ORDINAL_WORD}\s+)(?:${ORDINAL_NOUN})(?![${LETTER}])|(?:${LONG_NOUN}|${SHORT_NOUN}\.?)\s*\d|${NUMBERED}|${LETTERED}(?![${LETTER}])|${ABSCHNITT})))`;
 
 /**
  * A sub-provision noun, long or in its optionally dotted short form. Absatz is none: before its
@@ -109,14 +162,18 @@ export const SUB_PROVISION_NOUN = String.raw`(?:${LONG_NOUN}|${SHORT_NOUN}\.?)${
 /** A sub-provision noun after an ordinal: "letzter Absatz", "2. Satz", "1. HS.". */
 export const ORDINAL_SUB_PROVISION_NOUN = String.raw`(?:${ORDINAL_NOUN}\.?)${NOUN_END}`;
 
+/** Non-digit-led sub-provision tokens — safe directly after a number without digit overlap. */
+const LETTER_LED_SUB_PROVISION_TOKEN = String.raw`(?:${NUMBERED}|${LETTERED}|${ABSCHNITT}|${ORDINAL_WORD}\s+${ORDINAL_SUB_PROVISION_NOUN}|(?:${LONG_NOUN}|${SHORT_NOUN}\.?)\s*\d+)`;
 /**
- * A non-parenthesized sub-provision token (Absatz, Ziffer, litera, ordinal + noun, or noun +
- * cardinal) — never a law abbreviation: a keyword requires its number or letter, so "ZPO", "ZVG",
- * and "Z-Gesetz" are never caught. Every branch is prefix-disjoint.
+ * A non-parenthesized sub-provision token (Absatz, Ziffer, litera, Abschnitt, ordinal + noun, or
+ * noun + cardinal) — never a law abbreviation: a keyword requires its number or letter, so "ZPO",
+ * "ZVG", and "Z-Gesetz" are never caught. Every branch is prefix-disjoint.
  */
-export const WORD_SUB_PROVISION_TOKEN = String.raw`(?:${NUMBERED}|${LETTERED}|${ORDINAL_WORD}\s+${ORDINAL_SUB_PROVISION_NOUN}|\d+\.\s*${ORDINAL_SUB_PROVISION_NOUN}|(?:${LONG_NOUN}|${SHORT_NOUN}\.?)\s*\d+)`;
+export const WORD_SUB_PROVISION_TOKEN = String.raw`(?:${LETTER_LED_SUB_PROVISION_TOKEN}|\d+\.\s*${ORDINAL_SUB_PROVISION_NOUN})`;
 /** Any single sub-provision token, parenthesized Absätze included. */
 export const SUB_PROVISION_TOKEN = `(?:${WORD_SUB_PROVISION_TOKEN}|${PAREN_ABSATZ})`;
+/** A sub-provision token opening with a letter or "(" — safe directly after a number. */
+export const ATTACHED_SUB_PROVISION_TOKEN = `(?:${LETTER_LED_SUB_PROVISION_TOKEN}|${PAREN_ABSATZ})`;
 
 /** One ordinal, in digits ("2.") or words ("zweiter"). */
 const ORDINAL = String.raw`(?:\d+\.|${ORDINAL_WORD}(?![${LETTER}]))`;
@@ -130,7 +187,7 @@ export const ORDINAL_JOIN = String.raw`(?:\s*[,–&-]\s*|\s+${WORD_JOINER}\s+)`;
  * noun still matches whole, so its ordinals are read once.
  */
 const CITED_ITEM = new RegExp(
-  String.raw`(?:(?<!§)§+|(?<![${LETTER}])${ARTIKEL})\s*\d+(?:[a-zA-Z](?![${LETTER}0-9]))?|(?:(?<![${LETTER}])|(?<=\d[a-zA-Z]))(?<named>${NUMBER_KEYWORD}\.?\s*\d+(?:[a-zA-Z]{1,2}(?![${LETTER}0-9]))?|${LETTERED}(?![${LETTER}])|(?:${LONG_NOUN}|${SHORT_NOUN}\.?)\s*\d+)|(?<![${LETTER}0-9])${ORDINAL}(?:${ORDINAL_JOIN}${ORDINAL})*(?<noun>\s*(?:${ORDINAL_NOUN})${NOUN_END})?`,
+  String.raw`(?:(?<!§)§+\s*\d+(?:[a-zA-Z](?![${LETTER}0-9]))?|(?<![${LETTER}])${ARTIKEL}\s*(?:\d+(?:[a-zA-Z](?![${LETTER}0-9]))?|${ROMAN_ARTIKEL_NUMBER}))|(?:(?<![${LETTER}])|(?<=\d[a-zA-Z]))(?<named>${NUMBER_KEYWORD}\.?\s*\d+(?:[a-zA-Z]{1,2}(?![${LETTER}0-9]))?\)?|${LETTERED}(?![${LETTER}])|${ABSCHNITT}|(?:${LONG_NOUN}|${SHORT_NOUN}\.?)\s*\d+)|(?<![${LETTER}0-9])${ORDINAL}(?:${ORDINAL_JOIN}${ORDINAL})*(?<noun>\s*(?:${ORDINAL_NOUN})${NOUN_END})?`,
   'g',
 );
 
@@ -154,34 +211,45 @@ export function subProvisionSpans(cite: string): SubProvisionSpan[] {
 }
 
 /** "eins", which RIS's spelled-out text writes for the number 1. */
-const EINS = String.raw`${ci('eins')}(?![${LETTER}0-9])`;
+const EINS = `${ci('eins')}(?![${LETTER}0-9])`;
 const EINS_WORD = new RegExp(EINS);
 /** The word for § before its number ("Paragraph 61"); the plural stands for §§. */
 const PARAGRAPH_WORD = new RegExp(
   String.raw`(?<![${LETTER}])paragra(?:ph|f)(?:(?<plural>en)|e?s)?\s+(?=\d|${EINS})`,
   'gi',
 );
-/** A §/Artikel keyword spelled out before its number, for a pattern matched with `i`. */
-export const SPELLED_PROVISION = String.raw`\b(?:paragra(?:ph|f)(?:en|e?s)?\s+|art(?:ikel)?\.?\s*)(?:\d|eins\b)`;
+/**
+ * A §/Artikel keyword before its number (Arabic, "eins", or uppercase Roman after Artikel),
+ * matched case-sensitively so only the keywords ignore case while Roman numerals stay uppercase.
+ */
+export const SPELLED_PROVISION = String.raw`(?<![${LETTER}])(?:${ci('paragra')}(?:${ci('ph')}|[Ff])(?:${ci('en')}|[Ee]?[Ss])?\s+(?:\d|${EINS})|${ARTIKEL}\s*(?:\d|${EINS}|${ROMAN_ARTIKEL_NUMBER}))`;
 
 /** A letter written with its number ("1a", "14aa"). */
-const COMPACT_LETTERS = String.raw`[a-zA-Z]{1,2}(?![${LETTER}0-9])`;
+const COMPACT_LETTERS = `[a-zA-Z]{1,2}(?![${LETTER}0-9])`;
 /**
  * A space and the letter it sets off from a number ("Absatz 2 a", "Paragraph 28 a"). Never "f"
  * ("and following") or "u" (und), nor the letter opening "z 2" or "i. V. m.".
  */
-const SPACED_LETTER = String.raw`\s(?![Zz]\.?\s*\d|[Ii]\.?\s*[Vv]|[FfUu])[a-zA-Z](?=\s*,|\s|$)`;
+const SPACED_LETTER = String.raw`\s(?![Zz]\.?\s*\d|[Ii]\.?\s*[Vv]|[FfUu])[a-zA-Z](?=\s*,|\s|\)|$)`;
 
 /**
  * One part of a provision as RIS's spelled-out text or a caller writes it: a keyword and its
- * number (`numbered`) or letter (`lettered`), an ordinal or cardinal noun (`ordered`, `counted`),
- * a parenthesized Absatz, a §/Artikel number, or "ff" (`following`). That text writes "sublit. aa"
- * as "Sub-Litera, a, a", "1. Satz" as "eins, Satz" (`split`), and "ff" as "f, f". A noun with its
- * own number after it ("2, UAbs. 1") takes none from before the comma, and a number that opens a
- * law's name ("1. COVID-19-JuBG") is no part.
+ * number (`numbered`), letter (`lettered`), or Abschnitt (`abschnitt`), an ordinal or cardinal
+ * noun (`ordered`, `counted`), a parenthesized Absatz, a §/Artikel number, or "ff" (`following`).
+ * That text writes "sublit. aa" as "Sub-Litera, a, a", "1. Satz" as "eins, Satz" (`split`), and
+ * "ff" as "f, f". A noun with its own number after it ("2, UAbs. 1") takes none from before the
+ * comma, and a number that opens a law's name ("1. COVID-19-JuBG") is no part.
  */
 const PART_AT = new RegExp(
-  String.raw`\s*(?:(?<numbered>${NUMBER_KEYWORD})\.?\s*(?:\d+|${EINS})(?:${COMPACT_LETTERS}|${SPACED_LETTER})?|(?<lettered>${LETTER_KEYWORD})(?:\.\s*|,\s*|\s+)(?<letter>[a-zA-Z]{1,2})(?<twice>,\s*\k<letter>)?(?![${LETTER}])|(?<compact>(?:sub)?lit)[a-z]{1,2}(?![${LETTER}])|${ORDINAL}(?:${ORDINAL_JOIN}${ORDINAL})*\s*(?<ordered>${ORDINAL_NOUN})\.?${NOUN_END}|(?<counted>${LONG_NOUN}|${SHORT_NOUN})\.?\s*(?:\d+|${EINS})|(?:\d+|${EINS}),\s*(?<split>${ORDINAL_NOUN})\.?${NOUN_END}(?!\.?\s*(?:\d|${EINS}))|${PAREN_ABSATZ}|(?<marker>(?:§+|${ARTIKEL})\s*)?(?:\d+(?!\d|\.\s?[${LETTER}])|${EINS})(?:(?!ff)${COMPACT_LETTERS}|${SPACED_LETTER})?|(?<following>f,\s*f|ff?)\.?(?=\s|,|$))`,
+  String.raw`\s*(?:(?<numbered>${NUMBER_KEYWORD})\.?\s*(?:\d+|${EINS})(?:${COMPACT_LETTERS}|${SPACED_LETTER})?\)?|(?<lettered>${LETTER_KEYWORD})(?:\.\s*|,\s*|\s+)(?<letter>[a-zA-Z]{1,2})(?<twice>,\s*\k<letter>)?\)?(?![${LETTER}])|(?<compact>(?:sub)?lit)[a-z]{1,2}\)?(?![${LETTER}])|(?<abschnitt>${ci('Abschnitt')}${ci('e')}?|${ci('Abschn')})(?:(?:\.\s*|,\s*|\s+)(?:\d+(?:${COMPACT_LETTERS}|${SPACED_LETTER})?|${EINS}|[IVXLCDM]{2,10}|[A-Za-z])|(?:\d+(?:${COMPACT_LETTERS})?|[IVXLCDM]{2,10}|[A-Z]))(?![${LETTER}0-9])\)?|${ORDINAL}(?:${ORDINAL_JOIN}${ORDINAL})*\s*(?<ordered>${ORDINAL_NOUN})\.?${NOUN_END}|(?<counted>${LONG_NOUN}|${SHORT_NOUN})\.?\s*(?:\d+|${EINS})|(?:\d+|${EINS}),\s*(?<split>${ORDINAL_NOUN})\.?${NOUN_END}(?!\.?\s*(?:\d|${EINS}))|${PAREN_ABSATZ}|(?<romanMarker>${ARTIKEL}\s*)${ROMAN_ARTIKEL_NUMBER}|(?<marker>(?:§+|${ARTIKEL})\s*)?(?:\d+(?!\d|\.\s?[${LETTER}])|${EINS})(?:(?!ff)${COMPACT_LETTERS}|${SPACED_LETTER})?|(?<following>f,\s*f|ff?)\.?(?=\s|,|$))`,
+  'y',
+);
+/**
+ * Bare canonical uppercase Roman numeral continuing an Artikel list ("Art. I, II EGVG",
+ * "Art. XIII, XIIIa EGZPO"), never matching a hyphenated law name ("I-Law").
+ */
+const LIST_ROMAN_AT = new RegExp(
+  String.raw`\s*${ROMAN_ARTIKEL_NUMBER}(?=\s|[,–&(]|-(?=${ROMAN_ARTIKEL_NUMBER}|\d)|$|${ATTACHED_SUB_PROVISION_TOKEN})`,
   'y',
 );
 /**
@@ -189,7 +257,7 @@ const PART_AT = new RegExp(
  * before anything but a letter or a number is part of a law's name ("e-GovG").
  */
 const LIST_LETTER_AT = new RegExp(
-  String.raw`\s*[a-z]{1,2}(?=\s|[,–&]|-\s*(?:[a-z]{1,2}(?![${LETTER}])|(?:§+\s*|${ARTIKEL}\s*)?\d)|$)`,
+  String.raw`\s*[a-z]{1,2}\)?(?=\s|[,–&]|-\s*(?:[a-z]{1,2}\)?(?![${LETTER}])|(?:§+\s*|${ARTIKEL}\s*)?\d)|$)`,
   'y',
 );
 const COMMAS_AT = /\s*,[\s,]*/y;
@@ -198,13 +266,13 @@ const JOINER_AT = new RegExp(String.raw`\s*(?:[–&-]|${WORD_JOINER})\s*(?:,\s*)
 
 /** The provision a cite opens with, else its first §, else its first Artikel. */
 const FIRST_PROVISION = [
-  String.raw`^(?:§+|${ARTIKEL})\s*(?:\d|${EINS})`,
+  String.raw`^(?:§+\s*(?:\d|${EINS})|${ARTIKEL}\s*(?:\d|${EINS}|${ROMAN_ARTIKEL_NUMBER}))`,
   String.raw`(?<!§)§+\s*(?:\d|${EINS})`,
-  String.raw`(?<![${LETTER}])${ARTIKEL}\s*(?:\d|${EINS})`,
+  String.raw`(?<![${LETTER}])${ARTIKEL}\s*(?:\d|${EINS}|${ROMAN_ARTIKEL_NUMBER})`,
 ].map((source) => new RegExp(source));
 /** An Artikel number with more than space or a comma between it and the end of the text. */
 const ARTIKEL_APART = new RegExp(
-  String.raw`(?<![${LETTER}])${ARTIKEL}\s*\d+(?!\d|[a-zA-Z]?\s*(?:,\s*)?$)`,
+  String.raw`(?<![${LETTER}])${ARTIKEL}\s*(?:\d+(?!\d|[a-zA-Z]?\s*(?:,\s*)?$)|${ROMAN_ARTIKEL_NUMBER}(?!\s*(?:,\s*)?$))`,
 );
 
 interface Part {
@@ -213,13 +281,15 @@ interface Part {
   readonly length: number;
   /** Set on a number with its own § or Artikel, whose parts are named afresh. */
   readonly marked?: boolean;
+  /** Set on a canonical uppercase Roman Artikel marker ("Art. I"), enabling bare Roman list items. */
+  readonly roman?: boolean;
   /** The part in its short form's spelling, with any space before it. */
   readonly text: string;
 }
 
 const FOLLOWING = 'ff';
 /** The kind a keyword's spellings share, by how they start; a noun is a kind of its own. */
-const KEYWORD_KINDS = ['abs', 'z', 'n', 'sub', 'lit', 'buchst'] as const;
+const KEYWORD_KINDS = ['abschn', 'abs', 'z', 'n', 'sub', 'lit', 'buchst'] as const;
 
 function kindOf(keyword: string): string {
   const word = keyword.toLowerCase();
@@ -232,29 +302,56 @@ function stickyMatch(pattern: RegExp, s: string, at: number): RegExpExecArray | 
 }
 
 /** The part at `at`, or `undefined` where anything else starts — the law's name, usually. */
-function partAt(s: string, at: number, afterKeyword: boolean): Part | undefined {
+function partAt(
+  s: string,
+  at: number,
+  afterKeyword: boolean,
+  afterRomanArtikel: boolean,
+): Part | undefined {
   const match = stickyMatch(PART_AT, s, at);
   if (match === null) {
+    const roman = afterRomanArtikel ? stickyMatch(LIST_ROMAN_AT, s, at)?.[0] : undefined;
+    if (roman !== undefined) return { length: roman.length, text: roman };
     const letter = afterKeyword ? stickyMatch(LIST_LETTER_AT, s, at)?.[0] : undefined;
     return letter === undefined ? undefined : { length: letter.length, text: letter };
   }
   const [written] = match;
-  const { compact, counted, following, letter, lettered, marker, numbered, ordered, split, twice } =
-    match.groups ?? {};
+  const {
+    abschnitt,
+    compact,
+    counted,
+    following,
+    letter,
+    lettered,
+    marker,
+    numbered,
+    ordered,
+    romanMarker,
+    split,
+    twice,
+  } = match.groups ?? {};
   const { length } = written;
   if (following !== undefined) {
     return { kind: FOLLOWING, length, text: written.replace(/f,\s*f/, 'ff') };
   }
-  const keyword = numbered ?? lettered ?? compact ?? ordered ?? counted ?? split;
+  const keyword = numbered ?? lettered ?? compact ?? abschnitt ?? ordered ?? counted ?? split;
   const kind = keyword === undefined ? {} : { kind: kindOf(keyword) };
   if (lettered !== undefined && written.includes(',')) {
     const letters = twice === undefined ? letter : `${letter}${letter}`;
-    return { ...kind, length, text: ` ${lettered} ${letters}` };
+    const close = written.endsWith(')') ? ')' : '';
+    return { ...kind, length, text: ` ${lettered} ${letters}${close}` };
   }
   let text = written.replace(EINS_WORD, '1');
-  if (numbered !== undefined) text = text.replace(/\s(?=[a-z]$)/, '');
+  if (abschnitt !== undefined && text.includes(',')) text = text.replace(/,\s*/, ' ');
+  if (numbered !== undefined) text = text.replace(/\s(?=[a-z]\)?$)/, '');
   if (split !== undefined) text = text.replace(/,\s*/, '. ');
-  return { ...kind, length, marked: marker !== undefined, text };
+  return {
+    ...kind,
+    length,
+    marked: marker !== undefined || romanMarker !== undefined,
+    ...(romanMarker !== undefined && { roman: true }),
+    text,
+  };
 }
 
 /**
@@ -282,12 +379,16 @@ export function readSpelledOut(cite: string): string {
   let at = start;
   let read = s.slice(0, at);
   const kinds: string[] = [];
-  let part = partAt(s, at, false);
+  let inRomanArtikel = false;
+  let part = partAt(s, at, false, false);
   while (part !== undefined) {
     const opens = read === '';
     read += part.text;
     at += part.length;
-    if (part.marked) kinds.length = 0;
+    if (part.marked) {
+      kinds.length = 0;
+      inRomanArtikel = part.roman === true;
+    }
     if (part.kind !== undefined) {
       const named = kinds.indexOf(part.kind);
       if (named >= 0) kinds.length = named;
@@ -299,10 +400,10 @@ export function readSpelledOut(cite: string): string {
     if (joiner !== undefined) {
       read += `${comma === '' ? '' : ' '}${joiner.replace(/,\s*$/, '')}`;
       at += comma.length + joiner.length;
-      part = partAt(s, at, afterKeyword);
+      part = partAt(s, at, afterKeyword, inRomanArtikel);
       continue;
     }
-    part = partAt(s, at + comma.length, afterKeyword);
+    part = partAt(s, at + comma.length, afterKeyword, inRomanArtikel);
     if (comma === '') {
       // A keyword written on to the number before it ("§ 44Abs. 1", "Abs1Z2"), or "§ 8ff".
       const attached = part?.kind !== undefined && !/^\s/.test(part.text);

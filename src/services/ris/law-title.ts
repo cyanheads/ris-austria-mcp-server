@@ -395,3 +395,121 @@ export function matchShortLawName(
     ? { readAs: name, yearRank: 2 }
     : undefined;
 }
+
+/**
+ * Lowercase German articles, prepositions, and clause openers that start a dependent phrase inside
+ * a nominative title ("Gesetz zum Schutze des Hausrechtes", "Änderung des Finanzausgleichsgesetzes
+ * 1985", "Durchführung des Grenzgängerabkommens"): once one appears, no later token is the title's
+ * own head noun.
+ */
+const TITLE_CLAUSE_BREAK = new Set([
+  'am',
+  'an',
+  'auf',
+  'aus',
+  'bei',
+  'beim',
+  'betreffend',
+  'bezüglich',
+  'das',
+  'dem',
+  'den',
+  'der',
+  'des',
+  'die',
+  'durch',
+  'ein',
+  'eine',
+  'einem',
+  'einen',
+  'einer',
+  'eines',
+  'für',
+  'gegen',
+  'gegenüber',
+  'gem.',
+  'gemäß',
+  'hinsichtlich',
+  'im',
+  'in',
+  'laut',
+  'lt.',
+  'mit',
+  'nach',
+  'ohne',
+  'samt',
+  'über',
+  'unter',
+  'vom',
+  'von',
+  'vor',
+  'wodurch',
+  'womit',
+  'zu',
+  'zum',
+  'zur',
+]);
+
+/**
+ * Genitive singular endings of German legal head nouns, matched against at most the last 24 chars
+ * of one whitespace-free token so every token stays O(1). Ordered longest stem first.
+ */
+const GENITIVE_HEAD_ENDING =
+  /(?:(gesetzbuch|vertrag|statut)(?:es|s)|(gesetz)es|(übereinkommen|uebereinkommen|abkommen)s|(recht)(?:es|s))(,?)$/i;
+/** Neuter nominative adjectives ending in `-rechtes` ("artgerechtes", "aufrechtes"), never nouns. */
+const ADJECTIVE_RECHT = /(?:ge|auf|senk|waag|wag|lot)rechtes$/i;
+/**
+ * Nominative act head nouns: when one appears before any genitive token, the title is already
+ * nominative ("Gesetz zum Schutze des Hausrechtes", "Änderung des Finanzausgleichsgesetzes 1985")
+ * and scanning stops.
+ */
+const NOMINATIVE_HEAD_NOUN =
+  /(?:gesetzbuch|gesetz|verordnung|ordnung|vertrag|statut|übereinkommen|uebereinkommen|abkommen|kundmachung|änderung|abänderung|durchführung|aufhebung|novelle|satzung|konvention|charta|beschluss|erlass|entschließung|vereinbarung|richtlinie),?$/i;
+
+const SPACE_CHAR = /\s/;
+const GENITIVE_TAIL_WINDOW = 24;
+
+function isSpace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || SPACE_CHAR.test(ch);
+}
+
+/**
+ * Normalize a genitive legal head noun in a cited law title to its nominative form before
+ * searching RIS ("Bundes-Verfassungsgesetzes" → "Bundes-Verfassungsgesetz", "Strafgesetzbuchs" →
+ * "Strafgesetzbuch", "Statuts der Landeshauptstadt Graz" → "Statut der Landeshauptstadt Graz",
+ * "Immissionsschutzgesetzes – Luft" → "Immissionsschutzgesetz – Luft"). Only the title's own head
+ * noun (before any internal article, preposition, or nominative head noun) is de-inflected, so
+ * nominative titles whose tail carries an internal genitive ("Gesetz zum Schutze des Hausrechtes",
+ * "Änderung des Finanzausgleichsgesetzes 1985", "Durchführung des Grenzgängerabkommens") stay
+ * intact. Runs in a single linear pass with O(1) suffix checks per token.
+ */
+export function normalizeGenitiveLawTitle(title: string): string {
+  let i = 0;
+  while (i < title.length) {
+    while (i < title.length && isSpace(title.charAt(i))) i++;
+    if (i >= title.length) break;
+    const start = i;
+    while (i < title.length && !isSpace(title.charAt(i))) i++;
+    const token = title.slice(start, i);
+    if (TITLE_CLAUSE_BREAK.has(token.toLowerCase())) return title;
+    const tailOffset = Math.max(0, token.length - GENITIVE_TAIL_WINDOW);
+    const tail = tailOffset === 0 ? token : token.slice(tailOffset);
+    const match = GENITIVE_HEAD_ENDING.exec(tail);
+    if (match !== null) {
+      const stem = match[1] ?? match[2] ?? match[3] ?? match[4];
+      const comma = match[5] ?? '';
+      const absIndex = tailOffset + match.index;
+      const isRecht = match[4] !== undefined;
+      const tailBare = comma === '' ? tail : tail.slice(0, -1);
+      if (
+        stem !== undefined &&
+        (!isRecht || ((absIndex > 0 || token.charAt(0) === 'R') && !ADJECTIVE_RECHT.test(tailBare)))
+      ) {
+        const normalized = `${token.slice(0, absIndex)}${stem}${comma}`;
+        return `${title.slice(0, start)}${normalized}${title.slice(i)}`;
+      }
+    }
+    if (NOMINATIVE_HEAD_NOUN.test(tail)) return title;
+  }
+  return title;
+}
