@@ -1926,8 +1926,9 @@ function withinProvisionTest(s: string): (dot: number, next: number) => boolean 
  * trailing dot of `a.F.` / `n.F.` / `a. F.` / `n. F.` before a `<WORD_JOINER>`, and any ordinal
  * amending act directly after a version clause such as `in der Fassung des 3.` or `zuletzt
  * geändert durch das 3.`), dotted gazette prefixes (`BGBl.`, `Nr.`), and ordinal-led laws
- * (`1. COVID-19-JuBG`, `7. ZPMRK`) directly after a non-range `<WORD_JOINER>` (with optional
- * article, excluding sub-provision continuation lists like `Abs 1 und 2.`).
+ * (`1. COVID-19-JuBG`, `7. ZPMRK`) directly after a non-range `<WORD_JOINER>` (with `iVm`, an
+ * article, or when not immediately following a numeric provision/sub-provision token, so
+ * continuation lists like `§§ 5 und 6.` and `Abs 1 Z 1 bis 3 und 4.` still split).
  */
 const PROTECTED_CHAIN_PREFIX = new RegExp(
   String.raw`(?<![A-Za-zÄÖÜäöüß])(?:(?<ver>(?:idF|i\.\s*d\.\s*F|[Ii]n\s+der\s+(?:[Ss]tamm)?[Ff]assung|${CHANGE_VERSION_MARKER})(?![A-Za-zÄÖÜäöüß])\.?)|(?<idgf>(?:idj?gF|i\.\s*d\.\s*(?:j\.\s*)?g\.\s*F)(?![A-Za-zÄÖÜäöüß]))|(?<anf>(?<=[\s,(])[an]\.\s?F)(?=\.(?![A-Za-zÄÖÜäöüß])|(?![A-Za-zÄÖÜäöüß.]))|(?<gaz>(?:BGB[lI]|RGBl|StGBl|LGBl(?:Bgld|Ktn|NÖ|OÖ|Sbg|Stmk|Tir|Vbg|W)?|Nr)\.(?!\d))|(?<date>(?<!\d)\d{1,2}\.(?=\s?[A-Za-zÄÖÜäöüß]))|(?<join>${WORD_JOINER}))`,
@@ -1938,7 +1939,20 @@ const ORDINAL_AFTER_VERSION_AT = /\d+\./y;
 const WORD_JOINER_FOLLOWED_BY_SPACE_AT = new RegExp(String.raw`${WORD_JOINER}(?=\s)`, 'y');
 const AMENDING_ACT_WORD_AT = /[A-Za-zÄÖÜäöüß0-9-]+/y;
 const ARTIKEL_WORD_AT = new RegExp(String.raw`${ARTIKEL}(?=\s|\d|$)`, 'y');
-const PAREN_SUB_END = /\(\d+[a-zA-Z]{0,2}\)$/;
+const NUMERIC_CONTINUATION_END = /\d[a-zA-Z]{0,2}\)?$/;
+
+/**
+ * True when the whitespace-delimited token immediately before `joinStart` ends in a numeric
+ * provision or sub-provision (`§ 5`, `§ 5a`, `Art 9`, `Abs 1`, `Abs 1)`, `§ 5(1)`, `Z 1 bis 3`),
+ * excluding gazette slash numbers (`70/2024`). Used so non-`iVm`, non-article joiners in
+ * `. `-chains (`§§ 5 und 6. ZPO § 179`, `Abs 1 Z 1 bis 3 und 4. ZPO § 179`) keep splitting.
+ */
+function followsNumericContinuation(s: string, joinStart: number): boolean {
+  const prev = readTrailingWord(s, joinStart);
+  if (prev === undefined || prev.word.includes('/')) return false;
+  const tail = prev.word.length > 4 ? prev.word.slice(-4) : prev.word;
+  return NUMERIC_CONTINUATION_END.test(tail);
+}
 
 /**
  * Scan past a bounded ordinal amending-act title after `i.d.g.F. des 3.` (e.g. `WÄG`, `Novelle`,
@@ -2001,39 +2015,28 @@ function withinProtectedChainSpanTest(s: string): (dot: number) => boolean {
     WORD_JOINER_FOLLOWED_BY_SPACE_AT.lastIndex = pos;
     return WORD_JOINER_FOLLOWED_BY_SPACE_AT.test(s);
   };
-  let subSpans: readonly { readonly end: number; readonly start: number }[] | undefined;
-  let subAt = 0;
-  let scanPos = 0;
-  let lastNonSubListChar = -1;
-  const followsSubProvision = (joinStart: number): boolean => {
-    const prevEnd = skipTrailingSpaces(s, joinStart);
-    if (prevEnd <= 0) return false;
-    if (s.charAt(prevEnd - 1) === ')') {
-      const windowStart = Math.max(0, prevEnd - 8);
-      if (PAREN_SUB_END.test(s.slice(windowStart, prevEnd))) return true;
+  let inVersion = false;
+  let versionScan = 0;
+  let verSpanAt = 0;
+  const isInVersionAt = (pos: number): boolean => {
+    if (!inVersion) return false;
+    while (versionScan < pos) {
+      const ch = s.charAt(versionScan);
+      if (ch === '§') {
+        inVersion = false;
+        return false;
+      }
+      if (ch === '.' && versionScan + 1 < s.length && isWhitespaceChar(s.charAt(versionScan + 1))) {
+        while ((spans[verSpanAt]?.end ?? Number.POSITIVE_INFINITY) <= versionScan) verSpanAt++;
+        const span = spans[verSpanAt];
+        if (span === undefined || span.start > versionScan) {
+          inVersion = false;
+          return false;
+        }
+      }
+      versionScan++;
     }
-    while (scanPos < prevEnd) {
-      const ch = s.charAt(scanPos);
-      const isSubListChar =
-        (ch >= '0' && ch <= '9') ||
-        ch === ',' ||
-        ch === '-' ||
-        ch === '–' ||
-        ch === '&' ||
-        isWhitespaceChar(ch) ||
-        (ch >= 'a' &&
-          ch <= 'z' &&
-          scanPos > 0 &&
-          s.charAt(scanPos - 1) >= '0' &&
-          s.charAt(scanPos - 1) <= '9');
-      if (!isSubListChar) lastNonSubListChar = scanPos;
-      scanPos++;
-    }
-    subSpans ??= subProvisionSpans(s);
-    while (subAt + 1 < subSpans.length && (subSpans[subAt + 1]?.end ?? 0) <= prevEnd) subAt++;
-    const prev = subSpans[subAt];
-    if (prev === undefined || prev.end > prevEnd) return false;
-    return prev.end === prevEnd || lastNonSubListChar < prev.end;
+    return true;
   };
   for (const m of s.matchAll(PROTECTED_CHAIN_PREFIX)) {
     const start = m.index;
@@ -2100,7 +2103,14 @@ function withinProtectedChainSpanTest(s: string): (dot: number) => boolean {
       ARTICLE_AT.lastIndex = pos;
       const hadArticle = ARTICLE_AT.test(s);
       if (hadArticle) pos = ARTICLE_AT.lastIndex;
-      if (!hadArticle && !IVM_JOINER.test(m.groups.join) && followsSubProvision(start)) continue;
+      if (
+        !hadArticle &&
+        !IVM_JOINER.test(m.groups.join) &&
+        !isInVersionAt(start) &&
+        followsNumericContinuation(s, start)
+      ) {
+        continue;
+      }
       ORDINAL_AFTER_VERSION_AT.lastIndex = pos;
       if (ORDINAL_AFTER_VERSION_AT.test(s)) {
         pushSpan(pos, ORDINAL_AFTER_VERSION_AT.lastIndex);
@@ -2108,6 +2118,10 @@ function withinProtectedChainSpanTest(s: string): (dot: number) => boolean {
       continue;
     }
     pushSpan(start, end);
+    if (m.groups?.ver !== undefined) {
+      inVersion = true;
+      versionScan = Math.max(versionScan, end);
+    }
   }
   let at = 0;
   return (dot) => {

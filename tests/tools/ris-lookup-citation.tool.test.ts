@@ -18430,10 +18430,28 @@ describe('risLookupCitation — ordinal-led law protection after word joiners in
       'The entry also cites § 28 VwGVG, 1. COVID-19-JuBG § 1 and 1. COVID-19-JuBG § 2 — look each up as its own citation.',
     ],
     [
-      'DSG § 5 und 1. COVID-19-JuBG § 1, § 2',
+      'DSG § 5 und des 1. COVID-19-JuBG § 1, § 2',
       'DSG',
       '5',
       'The entry also cites 1. COVID-19-JuBG § 1 and 1. COVID-19-JuBG § 2 — look each up as its own citation.',
+    ],
+    [
+      'DSG Art. 2, § 28 VwGVG und 1. COVID-19-JuBG § 1, § 2',
+      'DSG',
+      '2',
+      'The entry also cites § 28 VwGVG, 1. COVID-19-JuBG § 1 and 1. COVID-19-JuBG § 2 — look each up as its own citation.',
+    ],
+    [
+      'DSG § 5 a.F. und 1. COVID-19-JuBG § 1, § 2',
+      'DSG',
+      '5',
+      'The entry also cites 1. COVID-19-JuBG § 1 and 1. COVID-19-JuBG § 2 — look each up as its own citation.',
+    ],
+    [
+      'DSG § 5 Abs 1 lit a und 1. COVID-19-JuBG § 1',
+      'DSG',
+      '5',
+      'The entry also cites 1. COVID-19-JuBG § 1 — look it up as its own citation.',
     ],
     [
       'ZPO § 179. DSG § 5 iVm 1. COVID-19-JuBG § 1, § 2',
@@ -20183,13 +20201,73 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
         '5',
         'The entry also cites KFG 1967 § 102 and ZPO § 179 — look each up as its own citation.',
       ],
+      [
+        'DSG § 5 und 6. ZPO § 179',
+        'DSG',
+        '5',
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      ],
+      [
+        'DSG §§ 5 und 6. ZPO § 179',
+        'DSG',
+        '5',
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      ],
+      [
+        'DSG § 5a und 6. ZPO § 179',
+        'DSG',
+        '5a',
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      ],
+      [
+        'ZPO § 179 u. 180. ZPO § 275',
+        'ZPO',
+        '179',
+        'The entry also cites ZPO § 275 — look it up as its own citation.',
+      ],
+      [
+        'ZPO § 179 iVm § 180 und 181. ZPO § 275',
+        'ZPO',
+        '179',
+        'The entry also cites ZPO § 275 — look it up as its own citation.',
+      ],
+      [
+        'ABGB § 1295, § 1296 und 1297. ZPO § 179',
+        'ABGB',
+        '1295',
+        'The entry also cites ABGB § 1296 und 1297 and ZPO § 179 — look each up as its own citation.',
+      ],
+      [
+        'DSG § 5 Abs 1 Z 1 bis 3 und 4. ZPO § 179',
+        'DSG',
+        '5',
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      ],
+      [
+        'DSG § 5 Abs 1 bis 3 und 4. ZPO § 179',
+        'DSG',
+        '5',
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      ],
+      [
+        'DSG § 5 Abs 1 und 2 sowie 3. ZPO § 179',
+        'DSG',
+        '5',
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      ],
+      [
+        'DSG § 5 Abs 1) und 2. ZPO § 179',
+        'DSG',
+        '5',
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      ],
     ])(
       'preserves all cited norms in . -chain "%s"',
       async (citation, title, section, expectedClause) => {
         const fixture =
           title === 'GGG'
             ? page('search-brkons-ggg-section-1.json')
-            : title === 'ZPO' || title === 'StVO 1960'
+            : title === 'ZPO' || title === 'StVO 1960' || title === 'ABGB'
               ? pageRefiled('search-brkons-celex.json', { abbreviation: title })
               : page('search-brkons-dsg-section-6.json');
         searchLegislation.mockResolvedValue(fixture);
@@ -20203,9 +20281,45 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
         });
         const note = (res.structuredContent as { resolution_note: string }).resolution_note;
         expect(note).toContain(expectedClause);
+        expect(note).not.toContain('The remainder was not resolved');
         expectSameOnBothSurfaces(res);
       },
     );
+
+    it('keeps Artikel and post-version numeric continuations from fabricating ordinal laws in . -chains', async () => {
+      searchLegislation.mockResolvedValue(
+        pageRefiled('search-brkons-celex.json', { abbreviation: 'B-VG' }),
+      );
+      const artChain = await runToolContract(risLookupCitation, {
+        citation: 'B-VG Art 9 und 10. ZPO § 179',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'B-VG',
+        sectionFrom: '9',
+        sectionTo: '9',
+        sectionType: 'Artikel',
+      });
+      expect((artChain.structuredContent as { resolution_note: string }).resolution_note).toContain(
+        'The entry also cites ZPO § 179 — look it up as its own citation.',
+      );
+      expectSameOnBothSurfaces(artChain);
+
+      searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+      const afterVersion = await runToolContract(risLookupCitation, {
+        citation: 'DSG § 5 idF BGBl. I Nr. 1/2020. B-VG Art 9 und 10. ZPO § 179',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(
+        (afterVersion.structuredContent as { resolution_note: string }).resolution_note,
+      ).toContain(
+        'The entry also cites B-VG Art 9 und 10 and ZPO § 179 — look each up as its own citation.',
+      );
+      expectSameOnBothSurfaces(afterVersion);
+    });
   });
 
   describe('Finding 3 — version clause before <WORD_JOINER> allows law-switching', () => {
@@ -20750,6 +20864,16 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
       searchLegislation.mockResolvedValue(zeroHits());
       searchGazette.mockResolvedValue(zeroHits());
       await expectLinearResolution(build, {}, 1_250);
+    });
+
+    it('stays linear (5k–320k, fix round): long token before und 1. in . -chain', {
+      timeout: 0,
+    }, async () => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      await expectLinearResolution(
+        (n) => `DSG § 5 ${'A'.repeat(n)} und 1. COVID-19-JuBG § 1. ZPO § 179`,
+        {},
+      );
     });
 
     it('stays linear (5k–320k, fix round): long token inside ordinal-bridged i.d.g.F. chain', {
