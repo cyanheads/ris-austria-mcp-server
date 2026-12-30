@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.15](changelog/0.6.x/0.6.15.md) — 2026-12-29
+
+Fix ris_lookup_citation norm parsing for non-comma law switches, change clauses and dotted a.F./n.F. markers, generic act-kind gazettes, parenthesized Refugee Convention aliases, own-law Art. N, § M splits, and ordinal-led laws after joiners.
+
 ## [0.6.14](changelog/0.6.x/0.6.14.md) — 2026-12-29
 
 Citation lookup adds spelled-out gazettes, version-clause and promulgation-gazette routing, outer parentheses, genitive titles, Art. X § Y fallback, and GFK/FlKonv aliases; lookup and legislation search now convert canonical Roman Artikel to Arabic.
