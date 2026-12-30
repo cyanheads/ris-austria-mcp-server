@@ -356,6 +356,37 @@ const FEDERAL_LAW_ALIASES: ReadonlyMap<string, string> = new Map([
   ['genfer flüchtlingskonvention', 'Konvention über die Rechtsstellung der Flüchtlinge'],
 ]);
 
+const CANONICAL_FEDERAL_ALIAS_TITLES: ReadonlyMap<string, string> = new Map(
+  [...new Set(FEDERAL_LAW_ALIASES.values())].map((title) => [comparableLawName(title), title]),
+);
+
+function aliasTargetOf(part: string): string | undefined {
+  const key = comparableLawName(part);
+  return FEDERAL_LAW_ALIASES.get(key) ?? CANONICAL_FEDERAL_ALIAS_TITLES.get(key);
+}
+
+/**
+ * Resolve a federal law alias directly ("GFK", "FlKonv", "Genfer Flüchtlingskonvention") or as a
+ * trailing parenthesized pair `outer (inner)` where both `outer` and `inner` map to the same
+ * canonical target (each matching either a {@link FEDERAL_LAW_ALIASES} key for that target or
+ * the target's own canonical title). Unknown qualifiers such as `(Protokoll)` never match.
+ * Runs in linear time.
+ */
+function resolveFederalAlias(raw: string): string | undefined {
+  const direct = FEDERAL_LAW_ALIASES.get(comparableLawName(raw));
+  if (direct !== undefined) return direct;
+  const trimmed = dropClosingMarks(raw.trim());
+  if (!trimmed.endsWith(')')) return undefined;
+  const open = trimmed.lastIndexOf('(');
+  if (open <= 0) return undefined;
+  const outer = trimmed.slice(0, open).trim();
+  const inner = trimmed.slice(open + 1, -1).trim();
+  if (!outer || !inner || inner.includes(')')) return undefined;
+  const outerTarget = aliasTargetOf(outer);
+  if (outerTarget === undefined) return undefined;
+  return aliasTargetOf(inner) === outerTarget ? outerTarget : undefined;
+}
+
 /** A joiner directly before an opening parenthesis (" und (", ", (") — separates two groups. */
 const JOINER_BEFORE_OPEN = new RegExp(String.raw`(?:[,–&-]|${WORD_JOINER})\s*\(`, 'y');
 
@@ -563,11 +594,18 @@ function provisionNumber(
  */
 const SHORT_VERSION_MARKER = String.raw`(?:idF|i\.\s*d\.\s*F\.?)(?![A-Za-zÄÖÜäöüß])`;
 /**
- * Spelled-out version clauses ("in der Fassung", "in der Stammfassung"). On a provision-free
- * citation with no gazette ("Abänderung des Bundes-Verfassungsgesetzes in der Fassung von 1929
- * hinsichtlich des Schulwesens") this stays part of the law's title.
+ * Amendment-change clauses ("geändert durch", "geändert mit", "novelliert durch", "novelliert
+ * mit"). Matched inside {@link SPELLED_VERSION_MARKER} so provision-free law titles carrying
+ * "geändert durch" without a gazette stay intact.
  */
-const SPELLED_VERSION_MARKER = String.raw`[Ii]n\s+der\s+(?:[Ss]tamm)?[Ff]assung(?![A-Za-zÄÖÜäöüß])`;
+const CHANGE_VERSION_MARKER = String.raw`(?:[Gg]e(?:ä|ae)ndert|[Nn]ovelliert)\s+(?:durch|mit)`;
+/**
+ * Spelled-out version clauses ("in der Fassung", "in der Stammfassung", "geändert durch|mit",
+ * "novelliert durch|mit"). On a provision-free citation with no gazette ("Abänderung des
+ * Bundes-Verfassungsgesetzes in der Fassung von 1929 hinsichtlich des Schulwesens",
+ * "Änderungsurkunden ... geändert durch die Konferenz") this stays part of the law's title.
+ */
+const SPELLED_VERSION_MARKER = String.raw`(?:[Ii]n\s+der\s+(?:[Ss]tamm)?[Ff]assung|${CHANGE_VERSION_MARKER})(?![A-Za-zÄÖÜäöüß])`;
 /**
  * Current-version markers ("idgF", "idgF.", "i.d.g.F.", "i. d. g. F.", "idjgF", "i.d.j.g.F.",
  * "in der [jeweils |derzeit ]geltenden Fassung"). Bare, they drop without setting `versionCited`;
@@ -583,13 +621,17 @@ const SHORT_VERSION_CLAUSE = new RegExp(String.raw`(?<=[\s,(])${SHORT_VERSION_MA
 const CURRENT_VERSION_CLAUSE = new RegExp(String.raw`(?<=[\s,(])${CURRENT_VERSION_MARKER}`);
 /** Trailing "zuletzt" immediately before a version clause ("§ 9 BFA-VG zuletzt in der Fassung …"). */
 const TRAILING_ZULETZT = /(?<=[\s,(])zuletzt$/i;
-/** A trailing "aF" or "nF" (alte / neue Fassung), plain or parenthesized (constant width for linear time). */
-const OLD_OR_NEW_VERSION = /(?:\s[an]F|\([an]F\))$/;
-/** Standalone "aF" or "nF" anywhere in a cite's text, plain or parenthesized. */
-const OLD_OR_NEW_ANYWHERE = /[\s,][an]F(?![A-Za-zÄÖÜäöüß])|\([an]F\)/;
+/** Single "aF" / "nF" / "a.F." / "n.F." / "a. F." / "n. F." marker (constant width for linear time). */
+const OLD_OR_NEW_TOKEN = String.raw`[an](?:F(?![A-Za-zÄÖÜäöüß]|\.[A-Za-zÄÖÜäöüß])|\.\s?F(?:\.(?![A-Za-zÄÖÜäöüß])|(?![A-Za-zÄÖÜäöüß.])))`;
+/** Trailing "aF" / "nF" (alte / neue Fassung), plain, comma-led, dotted, or parenthesized (constant width). */
+const OLD_OR_NEW_VERSION = /(?:[\s,][an](?:F|\.\s?F\.?)|\([an](?:F|\.\s?F\.?)\))$/;
+/** Standalone "aF" / "nF" (including dotted "a.F." / "a. F.") anywhere in a cite's text. */
+const OLD_OR_NEW_ANYWHERE = new RegExp(
+  String.raw`(?:[\s,]${OLD_OR_NEW_TOKEN}|\([an](?:F|\.\s?F\.?)\))`,
+);
 /** Sticky version/current-version clause at a comma tail after an abbreviation-first provision. */
 const AFTER_COMMA_VERSION_AT = new RegExp(
-  String.raw`(?:[Zz][Uu][Ll][Ee][Tt][Zz][Tt](?:,\s*|\s+))?(?:${SHORT_VERSION_MARKER}|${SPELLED_VERSION_MARKER}|${CURRENT_VERSION_MARKER}|[an]F(?![A-Za-zÄÖÜäöüß]))`,
+  String.raw`(?:[Zz][Uu][Ll][Ee][Tt][Zz][Tt](?:,\s*|\s+))?(?:${SHORT_VERSION_MARKER}|${SPELLED_VERSION_MARKER}|${CURRENT_VERSION_MARKER}|${OLD_OR_NEW_TOKEN})`,
   'y',
 );
 /** Sticky gazette prefix for comma tails and `. `-chain `idgF.` continuation checks. */
@@ -789,9 +831,88 @@ function citesAmendingActArtikel(s: string): boolean {
   return readGazetteNumber(named) !== null && ROMAN_ARTIKEL.test(named);
 }
 
-/** A bare abbreviation or short title, read the way the bare-abbreviation fallback reads one. */
+/**
+ * Generic Austrian act-kind head nouns (nominative and genitive singular, full and short forms)
+ * that name only the kind of act rather than a specific law title when followed by a gazette
+ * reference ("§ 5 des Bundesgesetzes BGBl. Nr. 51/1991", "i.d.g.F. des Bundesgesetzes BGBl. …").
+ * Excludes real laws (`LVG`, `VG`, hyphenated `Bundes-Verfassungsgesetz`, `B-VG`, `S. BG`).
+ */
+const GENERIC_ACT_KIND_WORD_AT =
+  /(?:(?:(?:Bundes|Landes)?(?:verfassungs)?gesetz(?:es)?|Verordnung|Kundmachung|Novelle|Staatsvertrag(?:es|s)?|(?:Ü|Ue)bereinkommen(?:s)?|Abkommen(?:s)?|Beschl(?:uss|uß)(?:es)?)(?![A-Za-zÄÖÜäöüß0-9-])|(?:BVG|BG|LG|VO|Kdm|G|V)(?:\.(?![A-Za-zÄÖÜäöüß0-9-])|(?![A-Za-zÄÖÜäöüß0-9.-])))/iy;
+const ACT_DATE_VOM_AT = /(?:vom(?=\s)|v\.)/iy;
+const ACT_DATE_DAY_AT = /\d{1,2}\./y;
+const ACT_DATE_MONTH_NUM_AT = /\d{1,2}\./y;
+const ACT_DATE_MONTH_WORD_AT =
+  /(?:J(?:ä|ae)nner|Januar|Jän\.?|Jan\.?|Feber|Februar|Feb\.?|M(?:ä|ae)rz|Mär\.?|April|Apr\.?|Mai|Juni?|Juli?|August|Aug\.?|September|Sept?\.?|Oktober|Okt\.?|November|Nov\.?|Dezember|Dez\.?)(?=\s)/iy;
+const ACT_DATE_YEAR_AT = /(?:\d{4}|\d{2})(?![A-Za-zÄÖÜäöüß0-9])/y;
+
+function skipSpaces(s: string, at: number): number {
+  let pos = at;
+  while (pos < s.length && isWhitespaceChar(s.charAt(pos))) pos++;
+  return pos;
+}
+
+function skipCommasAndSpaces(s: string, at: number): number {
+  let pos = at;
+  while (pos < s.length && (s.charAt(pos) === ',' || isWhitespaceChar(s.charAt(pos)))) pos++;
+  return pos;
+}
+
+/** Scan an optional `[vom|v.] <date>` (numeric or German month) at `start` without backtracking. */
+function skipActDate(s: string, start: number): number | undefined {
+  let pos = start;
+  ACT_DATE_VOM_AT.lastIndex = pos;
+  if (ACT_DATE_VOM_AT.test(s)) {
+    pos = skipSpaces(s, ACT_DATE_VOM_AT.lastIndex);
+  }
+  ACT_DATE_DAY_AT.lastIndex = pos;
+  if (!ACT_DATE_DAY_AT.test(s)) return undefined;
+  pos = skipSpaces(s, ACT_DATE_DAY_AT.lastIndex);
+  ACT_DATE_MONTH_NUM_AT.lastIndex = pos;
+  if (ACT_DATE_MONTH_NUM_AT.test(s)) {
+    pos = skipSpaces(s, ACT_DATE_MONTH_NUM_AT.lastIndex);
+  } else {
+    ACT_DATE_MONTH_WORD_AT.lastIndex = pos;
+    if (!ACT_DATE_MONTH_WORD_AT.test(s)) return undefined;
+    pos = skipSpaces(s, ACT_DATE_MONTH_WORD_AT.lastIndex);
+  }
+  ACT_DATE_YEAR_AT.lastIndex = pos;
+  return ACT_DATE_YEAR_AT.test(s) ? ACT_DATE_YEAR_AT.lastIndex : undefined;
+}
+
+/**
+ * Scan one generic act-kind word plus optional `[vom] <date>` starting at `start`.
+ * Returns the exclusive end index, or `undefined` if no generic act-kind starts there.
+ */
+function skipGenericActKind(s: string, start: number): number | undefined {
+  GENERIC_ACT_KIND_WORD_AT.lastIndex = start;
+  if (!GENERIC_ACT_KIND_WORD_AT.test(s)) return undefined;
+  let pos = GENERIC_ACT_KIND_WORD_AT.lastIndex;
+  let afterSep = pos;
+  if (s.charAt(afterSep) === ',') afterSep++;
+  const afterSpaces = skipSpaces(s, afterSep);
+  if (afterSpaces > pos) {
+    const afterDate = skipActDate(s, afterSpaces);
+    if (afterDate !== undefined) pos = afterDate;
+  }
+  return pos;
+}
+
+/**
+ * True when `raw` names only a generic Austrian act kind (optionally with an enactment date)
+ * rather than a specific law title ("Bundesgesetz", "Verordnung", "BG", "Gesetz",
+ * "Bundesgesetz vom 12.12.1990"). Excludes real laws (`LVG`, `VG`, `B-VG`,
+ * `Bundes-Verfassungsgesetz`, `S. BG`, compounds, and multi-word titles).
+ */
+function isGenericActKind(raw: string): boolean {
+  const trimmed = dropClosingMarks(raw.trim());
+  if (!trimmed) return false;
+  return skipGenericActKind(trimmed, 0) === trimmed.length;
+}
+
+/** A bare abbreviation, short title, or resolvable federal alias, as the bare-law route reads one. */
 function isBareLaw(s: string): boolean {
-  return BARE_ABBREVIATION.test(s) && !s.includes('/');
+  return (BARE_ABBREVIATION.test(s) && !s.includes('/')) || resolveFederalAlias(s) !== undefined;
 }
 
 /** The dash a long title puts before its short form: a hyphen or an en dash, between spaces. */
@@ -1093,50 +1214,16 @@ function scanCoordinatedOrdinalSub(s: string, start: number): number | undefined
 }
 
 /**
- * A law may follow the first provision or the whole list. Consume only joins with a
- * provision on the right, so "Maß- und Eichgesetz" stays intact. Sticky matches run only
- * at the cursor, never again inside the token they consumed. A cite opening with one provision
- * and its sub-provisions is read here too: its law comes next, whatever number follows that
- * ("Art 10 Abs 1 B-VG idF 3. WÄG Art 2").
+ * Advance linearly past any sub-provisions, coordinated ordinal lists, trailing `f`/`ff`, and
+ * joined list items starting at `start`. Sticky regexes run only at `cursor` and roll back on an
+ * unmatched joiner so repeated tokens stay O(n).
  */
-function readProvisionList(s: string): NormParse | SectionOnly | null {
-  const first = FIRST_PROVISION.exec(s);
-  const groups = first?.groups;
-  if (!first || !groups) return null;
-  let isParagraph = groups.para !== undefined;
-  let isPluralParagraph = groups.plural !== undefined;
-  let isRoman = groups.artRoman !== undefined;
-  let digits =
-    groups.artRoman !== undefined
-      ? romanToArabic(groups.artRoman)
-      : (groups.paraNum ?? groups.artNum);
-  if (digits === undefined) return null;
-  let letter = isParagraph
-    ? (groups.paraCompact ?? groups.paraSpaced)
-    : (groups.artCompact ?? groups.artSpaced);
-  let start = first.index + first[0].length;
-  let before = s.slice(0, start);
-  let rest = s.slice(start);
-  const leading = first.index === 0;
-  // Advance law-first bare Art. N across an immediate § M ("DSG Art. 2 § 6 iVm § 7") so
-  // trailing joiners and second laws are captured while keeping the Artikel on the parsed head.
-  if (!leading && !isParagraph && LAW_AND_ARTICLE.test(before)) {
-    const nested = IMMEDIATE_PARAGRAPH.exec(rest);
-    if (nested?.groups?.num !== undefined) {
-      start += nested[0].length;
-      before = s.slice(0, start);
-      rest = s.slice(start);
-      isParagraph = true;
-      isPluralParagraph = nested.groups.plural !== undefined;
-      isRoman = false;
-      digits = nested.groups.num;
-      letter = nested.groups.compact ?? nested.groups.spaced;
-    }
-  }
-  const following = LEADING_FOLLOWING.exec(rest);
-  const suffix = following?.[1] === 'f' && !isPluralParagraph && !isRoman && letter === undefined;
-  const afterHead = start + (following?.[0].length ?? 0);
-  let cursor = afterHead;
+function scanProvisionTail(
+  s: string,
+  start: number,
+  isRoman: boolean,
+): { readonly cursor: number; readonly joined: boolean; readonly sub: boolean } {
+  let cursor = start;
   let joined = false;
   let sub = false;
   const take = (pattern: RegExp) => {
@@ -1181,6 +1268,54 @@ function readProvisionList(s: string): NormParse | SectionOnly | null {
     }
     joined = true;
   }
+  return { cursor, joined, sub };
+}
+
+/**
+ * A law may follow the first provision or the whole list. Consume only joins with a
+ * provision on the right, so "Maß- und Eichgesetz" stays intact. Sticky matches run only
+ * at the cursor, never again inside the token they consumed. A cite opening with one provision
+ * and its sub-provisions is read here too: its law comes next, whatever number follows that
+ * ("Art 10 Abs 1 B-VG idF 3. WÄG Art 2").
+ */
+function readProvisionList(s: string): NormParse | SectionOnly | null {
+  const first = FIRST_PROVISION.exec(s);
+  const groups = first?.groups;
+  if (!first || !groups) return null;
+  let isParagraph = groups.para !== undefined;
+  let isPluralParagraph = groups.plural !== undefined;
+  let isRoman = groups.artRoman !== undefined;
+  let digits =
+    groups.artRoman !== undefined
+      ? romanToArabic(groups.artRoman)
+      : (groups.paraNum ?? groups.artNum);
+  if (digits === undefined) return null;
+  let letter = isParagraph
+    ? (groups.paraCompact ?? groups.paraSpaced)
+    : (groups.artCompact ?? groups.artSpaced);
+  let start = first.index + first[0].length;
+  let before = s.slice(0, start);
+  let rest = s.slice(start);
+  const leading = first.index === 0;
+  // Advance law-first bare Art. N across an immediate § M ("DSG Art. 2 § 6 iVm § 7") so
+  // trailing joiners and second laws are captured while keeping the Artikel on the parsed head.
+  if (!leading && !isParagraph && LAW_AND_ARTICLE.test(before)) {
+    const nested = IMMEDIATE_PARAGRAPH.exec(rest);
+    if (nested?.groups?.num !== undefined) {
+      start += nested[0].length;
+      before = s.slice(0, start);
+      rest = s.slice(start);
+      isParagraph = true;
+      isPluralParagraph = nested.groups.plural !== undefined;
+      isRoman = false;
+      digits = nested.groups.num;
+      letter = nested.groups.compact ?? nested.groups.spaced;
+    }
+  }
+  const following = LEADING_FOLLOWING.exec(rest);
+  const suffix = following?.[1] === 'f' && !isPluralParagraph && !isRoman && letter === undefined;
+  const afterHead = start + (following?.[0].length ?? 0);
+  const { cursor, joined, sub } = scanProvisionTail(s, afterHead, isRoman);
   // The first list can share a title, followed by a separate citation with its own law.
   const tail = s.slice(cursor);
   let next: RegExpExecArray | null = null;
@@ -1282,9 +1417,128 @@ function parseSectionOnly(s: string): SectionOnly | null {
 }
 
 /**
+ * Leading §/Artikel head for `sectionFirstLaw` (sticky, matched at start or right after a
+ * leading `Art. N` container in `SECTION_IN_ARTICLE`).
+ */
+const SECTION_FIRST_SUFFIX = String.raw`(?:[a-zA-Z](?![A-Za-zÄÖÜäöüß0-9])|\s(?![Zz]\.?\s*\d)(?!f${SUFFIX_END})(?!${JOINER_U_BEFORE_PROVISION})[a-zA-Z]${SUFFIX_END})?`;
+const SECTION_FIRST_HEAD_AT = new RegExp(
+  String.raw`(?:§+\s*\d+${SECTION_FIRST_SUFFIX}|${ARTIKEL}\s*(?:\d+${SECTION_FIRST_SUFFIX}|(?<artRoman>${ROMAN_ARTIKEL_NUMBER})))`,
+  'y',
+);
+const SECTION_FIRST_FOLLOWING_AT = /(?:\s*ff\.?|\s+f\.?)(?=\s|[,;.)]|$)/y;
+const STARTS_WITH_WORD_JOINER = new RegExp(String.raw`^${WORD_JOINER}(?:\s|$)`);
+const WORD_JOINER_ONLY = new RegExp(`^${WORD_JOINER}$`);
+const IVM_JOINER = /^(?:i\.?\s*v\.?\s*m\.?|in\s+verbindung\s+mit)$/i;
+const TITLE_INTERNAL_JOINER = /^(?:und|oder|sowie)$/i;
+const FOLLOWING_ONLY = /^ff?\.?$/i;
+const NON_LAW_MODIFIER = /^(?:jeweils|zuletzt|u\.?\s*a\.?|etc\.?|usw\.?|a\.?\s*F\.?|n\.?\s*F\.?)$/i;
+const BARE_SUB_KEYWORD = new RegExp(
+  String.raw`^(?:(?:[Aa][Bb][Ss](?:[Aa][Tt][Zz](?:[Ee][Ss])?|(?:[äÄ]|[Aa][Ee])[Tt][Zz][Ee][Nn]?)?|[Zz](?:[Ii](?:[Ff]{1,2}(?:[Ee][Rr][Nn]?)?)?)?|[Nn][Rr]|[Nn][Uu][Mm][Mm][Ee][Rr][Nn]?|TP|[Tt][Aa][Rr][Ii][Ff][Pp][Oo][Ss][Tt](?:[Ee][Nn])?|(?:[Ss][Uu][Bb]-?)?[Ll][Ii][Tt](?:[Ee][Rr][Aa])?|[Bb][Uu][Cc][Hh][Ss][Tt](?:[Aa][Bb][Ee][Nn]?)?|[Aa][Bb][Ss][Cc][Hh][Nn](?:[Ii][Tt][Tt][Ee]?)?)\.?|${ORDINAL_SUB_PROVISION_NOUN})$`,
+);
+const ORDINAL_ONLY_SEP_AT = new RegExp(String.raw`(?:${ORDINAL_JOIN}|\s+)`, 'y');
+
+/** True when `text` consists exclusively of one or more ordinals (never a law name). */
+function isOrdinalsOnly(text: string): boolean {
+  let pos = 0;
+  ORDINAL_AT.lastIndex = 0;
+  if (!ORDINAL_AT.test(text)) return false;
+  pos = ORDINAL_AT.lastIndex;
+  while (pos < text.length) {
+    ORDINAL_ONLY_SEP_AT.lastIndex = pos;
+    if (!ORDINAL_ONLY_SEP_AT.test(text)) return false;
+    pos = ORDINAL_ONLY_SEP_AT.lastIndex;
+    ORDINAL_AT.lastIndex = pos;
+    if (!ORDINAL_AT.test(text)) return false;
+    pos = ORDINAL_AT.lastIndex;
+  }
+  return true;
+}
+
+type SectionFirstAnalysis =
+  | { readonly article?: string; readonly kind: 'own_law'; readonly law: string }
+  | { readonly kind: 'gazette_act' };
+
+/**
+ * Scan a section-first segment (`§ 28 Abs. 1 VwGVG`, `Art. 8 EMRK`, `Art. 5 § 1 GGG`) linearly
+ * past its leading provision, optional `f`/`ff`, and sub-provisions for a trailing law name.
+ * Strips definite articles, version/current-version markers, and promulgation gazettes, stops
+ * before joined norms, and never reads sub-provisions, ordinals, `f`/`ff`, joiners, version
+ * markers, or bare gazettes as a law. Distinguishes a definite-article gazette reference
+ * (`§ 5 des BGBl. Nr. 51/1991`) so it blocks `LAW_AND_ARTICLE` merges without switching laws.
+ */
+function sectionFirstLaw(segment: string): SectionFirstAnalysis | undefined {
+  const trimmed = segment.trim();
+  if (!trimmed) return undefined;
+  let cursor = 0;
+  let article: string | undefined;
+  const openingArticle = SECTION_IN_ARTICLE.exec(trimmed);
+  if (openingArticle?.[1] !== undefined) {
+    article = normalizeArticleNumber(openingArticle[1]);
+    cursor = openingArticle[0].length;
+  }
+  SECTION_FIRST_HEAD_AT.lastIndex = cursor;
+  const head = SECTION_FIRST_HEAD_AT.exec(trimmed);
+  if (head === null) return undefined;
+  const isRoman = head.groups?.artRoman !== undefined;
+  cursor = SECTION_FIRST_HEAD_AT.lastIndex;
+
+  SECTION_FIRST_FOLLOWING_AT.lastIndex = cursor;
+  if (SECTION_FIRST_FOLLOWING_AT.test(trimmed)) cursor = SECTION_FIRST_FOLLOWING_AT.lastIndex;
+
+  cursor = scanProvisionTail(trimmed, cursor, isRoman).cursor;
+
+  if (cursor >= trimmed.length || !isWhitespaceChar(trimmed.charAt(cursor))) return undefined;
+  const rawTail = trimmed.slice(cursor).trim();
+  if (!rawTail || STARTS_WITH_WORD_JOINER.test(rawTail)) return undefined;
+
+  const versionIndex = findSpecificVersionClause(rawTail, true)?.index ?? rawTail.length;
+  const scanRange = rawTail.slice(0, versionIndex);
+  const firstProvIdx = NORM_EXPLICIT.exec(scanRange)?.index;
+  let joinerCut = rawTail.length;
+  for (const match of scanRange.matchAll(JOINER_MATCH)) {
+    const prevEnd = skipTrailingSpaces(scanRange, match.index);
+    if (match[0].toLowerCase() === 'und' && scanRange.charAt(prevEnd - 1) === '-') continue;
+    if (IVM_JOINER.test(match[0]) || (firstProvIdx !== undefined && match.index < firstProvIdx)) {
+      joinerCut = match.index;
+      break;
+    }
+  }
+  const beforeJoiner = rawTail.slice(0, joinerCut).trimEnd();
+  if (!beforeJoiner) return undefined;
+
+  const withoutArticle = dropLeadingArticle(beforeJoiner);
+  const hadLeadingArticle = withoutArticle !== beforeJoiner;
+  const { gazetteRef, law: rawLaw } = stripLawTail(withoutArticle);
+  const law = rawLaw.trim();
+  if (!law) {
+    return hadLeadingArticle && gazetteRef !== undefined ? { kind: 'gazette_act' } : undefined;
+  }
+  if (gazetteRef !== undefined && isGenericActKind(law)) {
+    return { kind: 'gazette_act' };
+  }
+  if (
+    !LAW_START.test(law) ||
+    !LATIN_LETTER.test(law) ||
+    /^[a-zäöüß]$/.test(law) ||
+    SUB_PROVISION.test(law) ||
+    BARE_SUB_KEYWORD.test(law) ||
+    FOLLOWING_ONLY.test(law) ||
+    WORD_JOINER_ONLY.test(law) ||
+    SENTENCE_WORDS_ONLY.test(law) ||
+    NON_LAW_MODIFIER.test(law) ||
+    isOrdinalsOnly(law)
+  ) {
+    return undefined;
+  }
+  return { kind: 'own_law', law, ...(article !== undefined && { article }) };
+}
+
+/**
  * A comma-joined entry as its first provision with the law, and each later one as written. The
  * comma after a law alone sets its provision off ("AVG 1991, §42, §44") and joins nothing, as
- * does a comma between a bare law+Artikel and the § inside it ("GGG Art. 5, § 1").
+ * does a comma between a bare law+Artikel and a lawless `§` inside it ("GGG Art. 5, § 1"). When
+ * the `§` segment carries its own law or a definite-article gazette reference ("DSG Art. 2, § 28
+ * VwGVG", "DSG Art. 2, § 5 des Bundesgesetzes BGBl. Nr. 51/1991"), it stays separate.
  */
 function splitProvisions(entry: string): { readonly first: string; readonly later: string[] } {
   const [rawFirst = '', second, ...rest] = entry.split(PROVISION_COMMA).map((part) => part.trim());
@@ -1295,7 +1549,12 @@ function splitProvisions(entry: string): { readonly first: string; readonly late
     !PROVISION_AFTER_LAW.test(rawFirst);
   let first = lawAlone ? `${rawFirst} ${second}` : rawFirst;
   let later = lawAlone ? rest : [second, ...rest];
-  if (later[0] !== undefined && LAW_AND_ARTICLE.test(first) && /^§/.test(later[0])) {
+  if (
+    later[0] !== undefined &&
+    LAW_AND_ARTICLE.test(first) &&
+    /^§/.test(later[0]) &&
+    sectionFirstLaw(splitJoinedSegment(later[0], later.length > 1).base) === undefined
+  ) {
     first = `${first} ${later[0]}`;
     later = later.slice(1);
   }
@@ -1306,27 +1565,9 @@ const JOINER_MATCH = new RegExp(String.raw`(?<=\s)${WORD_JOINER}(?=\s)`, 'g');
 const LAW_CAPITAL_START = /^(?:\d+\.\s?)?[A-ZÄÖÜ]/;
 const OPENS_WITH_ARTIKEL = new RegExp(`^${ARTIKEL}`);
 
-/**
- * When a comma-list segment ends with `<WORD_JOINER> <bare law>` ("DSG §5 iVm B-VG", "§6 iVm
- * B-VG"), split off the trailing law so later comma-joined provisions attach to it instead of the
- * preceding law. Skips "und" directly after a suspended hyphen ("Maß- und Eichgesetz") so one
- * linear pass finds the switching joiner.
- */
-function extractTrailingJoinedLaw(
-  segment: string,
-): { readonly nextLaw: string; readonly provision: string } | undefined {
-  let lastIndex = -1;
-  let lastEnd = -1;
-  for (const match of segment.matchAll(JOINER_MATCH)) {
-    const before = segment.slice(0, match.index).trimEnd();
-    if (match[0].toLowerCase() === 'und' && before.endsWith('-')) continue;
-    lastIndex = match.index;
-    lastEnd = match.index + match[0].length;
-  }
-  if (lastIndex < 0) return undefined;
-  const provision = segment.slice(0, lastIndex).trimEnd();
-  if (!provision || !NORM_EXPLICIT.test(provision)) return undefined;
-  const candidate = dropLeadingArticle(segment.slice(lastEnd).trim());
+/** Extract a clean bare law name from a trailing `<WORD_JOINER> <bare law>` segment tail. */
+function readTrailingBareLaw(raw: string): string | undefined {
+  const candidate = dropLeadingArticle(raw.trim());
   const cleanLaw = lawOf(candidate, false);
   if (
     !cleanLaw ||
@@ -1339,44 +1580,317 @@ function extractTrailingJoinedLaw(
   ) {
     return undefined;
   }
-  return { nextLaw: cleanLaw, provision };
+  return cleanLaw;
+}
+
+/** True when a provisionless interval can open a multi-word law title joined by `und`/`oder`/`sowie`. */
+function isTitleContinuationCandidate(raw: string): boolean {
+  const candidate = dropLeadingArticle(raw.trim());
+  return (
+    candidate !== '' &&
+    LAW_CAPITAL_START.test(candidate) &&
+    !SUB_PROVISION.test(candidate) &&
+    !BARE_SUB_KEYWORD.test(candidate) &&
+    !SENTENCE_WORDS_ONLY.test(candidate) &&
+    !isOrdinalsOnly(candidate)
+  );
+}
+
+interface JoinedSegmentSplit {
+  readonly base: string;
+  readonly joined: readonly string[];
+  readonly trailingBareLaw?: string;
 }
 
 /**
- * Split and parse an abbreviation-first comma-joined entry, switching the active law on trailing
- * `<WORD_JOINER> <law>` segments and carrying an active Artikel onto later comma-joined `§` items
- * until a later `Art.` or law switch clears it.
+ * True when `text` enters a specific version clause after its first explicit provision
+ * (`StVO 1960 § 5 idF BGBl. I Nr. 122/2022`, `DSG § 5, zuletzt geändert durch …`), as opposed
+ * to a version clause placed before the provision (`ABGB idF 2. ErwSchG § 254`).
+ */
+function entersTrailingVersion(text: string): boolean {
+  const version = findSpecificVersionClause(` ${text}`, true);
+  if (version === null) return false;
+  const firstProv = NORM_EXPLICIT.exec(text)?.index;
+  return firstProv === undefined || version.index - 1 > firstProv;
+}
+
+/** True when `text` (after any leading definite article) opens directly with a gazette prefix. */
+function startsWithGazettePrefix(text: string): boolean {
+  GAZETTE_PREFIX_AT.lastIndex = 0;
+  return GAZETTE_PREFIX_AT.test(dropLeadingArticle(text));
+}
+
+/**
+ * Split one comma segment along its `<WORD_JOINER>` boundaries (skipping suspended-hyphen
+ * `- und` and keeping internal version-clause joiners intact while allowing `iVm` or `§`-bearing
+ * norms after a version clause to exit it) in one linear pass. Extracts joined self-contained
+ * norms (law-first and section-first), joined same-law provisions, and — when another comma item
+ * follows — a trailing bare law ("DSG §5 iVm B-VG" before ", Art 9").
+ */
+function splitJoinedSegment(segment: string, hasFollowingComma: boolean): JoinedSegmentSplit {
+  const tokens: { readonly end: number; readonly start: number; readonly word: string }[] = [];
+  for (const match of segment.matchAll(JOINER_MATCH)) {
+    const prevEnd = skipTrailingSpaces(segment, match.index);
+    if (match[0].toLowerCase() === 'und' && segment.charAt(prevEnd - 1) === '-') continue;
+    tokens.push({ end: match.index + match[0].length, start: match.index, word: match[0] });
+  }
+  if (tokens.length === 0) return { base: segment, joined: [] };
+
+  const intervalCount = tokens.length + 1;
+  const starts = new Int32Array(intervalCount);
+  const ends = new Int32Array(intervalCount);
+  const texts: string[] = new Array<string>(intervalCount);
+  const hasProv: boolean[] = new Array<boolean>(intervalCount);
+  let firstProv = -1;
+  for (let j = 0; j < intervalCount; j++) {
+    const start = j === 0 ? 0 : (tokens[j - 1]?.end ?? 0);
+    const end = j < tokens.length ? (tokens[j]?.start ?? segment.length) : segment.length;
+    const text = segment.slice(start, end).trim();
+    const explicit = NORM_EXPLICIT.test(text);
+    starts[j] = start;
+    ends[j] = end;
+    texts[j] = text;
+    hasProv[j] = explicit;
+    if (explicit && firstProv < 0) firstProv = j;
+  }
+  if (firstProv < 0) return { base: segment, joined: [] };
+
+  const pieceStartIntervals: number[] = [0];
+  let lastProvIdx = firstProv;
+  let lastSeenProvIdx = firstProv;
+  let inVersion = entersTrailingVersion(texts[firstProv] ?? '');
+  for (let j = firstProv + 1; j < intervalCount; j++) {
+    const currentText = texts[j] ?? '';
+    if (!hasProv[j]) {
+      if (!inVersion && findSpecificVersionClause(` ${currentText}`, true) !== null) {
+        inVersion = true;
+      }
+      continue;
+    }
+    let candidateStartInterval = j;
+    if (!SECTION_LEAD.test(currentText)) {
+      let k = j;
+      while (k - 1 > lastSeenProvIdx) {
+        const joiner = tokens[k - 1];
+        const prevText = texts[k - 1] ?? '';
+        if (
+          joiner !== undefined &&
+          TITLE_INTERNAL_JOINER.test(joiner.word) &&
+          isTitleContinuationCandidate(prevText)
+        ) {
+          k--;
+        } else {
+          break;
+        }
+      }
+      candidateStartInterval = k;
+    }
+    lastSeenProvIdx = j;
+    const pieceStartPos = starts[candidateStartInterval] ?? 0;
+    const pieceEndPos = ends[j] ?? segment.length;
+    const probeText = segment.slice(pieceStartPos, pieceEndPos).trim();
+    const boundaryJoiner = tokens[candidateStartInterval - 1];
+    const allowedPastVersion =
+      !inVersion ||
+      (!startsWithGazettePrefix(probeText) &&
+        ((boundaryJoiner !== undefined && IVM_JOINER.test(boundaryJoiner.word)) ||
+          probeText.includes('§')));
+    const valid =
+      allowedPastVersion &&
+      (SECTION_LEAD.test(probeText) ||
+        parseAbbreviationFirst(dropLeadingArticle(probeText)) !== null);
+    if (valid) {
+      pieceStartIntervals.push(candidateStartInterval);
+      lastProvIdx = j;
+      inVersion = entersTrailingVersion(probeText);
+    } else if (!inVersion && findSpecificVersionClause(` ${currentText}`, true) !== null) {
+      inVersion = true;
+    }
+  }
+
+  let trailingBareLaw: string | undefined;
+  let lastIncludedInterval = intervalCount - 1;
+  if (hasFollowingComma && lastProvIdx < intervalCount - 1) {
+    const trailingJoiner = tokens[intervalCount - 2];
+    const allowedBare =
+      !inVersion || (trailingJoiner !== undefined && IVM_JOINER.test(trailingJoiner.word));
+    if (allowedBare) {
+      const trailingCandidate = texts[intervalCount - 1] ?? '';
+      const bare = readTrailingBareLaw(trailingCandidate);
+      if (bare !== undefined) {
+        trailingBareLaw = bare;
+        lastIncludedInterval = intervalCount - 2;
+      }
+    }
+  }
+
+  const pieces: string[] = [];
+  for (let p = 0; p < pieceStartIntervals.length; p++) {
+    const startIdx = pieceStartIntervals[p] ?? 0;
+    const nextStartIdx = pieceStartIntervals[p + 1];
+    const endIdx = nextStartIdx !== undefined ? nextStartIdx - 1 : lastIncludedInterval;
+    if (endIdx < startIdx) continue;
+    const slice = segment.slice(starts[startIdx] ?? 0, ends[endIdx] ?? segment.length).trim();
+    if (slice !== '') pieces.push(slice);
+  }
+  const [base = segment, ...joined] = pieces;
+  return { base, joined, ...(trailingBareLaw !== undefined && { trailingBareLaw }) };
+}
+
+/**
+ * Split and parse an abbreviation-first comma-joined entry (or comma-less entry joining another
+ * law via `<WORD_JOINER>`), handling joined self-contained norms (law-first and section-first),
+ * joined same-law provisions, non-last trailing bare laws, own-law section-first comma items,
+ * and Artikel propagation onto later lawless `§` items.
  */
 function parseJoinedParts(s: string): { readonly first: string; readonly head: NormParse } | null {
   const { first, later } = splitProvisions(s);
-  if (later.length === 0) return null;
-  const firstSwitch = extractTrailingJoinedLaw(first);
-  const headText = firstSwitch?.provision ?? first;
-  const head = withCitedVersion(parseAbbreviationFirst(headText), s);
-  if (head === null) return null;
-  let activeLaw = firstSwitch?.nextLaw ?? head.abbreviation;
-  let activeArticle = firstSwitch !== undefined ? undefined : head.article;
+  const hasLater = later.length > 0;
+  const firstSplit = splitJoinedSegment(first, hasLater);
+  if (!hasLater) {
+    const hasOtherLaw = firstSplit.joined.some(
+      (piece) => !SECTION_LEAD.test(piece) || sectionFirstLaw(piece) !== undefined,
+    );
+    if (!hasOtherLaw) return null;
+  }
+  const headText = firstSplit.base;
+  const rawHead = parseAbbreviationFirst(headText);
+  if (rawHead === null) return null;
+  const listHead = !hasLater ? readProvisionList(headText) : null;
+  const parsedHead = listHead !== null && 'abbreviation' in listHead ? listHead : rawHead;
+
+  let activeLaw = parsedHead.abbreviation;
+  let activeArticle = parsedHead.article;
+  let lawSwitched = false;
+  let justSwitchedBareLaw = false;
+  let pendingBareArticle:
+    | { readonly article: string; readonly law: string; readonly text: string }
+    | undefined;
+  const sameLawParts: string[] = [headText];
   const others: string[] = [];
-  for (const [i, rawItem] of later.entries()) {
-    const itemSwitch = i + 1 < later.length ? extractTrailingJoinedLaw(rawItem) : undefined;
-    const provision = itemSwitch?.provision ?? rawItem;
-    if (activeArticle !== undefined && /^§/.test(provision)) {
-      others.push(`${activeLaw} Art ${activeArticle} ${provision}`);
-    } else {
-      if (OPENS_WITH_ARTIKEL.test(provision)) activeArticle = undefined;
-      others.push(`${activeLaw} ${provision}`);
+
+  const flushPendingArticle = () => {
+    if (pendingBareArticle === undefined) return;
+    others.push(pendingBareArticle.text);
+    activeLaw = pendingBareArticle.law;
+    activeArticle = undefined;
+    pendingBareArticle = undefined;
+  };
+
+  const holdBareArticle = (candidate: string): boolean => {
+    const match = LAW_AND_ARTICLE.exec(candidate);
+    if (match?.[1] === undefined || match[2] === undefined) return false;
+    pendingBareArticle = {
+      article: normalizeArticleNumber(match[2]),
+      law: match[1],
+      text: candidate.replace(/,\s*$/, ''),
+    };
+    return true;
+  };
+
+  const processItem = (rawPiece: string, allowPendingArticle: boolean) => {
+    const piece = rawPiece.trim();
+    if (!piece) return;
+    if (SECTION_LEAD.test(piece)) {
+      const sf = sectionFirstLaw(piece);
+      if (sf !== undefined) {
+        flushPendingArticle();
+        others.push(piece);
+        if (sf.kind === 'own_law') {
+          activeLaw = sf.law;
+          activeArticle = sf.article;
+        }
+        lawSwitched = true;
+        justSwitchedBareLaw = false;
+        return;
+      }
+      if (pendingBareArticle !== undefined && /^§/.test(piece)) {
+        others.push(`${pendingBareArticle.text} ${piece}`);
+        activeLaw = pendingBareArticle.law;
+        activeArticle = pendingBareArticle.article;
+        pendingBareArticle = undefined;
+        justSwitchedBareLaw = false;
+        return;
+      }
+      flushPendingArticle();
+      const wasSwitchedBareLaw = justSwitchedBareLaw;
+      justSwitchedBareLaw = false;
+      if (
+        wasSwitchedBareLaw &&
+        allowPendingArticle &&
+        OPENS_WITH_ARTIKEL.test(piece) &&
+        holdBareArticle(`${activeLaw} ${piece}`)
+      ) {
+        return;
+      }
+      if (activeArticle !== undefined && /^§/.test(piece)) {
+        others.push(`${activeLaw} Art ${activeArticle} ${piece}`);
+      } else {
+        if (OPENS_WITH_ARTIKEL.test(piece)) activeArticle = undefined;
+        others.push(`${activeLaw} ${piece}`);
+      }
+      if (!lawSwitched) sameLawParts.push(piece);
+      return;
     }
-    if (itemSwitch !== undefined) {
-      activeLaw = itemSwitch.nextLaw;
+
+    flushPendingArticle();
+    justSwitchedBareLaw = false;
+    const cleaned = dropLeadingArticle(piece);
+    const parsed = parseAbbreviationFirst(cleaned);
+    if (parsed === null) {
+      others.push(cleaned);
+      return;
+    }
+    lawSwitched = true;
+    if (allowPendingArticle && holdBareArticle(cleaned)) return;
+    others.push(cleaned);
+    activeLaw = parsed.abbreviation;
+    activeArticle = parsed.article;
+  };
+
+  const applySplitTail = (split: JoinedSegmentSplit, hasFollowingComma: boolean) => {
+    for (const [j, piece] of split.joined.entries()) {
+      const isLast = j === split.joined.length - 1;
+      processItem(piece, hasFollowingComma && isLast && split.trailingBareLaw === undefined);
+    }
+    if (split.trailingBareLaw !== undefined) {
+      flushPendingArticle();
+      activeLaw = split.trailingBareLaw;
       activeArticle = undefined;
+      lawSwitched = true;
+      justSwitchedBareLaw = true;
+    }
+  };
+
+  applySplitTail(firstSplit, hasLater);
+  for (const [i, rawItem] of later.entries()) {
+    const hasFollowingComma = i + 1 < later.length;
+    const split = splitJoinedSegment(rawItem, hasFollowingComma);
+    processItem(
+      split.base,
+      hasFollowingComma && split.joined.length === 0 && split.trailingBareLaw === undefined,
+    );
+    applySplitTail(split, hasFollowingComma);
+  }
+  flushPendingArticle();
+
+  let resolvedHead = parsedHead;
+  if (resolvedHead.gazetteRef === undefined && isGenericActKind(resolvedHead.abbreviation)) {
+    for (let i = 1; i < sameLawParts.length; i++) {
+      const ref = gazetteRefFromTail(sameLawParts[i] ?? '');
+      if (ref !== undefined) {
+        resolvedHead = { ...resolvedHead, gazetteRef: ref };
+        break;
+      }
     }
   }
-  return { first: headText, head: { ...head, others } };
+  const head = withCitedVersion(resolvedHead, sameLawParts.join(', '));
+  return head === null ? null : { first: headText, head: { ...head, others } };
 }
 
 /**
  * The first provision of an abbreviation-first comma-joined entry, the rest as `others`; marked
- * `versionCited` when any part of the entry names a version.
+ * `versionCited` when the first law's provisions name a version.
  */
 function parseJoined(s: string): NormParse | null {
   return parseJoinedParts(s)?.head ?? null;
@@ -1407,39 +1921,193 @@ function withinProvisionTest(s: string): (dot: number, next: number) => boolean 
 /**
  * Dotted tokens whose dots never split a ". "-chain: version clauses (`i.d.F.`, `i. d. F.`,
  * interior dots of `i.d.g.F.` / `i.d.j.g.F.` plus the trailing dot of `idgF.` / `i.d.g.F.` when
- * an amending gazette follows, and any ordinal amending act directly after a version clause such
- * as `in der Fassung des 3.`), plus dotted gazette prefixes (`BGBl.`, `Nr.`).
+ * followed by a `<WORD_JOINER>` or an amending gazette directly or across an optional article +
+ * generic act-kind noun or ordinal amending act, interior dot of `a. F.` / `n. F.` plus the
+ * trailing dot of `a.F.` / `n.F.` / `a. F.` / `n. F.` before a `<WORD_JOINER>`, and any ordinal
+ * amending act directly after a version clause such as `in der Fassung des 3.` or `zuletzt
+ * geändert durch das 3.`), dotted gazette prefixes (`BGBl.`, `Nr.`), and ordinal-led laws
+ * (`1. COVID-19-JuBG`, `7. ZPMRK`) directly after a non-range `<WORD_JOINER>` (with optional
+ * article, excluding sub-provision continuation lists like `Abs 1 und 2.`).
  */
-const PROTECTED_CHAIN_PREFIX =
-  /(?<![A-Za-zÄÖÜäöüß])(?:(?<ver>(?:idF|i\.\s*d\.\s*F|[Ii]n\s+der\s+(?:[Ss]tamm)?[Ff]assung)(?![A-Za-zÄÖÜäöüß])\.?)|(?<idgf>(?:idj?gF|i\.\s*d\.\s*(?:j\.\s*)?g\.\s*F)(?![A-Za-zÄÖÜäöüß]))|(?<gaz>(?:BGB[lI]|RGBl|StGBl|LGBl(?:Bgld|Ktn|NÖ|OÖ|Sbg|Stmk|Tir|Vbg|W)?|Nr)\.(?!\d)))/g;
-const ARTICLE_AFTER_VERSION_AT = /de[rs]\s+/y;
+const PROTECTED_CHAIN_PREFIX = new RegExp(
+  String.raw`(?<![A-Za-zÄÖÜäöüß])(?:(?<ver>(?:idF|i\.\s*d\.\s*F|[Ii]n\s+der\s+(?:[Ss]tamm)?[Ff]assung|${CHANGE_VERSION_MARKER})(?![A-Za-zÄÖÜäöüß])\.?)|(?<idgf>(?:idj?gF|i\.\s*d\.\s*(?:j\.\s*)?g\.\s*F)(?![A-Za-zÄÖÜäöüß]))|(?<anf>(?<=[\s,(])[an]\.\s?F)(?=\.(?![A-Za-zÄÖÜäöüß])|(?![A-Za-zÄÖÜäöüß.]))|(?<gaz>(?:BGB[lI]|RGBl|StGBl|LGBl(?:Bgld|Ktn|NÖ|OÖ|Sbg|Stmk|Tir|Vbg|W)?|Nr)\.(?!\d))|(?<date>(?<!\d)\d{1,2}\.(?=\s?[A-Za-zÄÖÜäöüß]))|(?<join>${WORD_JOINER}))`,
+  'g',
+);
+const ARTICLE_AT = /d(?:e[rsnm]|as|ie)\s+/y;
 const ORDINAL_AFTER_VERSION_AT = /\d+\./y;
+const WORD_JOINER_FOLLOWED_BY_SPACE_AT = new RegExp(String.raw`${WORD_JOINER}(?=\s)`, 'y');
+const AMENDING_ACT_WORD_AT = /[A-Za-zÄÖÜäöüß0-9-]+/y;
+const ARTIKEL_WORD_AT = new RegExp(String.raw`${ARTIKEL}(?=\s|\d|$)`, 'y');
+const PAREN_SUB_END = /\(\d+[a-zA-Z]{0,2}\)$/;
 
 /**
- * Monotonic test for dots in `s` that belong to a version marker, its amending-act ordinal, or a
- * gazette prefix rather than separating two norms. One linear pass over `s`.
+ * Scan past a bounded ordinal amending-act title after `i.d.g.F. des 3.` (e.g. `WÄG`, `Novelle`,
+ * `ErwSchG,`, `ErwSchG vom 25.4.2017,`) to check whether a gazette prefix directly follows,
+ * returning the index of that gazette prefix or `undefined`. Never crosses a dot, a `§`/`Art.`
+ * provision, or more than four title words, keeping the scan strictly linear.
+ */
+function scanAmendingActBeforeGazette(s: string, start: number): number | undefined {
+  let pos = skipSpaces(s, start);
+  let words = 0;
+  while (pos < s.length && words < 4) {
+    if (words > 0) {
+      const gazPos = skipCommasAndSpaces(s, pos);
+      GAZETTE_PREFIX_AT.lastIndex = gazPos;
+      if (GAZETTE_PREFIX_AT.test(s)) return gazPos;
+      const afterDate = skipActDate(s, gazPos);
+      if (afterDate !== undefined) {
+        const afterDateGaz = skipCommasAndSpaces(s, afterDate);
+        GAZETTE_PREFIX_AT.lastIndex = afterDateGaz;
+        return GAZETTE_PREFIX_AT.test(s) ? afterDateGaz : undefined;
+      }
+    }
+    ARTIKEL_WORD_AT.lastIndex = pos;
+    if (ARTIKEL_WORD_AT.test(s)) return undefined;
+    AMENDING_ACT_WORD_AT.lastIndex = pos;
+    if (!AMENDING_ACT_WORD_AT.test(s)) return undefined;
+    const nextPos = AMENDING_ACT_WORD_AT.lastIndex;
+    if (s.charAt(nextPos) === '.') return undefined;
+    words++;
+    pos = skipSpaces(s, nextPos);
+    if (s.charAt(pos) === ',') {
+      const gazPos = skipCommasAndSpaces(s, pos);
+      GAZETTE_PREFIX_AT.lastIndex = gazPos;
+      return GAZETTE_PREFIX_AT.test(s) ? gazPos : undefined;
+    }
+  }
+  if (words > 0) {
+    const gazPos = skipCommasAndSpaces(s, pos);
+    GAZETTE_PREFIX_AT.lastIndex = gazPos;
+    if (GAZETTE_PREFIX_AT.test(s)) return gazPos;
+  }
+  return undefined;
+}
+
+/**
+ * Monotonic test for dots in `s` that belong to a version marker, its amending-act ordinal, a
+ * gazette prefix, a German month date (`12. Dezember 1990`), or an ordinal-led law following a
+ * word joiner rather than separating two norms. One linear pass over `s`.
  */
 function withinProtectedChainSpanTest(s: string): (dot: number) => boolean {
   const spans: { readonly end: number; readonly start: number }[] = [];
+  const pushSpan = (start: number, end: number) => {
+    const prev = spans.at(-1);
+    if (prev !== undefined && end <= prev.end) return;
+    spans.push({ start, end });
+  };
+  const hasFollowingJoiner = (afterDot: number): boolean => {
+    const pos = skipSpaces(s, afterDot);
+    if (pos === afterDot) return false;
+    WORD_JOINER_FOLLOWED_BY_SPACE_AT.lastIndex = pos;
+    return WORD_JOINER_FOLLOWED_BY_SPACE_AT.test(s);
+  };
+  let subSpans: readonly { readonly end: number; readonly start: number }[] | undefined;
+  let subAt = 0;
+  let scanPos = 0;
+  let lastNonSubListChar = -1;
+  const followsSubProvision = (joinStart: number): boolean => {
+    const prevEnd = skipTrailingSpaces(s, joinStart);
+    if (prevEnd <= 0) return false;
+    if (s.charAt(prevEnd - 1) === ')') {
+      const windowStart = Math.max(0, prevEnd - 8);
+      if (PAREN_SUB_END.test(s.slice(windowStart, prevEnd))) return true;
+    }
+    while (scanPos < prevEnd) {
+      const ch = s.charAt(scanPos);
+      const isSubListChar =
+        (ch >= '0' && ch <= '9') ||
+        ch === ',' ||
+        ch === '-' ||
+        ch === '–' ||
+        ch === '&' ||
+        isWhitespaceChar(ch) ||
+        (ch >= 'a' &&
+          ch <= 'z' &&
+          scanPos > 0 &&
+          s.charAt(scanPos - 1) >= '0' &&
+          s.charAt(scanPos - 1) <= '9');
+      if (!isSubListChar) lastNonSubListChar = scanPos;
+      scanPos++;
+    }
+    subSpans ??= subProvisionSpans(s);
+    while (subAt + 1 < subSpans.length && (subSpans[subAt + 1]?.end ?? 0) <= prevEnd) subAt++;
+    const prev = subSpans[subAt];
+    if (prev === undefined || prev.end > prevEnd) return false;
+    return prev.end === prevEnd || lastNonSubListChar < prev.end;
+  };
   for (const m of s.matchAll(PROTECTED_CHAIN_PREFIX)) {
     const start = m.index;
     let end = start + m[0].length;
     if (m.groups?.ver !== undefined) {
-      let pos = end;
-      while (pos < s.length && (s.charAt(pos) === ',' || isWhitespaceChar(s.charAt(pos)))) pos++;
-      ARTICLE_AFTER_VERSION_AT.lastIndex = pos;
-      if (ARTICLE_AFTER_VERSION_AT.test(s)) pos = ARTICLE_AFTER_VERSION_AT.lastIndex;
+      let pos = skipCommasAndSpaces(s, end);
+      ARTICLE_AT.lastIndex = pos;
+      if (ARTICLE_AT.test(s)) pos = ARTICLE_AT.lastIndex;
       ORDINAL_AFTER_VERSION_AT.lastIndex = pos;
-      if (ORDINAL_AFTER_VERSION_AT.test(s)) end = ORDINAL_AFTER_VERSION_AT.lastIndex;
+      if (ORDINAL_AFTER_VERSION_AT.test(s)) {
+        end = ORDINAL_AFTER_VERSION_AT.lastIndex;
+      } else {
+        const afterKind = skipGenericActKind(s, pos);
+        if (afterKind !== undefined) {
+          const gazPos = skipCommasAndSpaces(s, afterKind);
+          GAZETTE_PREFIX_AT.lastIndex = gazPos;
+          if (GAZETTE_PREFIX_AT.test(s)) end = gazPos;
+        }
+      }
+    } else if (m.groups?.anf !== undefined) {
+      if (s.charAt(end) === '.' && hasFollowingJoiner(end + 1)) end += 1;
     } else if (m.groups?.idgf !== undefined && s.charAt(end) === '.') {
-      let pos = end + 1;
-      while (pos < s.length && (s.charAt(pos) === ',' || isWhitespaceChar(s.charAt(pos)))) pos++;
-      ARTICLE_AFTER_VERSION_AT.lastIndex = pos;
-      if (ARTICLE_AFTER_VERSION_AT.test(s)) pos = ARTICLE_AFTER_VERSION_AT.lastIndex;
-      GAZETTE_PREFIX_AT.lastIndex = pos;
-      if (GAZETTE_PREFIX_AT.test(s)) end += 1;
+      if (hasFollowingJoiner(end + 1)) {
+        end += 1;
+      } else {
+        let pos = skipCommasAndSpaces(s, end + 1);
+        ARTICLE_AT.lastIndex = pos;
+        const hadArticle = ARTICLE_AT.test(s);
+        if (hadArticle) pos = ARTICLE_AT.lastIndex;
+        const afterKind = skipGenericActKind(s, pos);
+        if (afterKind !== undefined) {
+          pos = skipCommasAndSpaces(s, afterKind);
+          GAZETTE_PREFIX_AT.lastIndex = pos;
+          if (GAZETTE_PREFIX_AT.test(s)) end = pos;
+        } else if (hadArticle) {
+          ORDINAL_AFTER_VERSION_AT.lastIndex = pos;
+          if (ORDINAL_AFTER_VERSION_AT.test(s)) {
+            const gazPos = scanAmendingActBeforeGazette(s, ORDINAL_AFTER_VERSION_AT.lastIndex);
+            if (gazPos !== undefined) end = gazPos;
+          } else {
+            GAZETTE_PREFIX_AT.lastIndex = pos;
+            if (GAZETTE_PREFIX_AT.test(s)) end = pos;
+          }
+        } else {
+          GAZETTE_PREFIX_AT.lastIndex = pos;
+          if (GAZETTE_PREFIX_AT.test(s)) end = pos;
+        }
+      }
+    } else if (m.groups?.date !== undefined) {
+      const pos = skipSpaces(s, end);
+      ACT_DATE_MONTH_WORD_AT.lastIndex = pos;
+      if (ACT_DATE_MONTH_WORD_AT.test(s)) {
+        const yearPos = skipSpaces(s, ACT_DATE_MONTH_WORD_AT.lastIndex);
+        ACT_DATE_YEAR_AT.lastIndex = yearPos;
+        if (ACT_DATE_YEAR_AT.test(s)) {
+          pushSpan(start, end);
+        }
+      }
+      continue;
+    } else if (m.groups?.join !== undefined) {
+      if (/^bis$/i.test(m.groups.join)) continue;
+      let pos = skipSpaces(s, end);
+      if (pos === end) continue;
+      ARTICLE_AT.lastIndex = pos;
+      const hadArticle = ARTICLE_AT.test(s);
+      if (hadArticle) pos = ARTICLE_AT.lastIndex;
+      if (!hadArticle && !IVM_JOINER.test(m.groups.join) && followsSubProvision(start)) continue;
+      ORDINAL_AFTER_VERSION_AT.lastIndex = pos;
+      if (ORDINAL_AFTER_VERSION_AT.test(s)) {
+        pushSpan(pos, ORDINAL_AFTER_VERSION_AT.lastIndex);
+      }
+      continue;
     }
-    spans.push({ start, end });
+    pushSpan(start, end);
   }
   let at = 0;
   return (dot) => {
@@ -2775,7 +3443,12 @@ function ecliRank(cited: string): (hit: RisHit) => number {
 function hasProvisionAndLaw(beforeGazette: string): boolean {
   if (!beforeGazette || !NORM_EXPLICIT.test(beforeGazette)) return false;
   const parsed = parseNorm(beforeGazette);
-  return parsed !== null && 'abbreviation' in parsed && parsed.section !== undefined;
+  return (
+    parsed !== null &&
+    'abbreviation' in parsed &&
+    parsed.section !== undefined &&
+    !isGenericActKind(parsed.abbreviation)
+  );
 }
 
 /**
@@ -3054,18 +3727,34 @@ function normGuidance(
       : `retry ris_search_legislation with title: '${title}'${scope}, include_all_versions: true.`;
   const stateNote =
     state === undefined ? ' State law resolves only with an explicit state hint.' : '';
-  const gazetteState =
-    parsed.gazetteRef !== undefined &&
-    stateHint !== undefined &&
-    /\bLGBl\b/i.test(parsed.gazetteRef) &&
-    !STATE_ORGAN.test(parsed.gazetteRef)
-      ? `, state: '${stateHint}'`
-      : '';
   const gazetteNote =
-    parsed.gazetteRef !== undefined
-      ? ` To look up the cited gazette issue directly, call ris_lookup_citation with citation: ${JSON.stringify(parsed.gazetteRef)}${gazetteState}.`
-      : '';
+    parsed.gazetteRef !== undefined ? ` ${gazetteLookupOffer(parsed.gazetteRef, stateHint)}` : '';
   return `${head}${matched}${alsoSearched}${artikelNote} If the provision existed at another time, ${retry} If the abbreviation is uncertain, search ris_search_legislation title: '${wildcard}'${scope}.${stateNote}${gazetteNote}`;
+}
+
+/** Actionable offer to look up a stripped gazette reference directly via `ris_lookup_citation`. */
+function gazetteLookupOffer(gazetteRef: string, stateHint: RisStateCode | undefined): string {
+  const needsState = /\bLGBl\b/i.test(gazetteRef) && !STATE_ORGAN.test(gazetteRef);
+  const gazetteState = !needsState
+    ? ''
+    : stateHint !== undefined
+      ? `, state: '${stateHint}'`
+      : ' and a state hint';
+  return `To look up the cited gazette issue directly, call ris_lookup_citation with citation: ${JSON.stringify(gazetteRef)}${gazetteState}.`;
+}
+
+/**
+ * Offline guidance when forced `kind: "norm"` receives a provision of an act named only by a
+ * generic act kind plus its gazette number ("§ 5 des Bundesgesetzes BGBl. Nr. 51/1991") — 0 RIS
+ * calls, since searching the generic word as `Titel` would match an unrelated law.
+ */
+function genericActKindGuidance(
+  citation: string,
+  actKind: string,
+  gazetteRef: string,
+  stateHint: RisStateCode | undefined,
+): string {
+  return `'${citation}' names only a generic act kind ("${actKind}") rather than a law title, so nothing was searched in consolidated law. ${gazetteLookupOffer(gazetteRef, stateHint)}`;
 }
 
 /**
@@ -3974,7 +4663,7 @@ function renderRecord(record: Readonly<Record<string, unknown>>): string {
 export const risLookupCitation = tool('ris_lookup_citation', {
   title: 'Resolve Austrian Legal Citation',
   description:
-    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. A mark closing the sentence a citation was copied from ("§ 6 DSG.", "RS0022961;"), whole-citation outer parentheses ("(§ 6 Abs 1 DSG)", "(RS0022961)", parenthesized ELIs), and unmatched edge parentheses are dropped while balanced inner parentheses ("Art. 6 (1) B-VG", "(EU) 2016/679", "6 Ob 56/21k (22.1.2022)") stay intact. For lists and ranges ("§§ 2 f AVRAG", "§ 6 und § 7 DSG"), only the first provision resolves. A single § with spaced f tries the letter suffix first. A leading GZ label is optional. A date after the court ("VwGH 27.6.2022, Ra 2021/03/0328") or after the number with vom or parentheses selects the decision by date. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG", Roman Artikel like "Art. XLII EGZPO" / "Art. XIIIa EGZPO" / "Art. V § 1 GGG" converted to Arabic), abbreviation-first ("DSG §1", "EMRK Art8", "GGG Art. 5, § 1", the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24" — switching the active law after a joiner such as "DSG §5 iVm B-VG, Art 9" and carrying an active Artikel onto later comma-joined §§ such as "GGG Art5 §1, §2" — or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions, abbreviated or spelled out (Abs/Absatz, Z/Ziffer including lettered forms like "Z 5b", Nr, TP, lit/litera, sublit, Buchst., and Abschnitt/Abschn. including compact "AbschnA" — accepting an optional trailing ")" like "Abs 1)", "Z 1)", "lit. a)", or "Abschnitt A)" — plus ordinal or numbered Satz/Halbsatz/Satzteil/Teilsatz/Fall/Teilstrich/Spiegelstrich/Gedankenstrich/Unterabsatz/Alternative/Variante and short forms HS/TS/UAbs, and "(1)"), leading sentence words ("gemäß § 6 DSG", "gemäß DSG § 6", "im Sinne des DSG § 6"), lowercase definite articles directly before the law ("§ 879 des ABGB", "§ 7 der MSV", "Art. 6 Abs. 1 der DSGVO"), the version a law is cited in ("ABGB idF 2. ErwSchG §254", "§ 9 BFA-VG in der Fassung BGBl. I Nr. 56/2018", "i.d.F.", "in der Stammfassung", "ABGB aF §140", plus current-version "idgF" / "i.d.g.F." / "idjgF" / "in der geltenden Fassung" without a version-not-applied note unless followed by an amending gazette), and a trailing promulgation gazette after a provision and law name ("§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013", offered in miss guidance if the provision is not found) dropped, genitive head-noun endings normalized ("Bundes-Verfassungsgesetzes", "Strafgesetzbuchs", "Statuts der Landeshauptstadt Graz", while keeping nominative titles with an internal "des" such as "Gesetz zum Schutze des Hausrechtes" intact), the spelled-out form RIS decision pages repeat each cite in ("Paragraph 61, Absatz 2, FPG") read like "§ 61 Abs 2 FPG", and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law (on federal lookups without a state hint, "GFK", "FlKonv", and "Genfer Flüchtlingskonvention" map directly to "Konvention über die Rechtsstellung der Flüchtlinge"), or a Bundesland with a state hint, as in force today or on in_force_as_of (when an "Art. X § Y" citation such as "Art. 6 § 1 EMRK" finds no § Y and no other § Y<letter> of the same law, one fallback search checks Art. X and accepts an exact match only when no hit of the same law on the page carries §), while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search (citing Art X when an Artikel is named, as in "Art. 6 § 1 DSGVO"); a gazette citation ("BGBl. I Nr. 165/1999", "BGBI." with capital I, spelled-out/screen-reader "Bundesgesetzblatt Teil eins, Nr. 165 aus 1999" / "Landesgesetzblatt Nr. 40 aus 2026" / "römisch" parts and "<n> aus <yyyy>" when a real number/year pair is present, year-first "BGBl I 2018/24", year-before-Nr. "BGBl. I 1999 Nr. 165" / "RGBl. 1916 Nr. 427", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a VwGH Geschäftszahl may carry a trailing E or B decision kind (optional VS) plus German or numeric date ("2006/08/0319 E 19. Dezember 2007", "Ra 2021/03/0328 E VS 27. Juni 2022 RS 3", "Ra 2023/21/0101 B 09.02.2026") — impossible calendar dates return found: false offline without a search, while valid dates search the bare Geschäftszahl in one request and filter by decision_date and E/B kind (Erkenntnis/ErkenntnisVS, Beschluss/BeschlussVS) before ranking or RS-ordinal selection, returning found: false naming RIS’s actual date(s) and kind(s) on mismatch — and/or a trailing Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7", "Ra 2022/08/0132, Rechtssatz 3") that resolves to that decision’s headnote whose rechtssatz_ordinal it names, not the one whose ECLI ends in that number (a separate sequence), or a paragraph number ("Ra 2022/04/0049, Rz 31", "Rn 99") that is not searched, the decision text resolving; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. For federal law, a space can stand for a filed hyphen ("IG L" → IG-L), with literal abbreviations first. An exact short title ("Immissionsschutzgesetz – Luft") ranks ahead of a longer title containing it. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a law name the courts shorten that still matches nothing ("PrivatstiftungsG §17", "NotariatsO", "SchwerarbeitsV") is searched once more under its full title (Privatstiftungsgesetz), taking only the cited provision of the law that title or, in state law, that abbreviation names, its year agreeing with a cited one, and a state marker before or after the name ("Krnt JagdG 2000", "RaumOG Tir") makes that search one of the named state’s law; a federal hit whose record names another act ("PassG-DV" for "PassG §14") or a lettered section beside the cited one ("§ 62a" for "ApoG §62") is never returned — past another law the two searches above still run — and a miss names what RIS matched, while a looser federal match is returned with the name RIS files it under in resolution_note ("GVG-B 2005" for "GVG"); a case number resolves only to a document that carries it — the decision text, then a Rechtssatz that decision leads, then one that lists it — in any letter case and with or without the spaces around its letters ("4 Ob 28/01y"; RIS finds nothing for a number with a space on both sides of its dash), with a trailing "ua" or "u.a." set aside, a number cited without its register word ("2026/03/0027" for Ra 2026/03/0027) matching behind one stored as cited, and a cite joining several numbers ("V56/2024, G99/2024") needing all of them, and when no decision carries the number as written, the sheet number after it ("Ra 2026/03/0027-5", "W221 1436056-1/5E") is left off for one more search per court, unchecked and named in resolution_note, while a case number without a digit or a law name without a Latin letter returns found: false without a search; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
+    'Resolve a single Austrian legal citation to its canonical RIS document deterministically — no keyword search. A mark closing the sentence a citation was copied from ("§ 6 DSG.", "RS0022961;"), whole-citation outer parentheses ("(§ 6 Abs 1 DSG)", "(RS0022961)", parenthesized ELIs), and unmatched edge parentheses are dropped while balanced inner parentheses ("Art. 6 (1) B-VG", "(EU) 2016/679", "6 Ob 56/21k (22.1.2022)") stay intact. For lists and ranges ("§§ 2 f AVRAG", "§ 6 und § 7 DSG"), only the first provision resolves. A single § with spaced f tries the letter suffix first. A leading GZ label is optional. A date after the court ("VwGH 27.6.2022, Ra 2021/03/0328") or after the number with vom or parentheses selects the decision by date. Four routes are auto-detected from the citation shape (or forced with kind): a norm citation — section-first ("§ 6 DSG", "Art 10 B-VG", Roman Artikel like "Art. XLII EGZPO" / "Art. XIIIa EGZPO" / "Art. V § 1 GGG" converted to Arabic), abbreviation-first ("DSG §1", "EMRK Art8", "GGG Art. 5, § 1" — merging a bare Artikel with a following lawless ", §" while keeping separate-law items like "DSG Art. 2, § 28 VwGVG" split — the shape ris_search_case_law returns in norms_cited; a comma-joined entry like "DSG §1, §24" — switching the active law across joiners with or without a comma such as "DSG §5 iVm B-VG, Art 9" or "DSG § 5 iVm B-VG Art 9, Art 10", keeping own-law comma items like "§ 28 VwGVG" verbatim, and carrying an active Artikel onto later comma-joined §§ such as "GGG Art5 §1, §2" — or one joining full norms with ". " like "ZPO §179. ZPO §275 Abs2", resolves its first provision and names the rest), or a bare abbreviation like "ABGB" or "1. COVID-19-JuBG", with sub-provisions, abbreviated or spelled out (Abs/Absatz, Z/Ziffer including lettered forms like "Z 5b", Nr, TP, lit/litera, sublit, Buchst., and Abschnitt/Abschn. including compact "AbschnA" — accepting an optional trailing ")" like "Abs 1)", "Z 1)", "lit. a)", or "Abschnitt A)" — plus ordinal or numbered Satz/Halbsatz/Satzteil/Teilsatz/Fall/Teilstrich/Spiegelstrich/Gedankenstrich/Unterabsatz/Alternative/Variante and short forms HS/TS/UAbs, and "(1)"), leading sentence words ("gemäß § 6 DSG", "gemäß DSG § 6", "im Sinne des DSG § 6"), lowercase definite articles directly before the law ("§ 879 des ABGB", "§ 7 der MSV", "Art. 6 Abs. 1 der DSGVO"), the version a law is cited in ("ABGB idF 2. ErwSchG §254", "§ 9 BFA-VG in der Fassung BGBl. I Nr. 56/2018", "i.d.F.", "in der Stammfassung", "(zuletzt) geändert durch|mit" / "novelliert durch|mit", "ABGB aF §140", ",aF" / "a.F." / "a. F." / "nF", plus current-version "idgF" / "i.d.g.F." / "idjgF" / "in der geltenden Fassung" without a version-not-applied note unless followed by an amending gazette), and a trailing promulgation gazette after a provision and a real law name ("§ 28 Abs. 1 VwGVG, BGBl. I Nr. 33/2013", offered in miss guidance if the provision is not found; a provision citing only a generic act kind such as "§ 5 des Bundesgesetzes BGBl. Nr. 51/1991" or "§ 1 BG BGBl 1985/104" keeps its gazette reading under auto and returns found: false offering the gazette without searching under kind: norm) dropped, genitive head-noun endings normalized ("Bundes-Verfassungsgesetzes", "Strafgesetzbuchs", "Statuts der Landeshauptstadt Graz", while keeping nominative titles with an internal "des" such as "Gesetz zum Schutze des Hausrechtes" intact), the spelled-out form RIS decision pages repeat each cite in ("Paragraph 61, Absatz 2, FPG") read like "§ 61 Abs 2 FPG", and a long title read by its short form after the dash ("StaatsanwaltschaftsG - StAG §35") — resolves through consolidated federal law (on federal lookups without a state hint, "GFK", "FlKonv", and "Genfer Flüchtlingskonvention" — alone or in parenthesized alias/title pairs such as "Genfer Flüchtlingskonvention (GFK)" or "Konvention über die Rechtsstellung der Flüchtlinge (GFK)" — map directly to "Konvention über die Rechtsstellung der Flüchtlinge"), or a Bundesland with a state hint, as in force today or on in_force_as_of (when an "Art. X § Y" citation such as "Art. 6 § 1 EMRK" finds no § Y and no other § Y<letter> of the same law, one fallback search checks Art. X and accepts an exact match only when no hit of the same law on the page carries §), while an EU act RIS does not consolidate (DSGVO, the Charter, EuGVVO, the EC Treaty as EG, EGV, or EG-Vertrag), or an EU act cited by its number ("RL 2006/123/EG", "VO (EG) 178/2002"), returns found: false pointing to EUR-Lex without a search (citing Art X when an Artikel is named, as in "Art. 6 § 1 DSGVO"); a gazette citation ("BGBl. I Nr. 165/1999", "BGBI." with capital I, spelled-out/screen-reader "Bundesgesetzblatt Teil eins, Nr. 165 aus 1999" / "Landesgesetzblatt Nr. 40 aus 2026" / "römisch" parts and "<n> aus <yyyy>" when a real number/year pair is present, year-first "BGBl I 2018/24", year-before-Nr. "BGBl. I 1999 Nr. 165" / "RGBl. 1916 Nr. 427", pre-2004 "BGBl. Nr. 194/1961", imperial "RGBl. Nr. 189/1902", "StGBl. Nr. 1/1945", or "LGBl. Nr. 61/2026" with a state hint) routes to the right federal era tier by year — the 1945 Staatsgesetzblatt sits in the 1945–2003 tier beside the BGBl. — or to a state Landesgesetzblatt — falling back to that Bundesland’s pre-e-Recht series when the citation predates its switch — and a string of several cites, as a consolidated record’s promulgation joins them ("BGBl. Nr. 267/1967 zuletzt geändert durch BGBl. I Nr. 17/2026"), resolves by its first cite alone, its prefix, part, and number read from that cite, and names each later cite with its linking words without searching it, while a first cite in a gazette this lookup does not read ("ABl.Nr. 52/2006 …") returns found: false without a search; a case number ("Ro 2026/03/0016", "G 287/2022", "14Os49/26a", "2025-0.934.677", "W256 …") is matched to its court — a leading VfGH, VwGH, OGH, BVwG, or DSB names it ("VfGH G 13/2025"), court skips detection, and ambiguous formats probe up to two courts; an ECLI ("ECLI:AT:VFGH:2026:G13.2025") resolves to the decision that carries it; a Justiz Rechtssatz number — RS for an OGH headnote ("RS0022961", "RIS-Justiz RS0022961 [T3, T7]"), an OLG’s or LG’s own prefix for theirs ("RW0001127") — resolves to that headnote through Justiz whatever the court hint, its bracketed T numbers (Beisätze inside the same Rechtssatz) not searched; a VwGH Geschäftszahl may carry a trailing E or B decision kind (optional VS) plus German or numeric date ("2006/08/0319 E 19. Dezember 2007", "Ra 2021/03/0328 E VS 27. Juni 2022 RS 3", "Ra 2023/21/0101 B 09.02.2026") — impossible calendar dates return found: false offline without a search, while valid dates search the bare Geschäftszahl in one request and filter by decision_date and E/B kind (Erkenntnis/ErkenntnisVS, Beschluss/BeschlussVS) before ranking or RS-ordinal selection, returning found: false naming RIS’s actual date(s) and kind(s) on mismatch — and/or a trailing Rechtssatz ordinal ("Ra 2023/21/0160 RS 3", "86/07/0091, RS 7", "Ra 2022/08/0132, Rechtssatz 3") that resolves to that decision’s headnote whose rechtssatz_ordinal it names, not the one whose ECLI ends in that number (a separate sequence), or a paragraph number ("Ra 2022/04/0049, Rz 31", "Rn 99") that is not searched, the decision text resolving; a collection number ("VfSlg 19.632/2012", "VwSlg 18.000 A/2010") resolves through the VfGH/VwGH collection to a decision of the year cited, matched against its decision year or, on VwGH, also the year its Sammlungsnummer carries (a two-digit year compares on its last two digits); a VwSlg cite with a year whose first search finds no decision of that year is searched once more as "*1485*" within that year’s decision dates (a two-digit year spans the latest year ending in it), which reaches the other shapes VwGH stores older cites in ("VwSlg 0017 F/1947", "VwSlg. 1485 A/1950", "VwSlg 10414/A"), taking only a row that names the cited number, a part letter not contradicting the cited one, and the year; a number that matched only other years, or on that second search only rows under another part letter, comes back as found: false naming each cite it does match, and a cite naming more than one decision — a VwSlg cite without its part letter (the A and F series reuse numbers), or a VfSlg number from the 1919–1920 volumes without its year (VfSlg numbering restarted in 1921) — comes back as ambiguous with each cite named rather than resolved to one of them. For federal law, a space can stand for a filed hyphen ("IG L" → IG-L), with literal abbreviations first. An exact short title ("Immissionsschutzgesetz – Luft") ranks ahead of a longer title containing it. Matches are ranked before one is picked: a norm resolves to the hit whose abbreviation is the cited one, then the cited one plus a year ("EStG" → EStG 1988), then the cited one without a year RIS’s abbreviation omits, when the law’s short title carries it ("AlVG 1977" → AlVG), the exact §/Artikel label ahead of a prefixed one ("§ 1" before "Art. 2 § 1"), and a cite whose year matches nothing ("VwGVG 2014 §28") is searched once more without it, taking only the law filed under the cited abbreviation without that year and first promulgated no later than it ("VwGVG 2014" → VwGVG, not "AVG 1950" → the AVG of 1991), for a year no later than in_force_as_of’s; a law name the courts shorten that still matches nothing ("PrivatstiftungsG §17", "NotariatsO", "SchwerarbeitsV") is searched once more under its full title (Privatstiftungsgesetz), taking only the cited provision of the law that title or, in state law, that abbreviation names, its year agreeing with a cited one, and a state marker before or after the name ("Krnt JagdG 2000", "RaumOG Tir") makes that search one of the named state’s law; a federal hit whose record names another act ("PassG-DV" for "PassG §14") or a lettered section beside the cited one ("§ 62a" for "ApoG §62") is never returned — past another law the two searches above still run — and a miss names what RIS matched, while a looser federal match is returned with the name RIS files it under in resolution_note ("GVG-B 2005" for "GVG"); a case number resolves only to a document that carries it — the decision text, then a Rechtssatz that decision leads, then one that lists it — in any letter case and with or without the spaces around its letters ("4 Ob 28/01y"; RIS finds nothing for a number with a space on both sides of its dash), with a trailing "ua" or "u.a." set aside, a number cited without its register word ("2026/03/0027" for Ra 2026/03/0027) matching behind one stored as cited, and a cite joining several numbers ("V56/2024, G99/2024") needing all of them, and when no decision carries the number as written, the sheet number after it ("Ra 2026/03/0027-5", "W221 1436056-1/5E") is left off for one more search per court, unchecked and named in resolution_note, while a case number without a digit or a law name without a Latin letter returns found: false without a search; a gazette cite resolves only to an entry of the gazette it names (StGBl. and BGBl. share numbers in 1945, as the older gazettes do in their changeover years); and a "BGBl. Nr." cite without its part that matches more than one of parts I/II/III (from 1997 they reuse numbers) comes back as ambiguous with each part named. An RIS ELI link — the eli or document_url a consolidated-law or authentic-gazette record carries ("https://www.ris.bka.gv.at/eli/bgbl/1974/60/P75/NOR12029618", "https://www.ris.bka.gv.at/eli/bgbl/II/2026/317/20261103") — is read first under kind auto, before any cite shape: a consolidated provision’s ELI resolves as a norm to the provision whose document number it ends in, in force or not, with in_force_as_of and state not applied, and an authentic gazette’s ELI resolves as a gazette to the entry it names; an /eli/ path in another layout that spells a gazette cite (/eli/bgbl/{I|II|III}/{year}/{number}, /eli/lgbl/{state}/{year}/{number}, or /eli/{bgbl|rgbl|stgbl|gbloe}/{year}/{number} with no part, as before 1997) followed by nothing but date, language, or format segments ("/eli/bgbl/II/2026/317", "/eli/bgbl/1974/60") is classified as that cite, and any other /eli/ layout, such as a provision’s path cut before its document number, returns found: false with kind unknown, nothing searched. Returns the single best-matching document in the same shape as the corresponding search tool, with alternatives_count when more than one matched. A citation that cannot be classified or resolved returns found: false with next-step guidance — it never throws for a miss; only an upstream RIS outage is an error. For keyword rather than citation lookup, use ris_search_legislation or ris_search_case_law.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     citation: z
@@ -4408,11 +5097,16 @@ export const risLookupCitation = tool('ris_lookup_citation', {
       if (!parsed || !LATIN_LETTER.test(parsed.abbreviation)) {
         return { found: false, kind: 'norm', guidance: unreadableNormGuidance(citation) };
       }
+      if (parsed.gazetteRef !== undefined && isGenericActKind(parsed.abbreviation)) {
+        return {
+          found: false,
+          kind: 'norm',
+          guidance: `${genericActKindGuidance(citation, parsed.abbreviation, parsed.gazetteRef, stateHint)}${othersPhrase(parsed.others)}`,
+        };
+      }
       const application: LegislationApplication = stateHint !== undefined ? 'LrKons' : 'BrKons';
       const aliased =
-        stateHint === undefined
-          ? FEDERAL_LAW_ALIASES.get(comparableLawName(parsed.abbreviation))
-          : undefined;
+        stateHint === undefined ? resolveFederalAlias(parsed.abbreviation) : undefined;
       const normTarget = aliased === undefined ? parsed : { ...parsed, abbreviation: aliased };
       // The version a cite names ("idF 2. ErwSchG", "aF") is never applied (#82, #86).
       const versionPhrase = normTarget.versionCited
