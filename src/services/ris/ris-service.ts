@@ -113,6 +113,8 @@ const SEARCH_BUDGET_MS = 48_000;
  * stamps `startedAt` on the first request it bounds, so time before that request costs nothing.
  */
 export interface SharedSearchBudget {
+  /** Time held back from the first search for a fallback, including body reads and retries. */
+  firstSearchReserveMs?: number;
   /** `Date.now()` when the first search under this budget started; set by the service. */
   startedAt?: number;
 }
@@ -569,8 +571,9 @@ export class RisService {
   ): Promise<T> {
     let deadlineMs = SEARCH_BUDGET_MS;
     if (budget !== undefined) {
+      const reserveMs = budget.startedAt === undefined ? (budget.firstSearchReserveMs ?? 0) : 0;
       budget.startedAt ??= Date.now();
-      deadlineMs = Math.max(0, SEARCH_BUDGET_MS - (Date.now() - budget.startedAt));
+      deadlineMs = Math.max(0, SEARCH_BUDGET_MS - reserveMs - (Date.now() - budget.startedAt));
     }
     if (deadlineMs === 0 && !ctx.signal.aborted) {
       throw timeout(

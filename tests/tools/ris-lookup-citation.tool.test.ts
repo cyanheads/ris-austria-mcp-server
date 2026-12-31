@@ -17522,6 +17522,167 @@ describe('risLookupCitation — fix-round edge cases (#181–#190)', () => {
   });
 });
 
+describe('risLookupCitation — comma-separated laws and joins after a version (#202)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  it.each<[string, (n: number) => string]>([
+    ['repeated comma laws', (n) => `DSG § 6${', StPO §252'.repeat(Math.floor(n / 11))}`],
+    ['unclosed provision markers', (n) => `DSG § 6${', FPG §'.repeat(Math.floor(n / 7))}`],
+    ['period continuations', (n) => `DSG § 6${'. §7'.repeat(Math.floor(n / 4))}`],
+    ['overlapping ordinal prefixes', (n) => `DSG § 6${', 1. X'.repeat(Math.floor(n / 6))} § 7`],
+    ['trailing line break', (n) => `§ 6 DSG${', X §1'.repeat(Math.floor(n / 6))}\ny`],
+    ['embedded line breaks', (n) => `DSG § 6,${'  \r\n'.repeat(Math.floor(n / 4))}FPG § 52`],
+    ['version before same-law join', (n) => `DSG § 6 idgF${' und § 7'.repeat(Math.floor(n / 8))}`],
+  ])('stays linear for %s', { timeout: 0 }, async (_label, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1250);
+  });
+  it('stays linear over whitespace before a section-first chain', { timeout: 0 }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `DSG § 6.${' '.repeat(n)}§ 28 VwGVG`, {});
+  });
+  it('stays linear over 5k–320k digits before a law', { timeout: 0 }, async () => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution((n) => `§ 6 DSG, ${'1'.repeat(n)}. COVID-19-JuBG § 1`, {});
+  });
+
+  it.each<[string, string, string, string, boolean]>([
+    ['AsylG 2005 § 8 Abs. 1, FPG § 52 Abs. 2', 'AsylG 2005', '8', 'FPG § 52 Abs. 2', false],
+    ['ABGB §863 GI, ABGB §914 IIIb', 'ABGB', '863', 'ABGB §914 IIIb', false],
+    ['StPO §252, StPO §281 Abs1 Z4 B', 'StPO', '252', 'StPO §281 Abs1 Z4 B', false],
+    ['StGB §146,StGB §148a', 'StGB', '146', 'StGB §148a', false],
+    ['StVO 1960 § 5 idF BGBl. I Nr. 122/2022 iVm § 99', 'StVO 1960', '5', 'StVO 1960 § 99', true],
+    ['DSG § 6 i.d.g.F. und § 7', 'DSG', '6', 'DSG § 7', false],
+    ['DSG § 6 a.F. sowie § 7', 'DSG', '6', 'DSG § 7', true],
+    ['§ 6 DSG, FPG § 52 Abs. 2', 'DSG', '6', 'FPG § 52 Abs. 2', false],
+    ['§ 6 DSG idF BGBl. I Nr. 10/2020 iVm § 7', 'DSG', '6', 'DSG § 7', true],
+    [
+      'DSG § 6, B-VG Art 9 idF BGBl. I Nr. 1/2020, Art 10',
+      'DSG',
+      '6',
+      'B-VG Art 9 idF BGBl. I Nr. 1/2020 and B-VG Art 10',
+      false,
+    ],
+    [
+      'DSG § 6, § 7 idF BGBl. I Nr. 1/2020, FPG § 52',
+      'DSG',
+      '6',
+      'DSG § 7 idF BGBl. I Nr. 1/2020 and FPG § 52',
+      true,
+    ],
+    ['DSG § 6, B-VG, Art 9, Art 10', 'DSG', '6', 'B-VG Art 9 and B-VG Art 10', false],
+    ['DSG § 6, GGG Art. 5, § 1, § 2', 'DSG', '6', 'GGG Art. 5 § 1 and GGG Art 5 § 2', false],
+    [
+      'ZPO § 179. ABGB §863 GI, ABGB §914 IIIb',
+      'ZPO',
+      '179',
+      'ABGB §863 GI and ABGB §914 IIIb',
+      false,
+    ],
+    [
+      '§ 6 DSG. StPO §252, StPO §281 Abs1 Z4 B',
+      'DSG',
+      '6',
+      'StPO §252 and StPO §281 Abs1 Z4 B',
+      false,
+    ],
+    ['DSG § 6, FPG § 52. ZPO § 179', 'DSG', '6', 'FPG § 52 and ZPO § 179', false],
+    [
+      'DSG § 6, 1. COVID-19-JuBG § 1. ZPO § 179',
+      'DSG',
+      '6',
+      '1. COVID-19-JuBG § 1 and ZPO § 179',
+      false,
+    ],
+    [
+      'ParteienG 2012 §1, §2. §4, §10, §11',
+      'ParteienG 2012',
+      '1',
+      'ParteienG 2012 §2, ParteienG 2012 §4, ParteienG 2012 §10 and ParteienG 2012 §11',
+      false,
+    ],
+    ['§ 6 DSG, BGBl. Nr. 165/1999 iVm FPG § 52', 'DSG', '6', 'FPG § 52', false],
+    ['§ 6 DSG iVm FPG § 52 Abs. 2, § 53', 'DSG', '6', 'FPG § 52 Abs. 2 and FPG § 53', false],
+    [
+      'DSG § 6, FPG § 52, Abs 2 iVm B-VG Art 9, Art 10',
+      'DSG',
+      '6',
+      'FPG § 52, Abs 2, B-VG Art 9 and B-VG Art 10',
+      false,
+    ],
+    ['DSG § 6, FPG § 52, Abs 2, § 53', 'DSG', '6', 'FPG § 52, Abs 2 and FPG § 53', false],
+    ['DSG § 6 idF BGBl I Nr. 1/2020 und B-VG Art 9', 'DSG', '6', 'B-VG Art 9', true],
+    ['DSG § 6 idF BGBl I Nr. 1/2020 und Art 9 B-VG', 'DSG', '6', 'Art 9 B-VG', true],
+    ['§ 6 DSG. § 28 VwGVG, FPG § 52', 'DSG', '6', '§ 28 VwGVG and FPG § 52', false],
+    ['Art. 2 § 6 DSG, § 7', 'DSG', '6', 'DSG Art 2 § 7', false],
+    [
+      'DSG § 6, Maß- und Eichgesetz § 1, § 2',
+      'DSG',
+      '6',
+      'Maß- und Eichgesetz § 1 and Maß- und Eichgesetz § 2',
+      false,
+    ],
+  ])('searches only the first norm of "%s"', async (citation, title, section, named, version) => {
+    searchLegislation.mockResolvedValue(
+      pageRefiled('search-brkons-dsg-section-6.json', {
+        abbreviation: title,
+        sectionLabel: `§ ${section}`,
+      }),
+    );
+    const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(searchLegislation.mock.calls.map(([params]) => params)).toEqual([
+      expect.objectContaining({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Paragraph',
+      }),
+    ]);
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      resolution_note: expect.stringContaining(`The entry also cites ${named} —`),
+    });
+    expect(contentText(res).includes('was not applied')).toBe(version);
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    ['DSG § 999, B-VG Art 9, Art 10', 'B-VG Art 9 and B-VG Art 10'],
+    ['DSG § 999 idF BGBl. I Nr. 10/2020 iVm § 7', 'DSG § 7'],
+  ])('names later provisions on miss for "%s"', async (citation, named) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'DSG',
+      sectionFrom: '999',
+    });
+    expect(res.structuredContent).toMatchObject({
+      found: false,
+      guidance: expect.stringContaining(`The entry also cites ${named} —`),
+    });
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    ['DSG § 6 und § 7', 'The remainder was not resolved: und § 7.'],
+    ['DSG § 6 Abs 1, Abs 2', 'The remainder was not resolved: Abs 1, Abs 2.'],
+    [
+      'DSG § 6 iVm B-VG Art 9 idF BGBl. I Nr. 1/2020, Art 10',
+      'The entry also cites B-VG Art 9 idF BGBl. I Nr. 1/2020 and B-VG Art 10',
+    ],
+  ])('preserves the scope of "%s"', async (citation, expected) => {
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+    const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(res.structuredContent).toMatchObject({
+      record: { document_number: 'NOR40195902' },
+      resolution_note: expect.stringContaining(expected),
+    });
+    expect(contentText(res)).not.toContain('was not applied');
+    expectSameOnBothSurfaces(res);
+  });
+});
+
 describe('risLookupCitation — pre-change characterization for comma/joiner/chain invariants (#193, #197)', () => {
   const in_force_as_of = '2026-12-22';
 
@@ -19207,7 +19368,283 @@ describe('risLookupCitation — change clauses, noun-bridged i.d.g.F. chains, un
   });
 });
 
-describe('risLookupCitation — generic act-kind words before a gazette keep gazette routing (#195)', () => {
+describe('risLookupCitation — provision identified by its original gazette (#201)', () => {
+  const in_force_as_of = '2026-12-22';
+  const citation = '§ 28 des Bundesgesetzes BGBl. I Nr. 33/2013';
+  const source = page('search-brkons-vwgvg-section-28.json');
+  const gazette = page('search-bgblauth-33-2013-part1.json');
+  const [original] = source.hits;
+  if (original?.metadata.controller !== 'Bundesrecht') throw new Error('Expected federal law');
+  const metadata = original.metadata;
+
+  it.each([
+    'der Verordnung',
+    'VO',
+    'Kdm.',
+    'des Landesgesetzes',
+    'BVG',
+    'des Staatsvertrages',
+    'des Beschlusses',
+  ])('refuses a conflicting act kind or jurisdiction for %s on both routes', async (kind) => {
+    searchLegislation.mockResolvedValue(source);
+    searchGazette.mockResolvedValue(gazette);
+    const args = { citation: `§ 28 ${kind} BGBl. I Nr. 33/2013`, in_force_as_of };
+    const auto = await runToolContract(risLookupCitation, args);
+    const forced = await runToolContract(risLookupCitation, { ...args, kind: 'norm' });
+    expect(auto.structuredContent).toMatchObject({ found: true, kind: 'gazette' });
+    expect(forced.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('citation: "BGBl. I Nr. 33/2013"'),
+    });
+    for (const result of [auto, forced]) {
+      expect(contentText(result)).toContain('conflicts');
+      expectSameOnBothSurfaces(result);
+    }
+  });
+
+  it.each(['vom 12. Dezember 2012', 'v. 12.12.12', '12.12.2012'])(
+    'discloses an unchecked enactment date %s and an unused state',
+    async (date) => {
+      searchLegislation.mockResolvedValue(source);
+      const res = await runToolContract(risLookupCitation, {
+        citation: `§ 28 des Bundesgesetzes ${date}, BGBl. I Nr. 33/2013`,
+        state: 'wien',
+        in_force_as_of,
+      });
+      expect(res.structuredContent).toMatchObject({ found: true, kind: 'norm' });
+      const text = readCommonMark(contentText(res));
+      expect(text).toContain('enactment date');
+      expect(text).toContain('state wien was not applied');
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each(['B', undefined])('discloses an unverified act type from RIS (%s)', async (normType) => {
+    searchLegislation.mockResolvedValue({
+      ...source,
+      hits: [{ ...original, metadata: { ...metadata, normType } }],
+    });
+    const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      resolution_note: expect.stringContaining('act type could not be verified'),
+    });
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    [`${citation} und § 29`, 'Bundesgesetz § 29 BGBl. I Nr. 33/2013'],
+    ['BG § 28 BGBl. I Nr. 33/2013 iVm § 29', 'BG § 29 BGBl. I Nr. 33/2013'],
+    ['BG § 28, § 29, § 30 BGBl. I Nr. 33/2013', 'BG § 29 BGBl. I Nr. 33/2013'],
+    [
+      `${citation} idF BGBl. I Nr. 57/2018 iVm § 29, § 6 DSG, § 7`,
+      'Bundesgesetz § 29 BGBl. I Nr. 33/2013',
+    ],
+  ])('keeps the original gazette on inherited provisions in %s', async (cite, next) => {
+    searchLegislation.mockResolvedValue(source);
+    const res = await runToolContract(risLookupCitation, { citation: cite, in_force_as_of });
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      resolution_note: expect.stringContaining(next),
+    });
+    const text = readCommonMark(contentText(res));
+    expect(text).not.toContain('33/2013 BGBl.');
+    if (cite.includes('DSG')) {
+      expect(text).toContain('DSG § 7');
+      expect(text).not.toContain('DSG § 7 BGBl.');
+      expect(text).toContain('57/2018');
+    }
+    expectSameOnBothSurfaces(res);
+  });
+
+  it('keeps forced gazettes and provision-free and unnamed gazette citations on the gazette route', async () => {
+    searchGazette.mockResolvedValue(gazette);
+    for (const args of [
+      { citation, kind: 'gazette' as const },
+      { citation: 'BGBl. I Nr. 33/2013 Art. 1' },
+      { citation: '§ 1 BGBl. I Nr. 33/2013' },
+      { citation: 'Art. 1 des BGBl. I Nr. 33/2013' },
+    ]) {
+      const response = await runToolContract(risLookupCitation, args);
+      expect(response.structuredContent).toMatchObject({
+        kind: 'gazette',
+        found: true,
+        record: { document_number: 'BGBLA_2013_I_33' },
+      });
+      expectSameOnBothSurfaces(response);
+    }
+    expect(searchLegislation).not.toHaveBeenCalled();
+  });
+
+  it.each(['auto', 'norm'] as const)(
+    'selects the original over an amended provision under %s',
+    async (kind) => {
+      const amended = {
+        ...original,
+        documentNumber: 'NOR40147885',
+        metadata: {
+          ...metadata,
+          lawId: '10000245',
+          originalGazette: 'BGBl. Nr. 85/1953',
+          originalGazetteNumber: '85/1953',
+          latestChangeGazette: 'BGBl. I Nr. 33/2013',
+        },
+      };
+      searchLegislation.mockResolvedValue({ ...source, hits: [amended, original], total: 2 });
+      searchGazette.mockResolvedValue(gazette);
+      const res = await runToolContract(risLookupCitation, {
+        citation: `${citation} idF BGBl. I Nr. 57/2018 iVm § 6 DSG`,
+        kind,
+        in_force_as_of,
+      });
+      expect(res.structuredContent).toMatchObject({
+        kind: 'norm',
+        found: true,
+        record: { document_number: 'NOR40196850', original_gazette: 'BGBl. I Nr. 33/2013' },
+      });
+      const note = (res.structuredContent as { resolution_note: string }).resolution_note;
+      for (const phrase of ['§ 28', '33/2013', '§ 6 DSG', '57/2018', 'was not applied'])
+        expect(note).toContain(phrase);
+      expect(searchLegislation.mock.calls[0]?.[0]).toEqual({
+        application: 'BrKons',
+        gazetteNumber: '33/2013',
+        inForceAsOf: in_force_as_of,
+        pageSize: 100,
+        sectionFrom: '28',
+        sectionTo: '28',
+        sectionType: 'Paragraph',
+      });
+      expect(searchGazette).not.toHaveBeenCalled();
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each([
+    [
+      'ArtCXXX des Bundesverfassungsgesetzes BGBl Nr 1/1930',
+      'search-brkons-bvg-article-130.json',
+      'NOR40211956',
+    ],
+    [
+      'Paragraph 28, des Bundesgesetzes Bundesgesetzblatt Teil eins, Nr. 33 aus 2013',
+      'search-brkons-vwgvg-section-28.json',
+      'NOR40196850',
+    ],
+    ['BG § 28, § 29 BGBl I 2013/33', 'search-brkons-vwgvg-section-28.json', 'NOR40196850'],
+    ['§ 6 BG BGBl I 165/1999', 'search-brkons-dsg-section-6.json', 'NOR40195902'],
+    [
+      '§ 5 des Gesetzes LGBlStmk. Nr. 59/1995',
+      'search-lrkons-stmk-baug-section-5.json',
+      'LST40001048',
+    ],
+  ] as const)('matches %s', async (cite, file, id) => {
+    searchLegislation.mockResolvedValue(page(file));
+    searchGazette.mockResolvedValue(zeroHits());
+    const result = await runToolContract(risLookupCitation, { citation: cite, in_force_as_of });
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: id },
+    });
+    expect(searchGazette).not.toHaveBeenCalled();
+    expectSameOnBothSurfaces(result);
+  });
+
+  it.each([
+    [
+      'more than one original',
+      {
+        ...source,
+        total: 2,
+        hits: [
+          original,
+          { ...original, documentNumber: 'second', metadata: { ...metadata, lawId: 'other' } },
+        ],
+      },
+    ],
+    ['unread matches', { ...source, total: 101 }],
+    [
+      'another part',
+      {
+        ...source,
+        hits: [{ ...original, metadata: { ...metadata, originalGazette: 'BGBl. II Nr. 33/2013' } }],
+      },
+    ],
+    [
+      'lettered neighbor',
+      { ...source, hits: [{ ...original, metadata: { ...metadata, sectionLabel: '§ 28a' } }] },
+    ],
+    [
+      'no original publication',
+      { ...source, hits: [{ ...original, metadata: { ...metadata, originalGazette: undefined } }] },
+    ],
+    [
+      'not in force',
+      { ...source, hits: [{ ...original, metadata: { ...metadata, inForceUntil: '2018-01-01' } }] },
+    ],
+    ['no matches', zeroHits()],
+  ] as const)('discloses an unresolved provision and the rest on %s', async (_why, result) => {
+    searchLegislation.mockResolvedValue(result);
+    searchGazette.mockResolvedValue(gazette);
+    const input = { citation: `${citation}, § 6 DSG`, in_force_as_of };
+    const auto = await runToolContract(risLookupCitation, input);
+    expect(auto.structuredContent).toMatchObject({
+      kind: 'gazette',
+      found: true,
+      record: { document_number: 'BGBLA_2013_I_33' },
+    });
+    const forced = await runToolContract(risLookupCitation, { ...input, kind: 'norm' });
+    expect(forced.structuredContent).toMatchObject({
+      kind: 'norm',
+      found: false,
+      guidance: expect.stringContaining('citation: "BGBl. I Nr. 33/2013"'),
+    });
+    expect(searchGazette).toHaveBeenCalledTimes(1);
+    for (const r of [auto, forced]) {
+      const text = contentText(r);
+      expect(text).toContain('§ 28');
+      expect(text).toContain('§ 6 DSG');
+      expectSameOnBothSurfaces(r);
+    }
+  });
+
+  it('does not invent state scope, even for forced norm lookups', async () => {
+    const res = await runToolContract(risLookupCitation, {
+      citation: '§ 5 des Landesgesetzes LGBl. Nr. 59/1995',
+      kind: 'norm',
+    });
+    expect(res.structuredContent).toMatchObject({
+      found: false,
+      guidance: expect.stringContaining('and a state hint'),
+    });
+    expect(searchLegislation).not.toHaveBeenCalled();
+    expect(searchGazette).not.toHaveBeenCalled();
+    expectSameOnBothSurfaces(res);
+  });
+
+  it('keeps a rejected or failed provision check distinct from a negative result', async () => {
+    searchLegislation
+      .mockRejectedValueOnce(validationError('Invalid section'))
+      .mockRejectedValueOnce(timeout('Unavailable'));
+    searchGazette.mockResolvedValue(gazette);
+    for (const phrase of ['filter was rejected', 'did not answer in time']) {
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'gazette',
+        resolution_note: expect.stringContaining(phrase),
+      });
+      expectSameOnBothSurfaces(res);
+    }
+    expect(searchGazette.mock.calls[1]?.[2]).toBe(searchLegislation.mock.calls[1]?.[2]);
+    expect(searchLegislation.mock.calls[1]?.[2]).toMatchObject({ firstSearchReserveMs: 8000 });
+  });
+});
+
+describe('risLookupCitation — generic act-kind words never become title filters (#195, #201)', () => {
   const in_force_as_of = '2026-12-22';
 
   it.each<[string, Record<string, unknown>, string | undefined]>([
@@ -19350,7 +19787,7 @@ describe('risLookupCitation — generic act-kind words before a gazette keep gaz
       undefined,
     ],
   ])(
-    'routes "%s" under auto to gazette (%o), 0 legislation calls',
+    'falls back to the gazette for "%s" when no provision matches (%o)',
     async (citation, expected, state) => {
       const fixture =
         expected.application === 'LgblAuth'
@@ -19358,13 +19795,19 @@ describe('risLookupCitation — generic act-kind words before a gazette keep gaz
           : expected.application === 'BgblAuth'
             ? 'search-bgblauth-33-2013-part1.json'
             : 'search-bgblpdf-194-1961.json';
+      searchLegislation.mockResolvedValue(zeroHits());
       searchGazette.mockResolvedValue(page(fixture));
       const res = await runToolContract(risLookupCitation, {
         citation,
         in_force_as_of,
         ...(state !== undefined && { state }),
       });
-      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        gazetteNumber: expected.number,
+        inForceAsOf: in_force_as_of,
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).not.toHaveProperty('title');
       expect(searchGazette).toHaveBeenCalledTimes(1);
       expect(searchGazette.mock.calls[0]?.[0]).toEqual(expected);
       expect(res.structuredContent).toMatchObject({ found: true, kind: 'gazette' });
@@ -19385,9 +19828,14 @@ describe('risLookupCitation — generic act-kind words before a gazette keep gaz
     ] as const) {
       searchGazette.mockClear();
       searchLegislation.mockClear();
+      searchLegislation.mockResolvedValue(zeroHits());
       searchGazette.mockResolvedValue(page('search-bgblpdf-194-1961.json'));
       const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
-      expect(searchLegislation, citation).not.toHaveBeenCalled();
+      expect(searchLegislation.mock.calls[0]?.[0], citation).toMatchObject({
+        gazetteNumber: '51/1991',
+        sectionFrom: '5',
+      });
+      expect(searchLegislation.mock.calls[0]?.[0], citation).not.toHaveProperty('title');
       expect(searchGazette, citation).toHaveBeenCalledTimes(1);
       expect(searchGazette.mock.calls[0]?.[0], citation).toEqual({
         application: 'BgblPdf',
@@ -19402,7 +19850,7 @@ describe('risLookupCitation — generic act-kind words before a gazette keep gaz
     }
   });
 
-  it('under forced kind: "norm", short-circuits offline (0 RIS requests) and offers the cited gazette', async () => {
+  it('under forced kind: "norm", offers the original gazette when no provision matches', async () => {
     for (const [citation, state, expectedActKind, expectedOffer, forbidden] of [
       [
         '§ 5 des Bundesgesetzes BGBl. Nr. 51/1991',
@@ -19434,7 +19882,7 @@ describe('risLookupCitation — generic act-kind words before a gazette keep gaz
         '10/2020',
       ],
     ] as const) {
-      searchLegislation.mockClear();
+      searchLegislation.mockClear().mockResolvedValue(zeroHits());
       searchGazette.mockClear();
       const res = await runToolContract(risLookupCitation, {
         citation,
@@ -19442,7 +19890,8 @@ describe('risLookupCitation — generic act-kind words before a gazette keep gaz
         in_force_as_of,
         ...(state !== undefined && { state }),
       });
-      expect(searchLegislation, citation).not.toHaveBeenCalled();
+      expect(searchLegislation, citation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0], citation).not.toHaveProperty('title');
       expect(searchGazette, citation).not.toHaveBeenCalled();
       expect(res.structuredContent, citation).toMatchObject({ found: false, kind: 'norm' });
       const guidance = (res.structuredContent as { guidance: string }).guidance;
@@ -19594,6 +20043,412 @@ describe('risLookupCitation — generic act-kind words before a gazette keep gaz
       (n) => `§ 5 des Bundesgesetzes vom 12.${' '.repeat(n)}12.1990, BGBl. Nr. 51/1991`,
       {},
     );
+  });
+});
+
+describe('risLookupCitation — title and abbreviation (#198, #199)', () => {
+  const in_force_as_of = '2026-12-22';
+  const procedure = 'Verwaltungsgerichtsverfahrensgesetz (VwGVG)';
+  const convention = 'Konvention zum Schutze der Menschenrechte und Grundfreiheiten (EMRK)';
+  const lookupPair = (citation: string, hints: Record<string, string> = {}) =>
+    runToolContract(risLookupCitation, { citation, in_force_as_of, ...hints });
+
+  it('keeps a literal provision hit and leaves prose unclassified', async () => {
+    searchLegislation.mockResolvedValue(page('search-brkons-vwgvg-section-28.json'));
+    const res = await lookupPair(`§ 28 Abs. 1 ${procedure}`);
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      record: { law_id: '20008255', document_number: 'NOR40196850' },
+    });
+    expectSameOnBothSurfaces(res);
+    const prose = await lookupPair('Das ist keine Norm (ABC)');
+    expect(prose.structuredContent).toMatchObject({ kind: 'unknown', found: false });
+    expectSameOnBothSurfaces(prose);
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expect(searchLegislation.mock.calls[0]?.[0].title).toBe(procedure);
+  });
+
+  const articles = page('search-brkons-emrk-article-6.json');
+  const [main, transition] = articles.hits;
+  if (
+    main?.metadata.controller !== 'Bundesrecht' ||
+    transition?.metadata.controller !== 'Bundesrecht'
+  )
+    throw new Error('Missing EMRK articles');
+  const transitionalMetadata = transition.metadata;
+  const heading = {
+    ...main,
+    documentNumber: 'NOR40233921',
+    metadata: {
+      ...main.metadata,
+      sectionLabel: '§ 0',
+      title:
+        '(Übersetzung)\nKONVENTION ZUM SCHUTZE DER MENSCHENRECHTE UND GRUNDFREIHEITEN\nStF: BGBl. Nr. 210/1958',
+    },
+  };
+  const protocol = {
+    ...heading,
+    documentNumber: 'NOR11000310',
+    metadata: {
+      ...heading.metadata,
+      lawId: '10000309',
+      shortTitle: 'Europäische Menschenrechtskonvention (Zusatzprotokoll)',
+      title: 'ZUSATZPROTOKOLL ZUR KONVENTION ZUM SCHUTZE DER MENSCHENRECHTE UND GRUNDFREIHEITEN',
+    },
+  };
+  const results = (...hits: RisHit[]) => ({ ...articles, total: hits.length, hits });
+  const sectionZero = { sectionFrom: '0', sectionTo: '0', sectionType: 'Paragraph' };
+  const shortConvention = 'Europäische Menschenrechtskonvention (EMRK)';
+  it.each([
+    'Art. 6 Datenschutz-Grundverordnung (DSGVO)',
+    'Datenschutzgrundverordnung (DSGVO)',
+    'Art. 8 Charta der Grundrechte der Europäischen Union (GRC)',
+  ])('offers the EU source on an unmatched pair in %s', async (citation) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    const res = await lookupPair(citation);
+    expect(res.structuredContent).toMatchObject({
+      found: false,
+      guidance: expect.stringContaining('EUR-Lex'),
+    });
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    'Art 2 DSG, § 6, StGB § 11',
+    'Art. II DSG, § 6, StGB § 11',
+    'Artikel 2 DSG, § 6, StGB § 11',
+    'Art. 2 DSG, § 6',
+  ])('keeps a nested paragraph with a preceding bare article in %s', async (citation) => {
+    searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+    const res = await lookupPair(citation);
+    expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+      title: 'DSG',
+      sectionFrom: '6',
+      sectionType: 'Paragraph',
+    });
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40195902' },
+    });
+    if (citation.includes('StGB')) expect(contentText(res)).toContain('also cites StGB § 11');
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each(['Art 2 DSG, § 6 StGB', 'Art 2 Abs. 1 DSG, § 6', 'Art 2 DSG und § 6'])(
+    'keeps the independent Artikel in %s',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      await lookupPair(citation);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'DSG',
+        sectionFrom: '2',
+        sectionType: 'Artikel',
+      });
+    },
+  );
+
+  it.each([shortConvention, convention])(
+    'keeps the nested Artikel fallback for %s',
+    async (title) => {
+      searchLegislation
+        .mockResolvedValueOnce(zeroHits())
+        .mockResolvedValueOnce(results(heading))
+        .mockResolvedValueOnce(zeroHits())
+        .mockResolvedValueOnce(results(transition, main));
+      const res = await lookupPair(`Art. 6 § 1 ${title} a.F.`);
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        record: { document_number: 'NOR12016937' },
+        alternatives_count: 1,
+      });
+      const text = readCommonMark(contentText(res));
+      for (const phrase of [
+        'paragraph 1 of Art 6',
+        'section_type: Artikel',
+        'was not applied',
+        'law_id: "10000308"',
+      ])
+        expect(text).toContain(phrase);
+      expect(text).not.toContain('RIS files the provision returned as');
+      expect(searchLegislation.mock.calls[3]?.[0]).toMatchObject({
+        lawId: '10000308',
+        sectionFrom: '6',
+        sectionTo: '6',
+        sectionType: 'Artikel',
+        inForceAsOf: in_force_as_of,
+      });
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each(['§ 1', '§ 1a', 'Art. 7 § 1'])(
+    'keeps %s from authorizing an Artikel fallback',
+    async (sectionLabel) => {
+      const paragraph = { ...main, metadata: { ...heading.metadata, sectionLabel } };
+      searchLegislation
+        .mockResolvedValueOnce(zeroHits())
+        .mockResolvedValueOnce(results(heading))
+        .mockResolvedValueOnce(results(paragraph))
+        .mockResolvedValueOnce(results(main));
+      const res = await lookupPair(`Art. 6 § 1 ${convention}`);
+      expect(res.structuredContent).toMatchObject({ found: false });
+      expect(searchLegislation).toHaveBeenCalledTimes(3);
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('rejects a same-law § on the Artikel fallback page', async () => {
+    const paragraph = { ...main, metadata: { ...heading.metadata, sectionLabel: 'Art. 6 § 2' } };
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(results(heading))
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(results(main, paragraph));
+    const res = await lookupPair(`Art. 6 § 1 ${convention}`);
+    expect(res.structuredContent).toMatchObject({ found: false });
+    expect(searchLegislation).toHaveBeenCalledTimes(4);
+    expectSameOnBothSurfaces(res);
+  });
+
+  it('reuses the complete literal page once the heading distinguishes duplicate articles', async () => {
+    searchLegislation
+      .mockResolvedValueOnce(results(transition, main))
+      .mockResolvedValueOnce(results(heading))
+      .mockRejectedValueOnce(timeout('unnecessary request'));
+    const res = await lookupPair(`Art. 6 ${shortConvention}`);
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR12016937' },
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(2);
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each(['auto', 'norm'])('resolves the bare title via § 0 in %s mode', async (kind) => {
+    const [provision] = page('search-brkons-vwgvg-section-28.json').hits;
+    if (provision?.metadata.controller !== 'Bundesrecht') throw new Error('Missing VwGVG');
+    searchLegislation.mockResolvedValue(
+      results({
+        ...provision,
+        documentNumber: 'NOR40254640',
+        metadata: { ...provision.metadata, sectionLabel: '§ 0' },
+      }),
+    );
+    const res = await lookupPair(`${procedure} a.F.`, { kind });
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { law_id: '20008255', document_number: 'NOR40254640' },
+      resolution_note: expect.stringContaining('was not applied'),
+    });
+    expect(searchLegislation.mock.calls.map(([params]) => params)).toEqual([
+      {
+        application: 'BrKons',
+        title: procedure,
+        inForceAsOf: in_force_as_of,
+        pageSize: 100,
+        ...sectionZero,
+      },
+    ]);
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    [`Art. 6 ${convention}`, false],
+    [`${convention} Art. 6`, true],
+    [`${convention}, Art. 6`, false],
+    [`Art. 6 ${convention} a.F. iVm Art. 8`, true],
+  ] as const)('resolves %s by law ID and original publication', async (citation, reverse) => {
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(reverse ? results(protocol, heading) : results(heading, protocol))
+      .mockResolvedValueOnce(reverse ? results(transition, main) : results(main, transition));
+    const res = await lookupPair(citation);
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { law_id: '10000308', document_number: 'NOR12016937' },
+      alternatives_count: 1,
+      resolution_note: expect.stringContaining('law_id: "10000308"'),
+    });
+    const text = readCommonMark(contentText(res));
+    expect(text).toContain('§ 0');
+    expect(text).toContain('BGBl. Nr. 210/1958');
+    if (citation.includes('iVm')) {
+      expect(text).toContain('was not applied');
+      expect(text).toContain(`also cites ${convention} Art. 8`);
+    }
+    const shared = { application: 'BrKons', inForceAsOf: in_force_as_of, pageSize: 100 };
+    const article = { sectionFrom: '6', sectionTo: '6', sectionType: 'Artikel' };
+    const calls = searchLegislation.mock.calls;
+    expect(calls.map(([params]) => params)).toEqual([
+      { ...shared, ...article, title: convention },
+      { ...shared, ...sectionZero, title: convention },
+      { ...shared, ...article, lawId: '10000308' },
+    ]);
+    expect(calls.every(([, , budget]) => budget !== undefined && budget === calls[0]?.[2])).toBe(
+      true,
+    );
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each(['§ 6 Datenschutzgesetz (DSG)', 'Datenschutzgesetz (DSG) § 6'])(
+    'keeps the unqualified paragraph in %s',
+    async (citation) => {
+      searchLegislation.mockResolvedValue(page('search-brkons-dsg-section-6.json'));
+      const res = await lookupPair(citation);
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        record: { document_number: 'NOR40195902' },
+      });
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('distinguishes the bare convention from the protocol with the same abbreviation and publication', async () => {
+    searchLegislation.mockResolvedValue(results(protocol, heading));
+    const res = await lookupPair(convention);
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      record: { law_id: '10000308', document_number: 'NOR40233921' },
+    });
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    ['missing heading', zeroHits()],
+    [
+      'two matching laws',
+      results(heading, { ...heading, metadata: { ...heading.metadata, lawId: '10000309' } }),
+    ],
+    ['protocol alone', results(protocol)],
+    ['other section', results(main)],
+    ['unread headings', { ...results(heading), total: 101 }],
+    ['missing ID', results({ ...heading, metadata: { ...heading.metadata, lawId: '' } })],
+    ['missing title', results({ ...heading, metadata: { ...heading.metadata, title: '' } })],
+    [
+      'missing abbreviation',
+      results({ ...heading, metadata: { ...heading.metadata, abbreviation: '' } }),
+    ],
+  ] as const)('stops at § 0 with %s', async (_, response) => {
+    searchLegislation.mockResolvedValueOnce(zeroHits()).mockResolvedValueOnce(response);
+    const res = await lookupPair(`Art. 6 ${convention} a.F.`);
+    expect(searchLegislation).toHaveBeenCalledTimes(2);
+    expect(res.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('was not applied'),
+    });
+    expect(contentText(res)).not.toContain('this is the text in force');
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    ['two original publications', results(main, { ...main, documentNumber: 'NOR40193175' })],
+    ['no match', zeroHits()],
+    ['unread matches', { ...results(main), total: 101 }],
+    ['wrong law', results(articles.hits[6]!)],
+    ['wrong section', results(heading)],
+    [
+      'missing publication beside an exact match',
+      results(main, { ...transition, metadata: { ...transitionalMetadata, originalGazette: '' } }),
+    ],
+  ] as const)('leaves the provision unresolved with %s', async (_, response) => {
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(results(heading))
+      .mockResolvedValueOnce(response);
+    const res = await lookupPair(`Art. 6 ${convention}`);
+    expect(searchLegislation).toHaveBeenCalledTimes(3);
+    expect(res.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each([
+    ['§ 0', timeout('slow'), 'retry the same citation'],
+    ['law_id', serviceUnavailable('down'), 'retry the same citation'],
+    ['law_id', validationError('bad filter'), 'unknown'],
+  ] as const)('discloses a failed %s search', async (step, error, note) => {
+    searchLegislation.mockResolvedValueOnce(zeroHits());
+    if (step === 'law_id') searchLegislation.mockResolvedValueOnce(results(heading));
+    searchLegislation.mockRejectedValueOnce(error);
+    const res = await lookupPair(`Art. 6 ${convention}`);
+    expect(res.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining(note),
+    });
+    expect(contentText(res)).toContain(step);
+    expectSameOnBothSurfaces(res);
+  });
+
+  it('never substitutes a conflicting acronym or a different jurisdiction', async () => {
+    searchLegislation.mockResolvedValue(results(heading));
+    for (const [citation, hints] of [
+      [`Datenschutzgesetz (EMRK)`, {}],
+      [convention, { state: 'wien' }],
+      ['Konvention zum Schutze der Menschenrechte und Grundfreiheiten (DSG)', {}],
+    ] as const) {
+      const res = await lookupPair(citation, hints);
+      expect(res.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+      expect(searchLegislation.mock.calls.at(-1)?.[0]).toMatchObject({ title: citation, ...hints });
+      expectSameOnBothSurfaces(res);
+    }
+    expect(searchLegislation).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the same state and date through the ID search', async () => {
+    const [law] = page('search-lrkons-bo-wien-section-1.json').hits;
+    if (law?.metadata.controller !== 'Landesrecht') throw new Error('Missing Bauordnung für Wien');
+    const title = 'Bauordnung für Wien (BO für Wien)';
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(
+        results({ ...law, metadata: { ...law.metadata, sectionLabel: '§ 0' } }),
+      )
+      .mockResolvedValueOnce(results(law));
+    const res = await lookupPair(`§ 1 ${title}`, { state: 'wien' });
+    expect(res.structuredContent).toMatchObject({ found: true, record: { law_id: '20000006' } });
+    for (const [query] of searchLegislation.mock.calls)
+      expect(query).toMatchObject({
+        application: 'LrKons',
+        state: 'wien',
+        inForceAsOf: in_force_as_of,
+      });
+    expect(searchLegislation.mock.calls[2]?.[0]).toMatchObject({
+      lawId: '20000006',
+      sectionFrom: '1',
+    });
+    expectSameOnBothSurfaces(res);
+  });
+
+  it('stops before the ID search when cancelled during § 0', async () => {
+    const controller = new AbortController();
+    searchLegislation.mockResolvedValueOnce(zeroHits()).mockImplementationOnce(async () => {
+      controller.abort();
+      return results(heading);
+    });
+    const res = await runToolContract(
+      risLookupCitation,
+      { citation: `Art. 6 ${convention}` },
+      { context: { signal: controller.signal } },
+    );
+    expect(res.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.RequestCancelled },
+    });
+    expect(contentText(res)).toMatch(/cancel|aborted/i);
+    expect(searchLegislation).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['nested pairs', (n) => `Datenschutzgesetz ${'('.repeat(n)}${')'.repeat(n)} (DSG)`],
+    ['unclosed pairs', (n) => `Datenschutzgesetz ${'('.repeat(n)}(DSG)`],
+    ['long line before a break', (n) => `Datenschutzgesetz (${'A'.repeat(n)}\nZ)`],
+    ['line breaks throughout', (n) => `Datenschutzgesetz${'  \r\n'.repeat(n / 4)}(DSG)`],
+    ['long ordinal', (n) => `Datenschutzgesetz (${'1'.repeat(n)}. AB)`],
+  ])('stays linear on %s', { timeout: 0 }, async (shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, shape === 'long ordinal' ? 5000 : 1250);
   });
 });
 
@@ -20586,16 +21441,17 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
       ],
       ['§ 5, § 6 BG, BGBl. Nr. 51/1991', 'BG', 'citation: "BGBl. Nr. 51/1991"'],
     ])(
-      'short-circuits offline (0 RIS calls) on "%s" under kind: "norm"',
+      'looks up only the first provision by publication on "%s" under kind: "norm"',
       async (citation, expectedActKind, expectedOffer) => {
-        searchLegislation.mockClear();
+        searchLegislation.mockResolvedValue(zeroHits());
         searchGazette.mockClear();
         const res = await runToolContract(risLookupCitation, {
           citation,
           kind: 'norm',
           in_force_as_of,
         });
-        expect(searchLegislation).not.toHaveBeenCalled();
+        expect(searchLegislation).toHaveBeenCalledTimes(1);
+        expect(searchLegislation.mock.calls[0]?.[0]).not.toHaveProperty('title');
         expect(searchGazette).not.toHaveBeenCalled();
         expect(res.structuredContent).toMatchObject({ found: false, kind: 'norm' });
         const guidance = (res.structuredContent as { guidance: string }).guidance;
@@ -20629,13 +21485,17 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
         'Bundesgesetz vom 12. Dezember 90',
       ],
     ])(
-      'routes "%s" to gazette under auto and short-circuits offline under kind: "norm"',
+      'tries the gazette for "%s" only under auto after the provision misses',
       async (citation, expectedGazette, expectedActKind) => {
-        searchLegislation.mockClear();
+        searchLegislation.mockResolvedValue(zeroHits());
         searchGazette.mockClear();
         searchGazette.mockResolvedValue(page('search-bgblpdf-194-1961.json'));
         const autoRes = await runToolContract(risLookupCitation, { citation, in_force_as_of });
-        expect(searchLegislation).not.toHaveBeenCalled();
+        expect(searchLegislation).toHaveBeenCalledTimes(1);
+        expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+          gazetteNumber: expectedGazette.number,
+        });
+        expect(searchLegislation.mock.calls[0]?.[0]).not.toHaveProperty('title');
         expect(searchGazette).toHaveBeenCalledTimes(1);
         expect(searchGazette.mock.calls[0]?.[0]).toEqual(expectedGazette);
         expect(autoRes.structuredContent).toMatchObject({ found: true, kind: 'gazette' });
@@ -20648,7 +21508,11 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
           kind: 'norm',
           in_force_as_of,
         });
-        expect(searchLegislation).not.toHaveBeenCalled();
+        expect(searchLegislation).toHaveBeenCalledTimes(1);
+        expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+          gazetteNumber: expectedGazette.number,
+        });
+        expect(searchLegislation.mock.calls[0]?.[0]).not.toHaveProperty('title');
         expect(searchGazette).not.toHaveBeenCalled();
         expect(normRes.structuredContent).toMatchObject({
           found: false,
@@ -20675,19 +21539,19 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
     });
   });
 
-  describe('Finding 7 — offline generic-act-kind miss notices and LGBl state hint', () => {
-    it('omits remainder/following phrases on generic-act-kind offline misses while keeping distinct others', async () => {
-      searchLegislation.mockClear();
+  describe('Generic act-kind miss notices and LGBl state hint', () => {
+    it('reports ranges, following provisions and separate laws after a provision miss', async () => {
+      searchLegislation.mockResolvedValue(zeroHits());
       const undRes = await runToolContract(risLookupCitation, {
         citation: '§ 5 und § 6 des Bundesgesetzes BGBl. Nr. 51/1991',
         kind: 'norm',
         in_force_as_of,
       });
-      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
       const undGuidance = (undRes.structuredContent as { guidance: string }).guidance;
-      expect(undGuidance).toContain('so nothing was searched in consolidated law.');
+      expect(undGuidance).toContain('§ 5 ("Bundesgesetz") was not resolved');
       expect(undGuidance).toContain('citation: "BGBl. Nr. 51/1991".');
-      expect(undGuidance).not.toContain('The remainder was not resolved');
+      expect(undGuidance).toContain('The remainder was not resolved: und § 6');
       expectSameOnBothSurfaces(undRes);
 
       const ffRes = await runToolContract(risLookupCitation, {
@@ -20696,7 +21560,7 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
         in_force_as_of,
       });
       const ffGuidance = (ffRes.structuredContent as { guidance: string }).guidance;
-      expect(ffGuidance).not.toContain('and following');
+      expect(ffGuidance).toContain('and following');
       expectSameOnBothSurfaces(ffRes);
 
       const withOther = await runToolContract(risLookupCitation, {
@@ -20726,10 +21590,15 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
       expectSameOnBothSurfaces(res);
 
       // State-marked LGBlNÖ needs no state hint even when state is omitted
+      searchLegislation.mockResolvedValue(zeroHits());
       const markedRes = await runToolContract(risLookupCitation, {
         citation: '§ 5 des Gesetzes LGBlNÖ Nr. 72/2016',
         kind: 'norm',
         in_force_as_of,
+      });
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        state: 'niederoesterreich',
+        gazetteNumber: '72/2016',
       });
       const markedGuidance = (markedRes.structuredContent as { guidance: string }).guidance;
       expect(markedGuidance).toContain(
@@ -20739,6 +21608,7 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
       expectSameOnBothSurfaces(markedRes);
 
       // Composed: comma-joined / dated LGBl without state hint under forced norm
+      searchLegislation.mockClear();
       const composed = await runToolContract(risLookupCitation, {
         citation: '§ 5, § 6 des Bundesgesetzes vom 12.12.90, LGBl. Nr. 59/1995',
         kind: 'norm',
@@ -20748,7 +21618,8 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
       const composedGuidance = (composed.structuredContent as { guidance: string }).guidance;
       expect(composedGuidance).toContain('("Bundesgesetz vom 12.12.90")');
       expect(composedGuidance).toContain('citation: "LGBl. Nr. 59/1995" and a state hint.');
-      expect(composedGuidance).not.toContain('The remainder was not resolved');
+      expect(composedGuidance).toContain('§ 6');
+      expect(composedGuidance).not.toContain('Only the first provision was searched');
       expectSameOnBothSurfaces(composed);
 
       // Regular norm miss with unmarked LGBl. and no state hint also includes "and a state hint"

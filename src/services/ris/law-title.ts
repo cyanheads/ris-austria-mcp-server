@@ -466,6 +466,87 @@ const ADJECTIVE_RECHT = /(?:ge|auf|senk|waag|wag|lot)rechtes$/i;
 const NOMINATIVE_HEAD_NOUN =
   /(?:gesetzbuch|gesetz|verordnung|ordnung|vertrag|statut|übereinkommen|uebereinkommen|abkommen|kundmachung|änderung|abänderung|durchführung|aufhebung|novelle|satzung|konvention|charta|beschluss|erlass|entschließung|vereinbarung|richtlinie),?$/i;
 
+/** Two names that must identify the same law, including any year and state qualifier. */
+export interface LawPair {
+  readonly abbreviation: string;
+  readonly title: string;
+}
+
+/**
+ * Read only the final parenthesis. A protocol qualifier can be part of the title itself.
+ * A title usually has a legal head noun. Where it doesn't ("Fleischuntersuchungsgebühren"),
+ * require a noun heading and a distinctive mixed-case or hyphenated abbreviation ("WrFlUGV").
+ */
+export function readLawPair(name: string): LawPair | undefined {
+  if (!name.endsWith(')')) return;
+  const open = name.lastIndexOf('(');
+  if (open <= 0) return;
+  const abbreviation = name.slice(open + 1, -1).trim();
+  if (
+    !/^(?:\d+\.\s*)?\p{L}[\p{L}\d.\s–—-]*$/u.test(abbreviation) ||
+    /^(?:eu|eg|ewg|egks|euratom)$/i.test(abbreviation) ||
+    !(/^[\p{Ll}\d.-]+$/u.test(abbreviation) || /\p{Lu}[\p{Ll}\d.-]*\p{Lu}/u.test(abbreviation))
+  )
+    return;
+  const title = name.slice(0, open).trim();
+  if (!/^(?:\d+\.\s*)?\p{L}/u.test(title) || ACT_NUMBER.test(title)) return;
+  let depth = 0;
+  for (const ch of title) {
+    if (ch === '(') depth++;
+    if (ch === ')' && --depth < 0) return;
+  }
+  if (depth !== 0) return;
+  const words = title.split(/\s+/);
+  const first = words[0] ?? '';
+  if (
+    !words.some((word) => NOMINATIVE_HEAD_NOUN.test(word)) &&
+    !(
+      /^\p{Lu}/u.test(first) &&
+      !TITLE_CLAUSE_BREAK.has(first.toLowerCase()) &&
+      /(?:\p{Ll}\p{Lu}|-|[A-Z] \d{4}$)/u.test(abbreviation)
+    )
+  )
+    return;
+  return { title, abbreviation };
+}
+
+/**
+ * Compare whole names. RIS can append the filed abbreviation to the Kurztitel in state law,
+ * and puts the Stammfassung and a translation label beside the title on § 0. Neither a substring
+ * of a protocol's title nor a reference in its publication history identifies the convention.
+ */
+export function matchesLawPair(
+  pair: LawPair,
+  law: LawFields & { readonly title?: string },
+): boolean {
+  if (!law.abbreviation) return false;
+  const abbreviated = comparableLawName(law.abbreviation);
+  const inner = comparableLawName(pair.abbreviation);
+  if (inner !== abbreviated && inner !== splitTrailingYear(abbreviated)?.base) return false;
+  const cited = comparableLawName(pair.title);
+  const short = comparableLawName(law.shortTitle ?? '');
+  if (
+    short === cited ||
+    splitTrailingYear(short)?.base === cited ||
+    short === `${cited}-${abbreviated}` ||
+    short === `${cited}, ${abbreviated}` ||
+    short === `${cited} (${abbreviated})`
+  )
+    return true;
+  if (!law.title) return false;
+  const title = law.title
+    .split(/^[ \t]*StF\.?[ \t]*:/im, 1)[0]
+    ?.trim()
+    .replace(/^\(Übersetzung\)/i, '');
+  if (!title) return false;
+  const full = comparableLawName(title);
+  return (
+    full === cited ||
+    full === `${cited} (${abbreviated})` ||
+    (short !== '' && full === `${cited} (${short}-${abbreviated})`)
+  );
+}
+
 const SPACE_CHAR = /\s/;
 const GENITIVE_TAIL_WINDOW = 24;
 

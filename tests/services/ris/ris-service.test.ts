@@ -488,6 +488,51 @@ describe('RisService — one search budget shared by the searches a call chains 
     return { fetchMock, startedAt };
   }
 
+  it.each([200, 500])(
+    'reserves time for the gazette after a stalled provision search (HTTP %i), once per chain',
+    async (status) => {
+      vi.useFakeTimers();
+      const { fetchMock } = stubFetch([7000, 'hang']);
+      fetchMock.mockImplementationOnce((_url, init) =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{'));
+                init.signal?.addEventListener('abort', () => controller.error(init.signal?.reason));
+              },
+            }),
+            { status },
+          ),
+        ),
+      );
+      const budget: SharedSearchBudget = { firstSearchReserveMs: 8000 };
+      const ctx = createMockContext();
+      const pending = service
+        .searchLegislation({ application: 'BrKons', gazetteNumber: '51/1991' }, ctx, budget)
+        .catch((e: unknown) => e);
+      const settled = vi.fn();
+      const completed = pending.then(settled);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(settled).toHaveBeenCalledOnce();
+      await completed;
+      expect(await pending).toMatchObject({ code: JsonRpcErrorCode.Timeout });
+      const gazette = service.searchGazette(
+        { application: 'BgblPdf', number: '51/1991' },
+        ctx,
+        budget,
+      );
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(await gazette).toMatchObject({ total: 0 });
+      const last = service
+        .searchGazette({ application: 'BgblPdf', number: '51/1991' }, ctx, budget)
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await last).toMatchObject({ code: JsonRpcErrorCode.Timeout });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    },
+  );
+
   /** Run a zero-hit legislation search, then a second one, both under `budget`. */
   function chainedSearches(budget: SharedSearchBudget, ctx = createMockContext()) {
     return (async () => {

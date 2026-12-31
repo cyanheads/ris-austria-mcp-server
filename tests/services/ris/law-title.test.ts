@@ -13,15 +13,113 @@ import { describe, expect, it } from 'vitest';
 import {
   comparableLawName,
   lawNameStanding,
+  matchesLawPair,
   matchShortLawName,
   normalizeGenitiveLawTitle,
   originalGazetteYear,
+  readLawPair,
   readShortLawName,
   withYear,
 } from '@/services/ris/law-title.js';
 import type { RisStateCode } from '@/services/ris/request-builder.js';
 
 const AS_OF = '2026-12-15';
+
+it('leaves the identity of a paired title open in the single-name comparison', () => {
+  const law = { shortTitle: 'Verwaltungsgerichtsverfahrensgesetz', abbreviation: 'VwGVG' };
+  expect(lawNameStanding('Verwaltungsgerichtsverfahrensgesetz (VwGVG)', law)).toBe('open');
+  expect(lawNameStanding('Verwaltungsgerichtsverfahrensgesetz (DSG)', law)).toBe('open');
+});
+
+describe('law title with a parenthesized abbreviation (#198, #199)', () => {
+  it.each([
+    ['Verwaltungsgerichtsverfahrensgesetz', 'VwGVG'],
+    ['Bauordnung für Wien', 'BO für Wien'],
+    ['Abgabe von land- und forstwirtschaftlichen Betrieben', 'AbglufBG'],
+    ['Fleischuntersuchungsgebühren', 'WrFlUGV'],
+    ['BekenntnisgemeinschaftenG', 'BekGG'],
+    ['Fonds zur Unterstützung', 'AÖF-G'],
+    ['2. COVID-19-Justiz-Begleitgesetz', '2. COVID-19-JuBG'],
+    ['Kärntner Agrarbehördegesetz', 'K-ABG'],
+    ['Einkommensteuergesetz 1988', 'EStG 1988'],
+    ['Konvention zum Schutze der Menschenrechte und Grundfreiheiten', 'emrk'],
+    ['Europäische Menschenrechtskonvention (Protokoll Nr. 4)', 'EMRK'],
+  ])('keeps %s and %s intact', (title, abbreviation) => {
+    expect(readLawPair(`${title} ( ${abbreviation} )`)).toEqual({ title, abbreviation });
+  });
+
+  it.each([
+    'Das ist keine Norm (ABC)',
+    'Das ist nur Prosa (VwGVG)',
+    '6 Ob 56/21k (22.1.2022)',
+    'Verordnung (EU)',
+    'Verordnung (EG) 178/2002',
+    'Europäische Menschenrechtskonvention (Zusatzprotokoll)',
+    'Europäische Menschenrechtskonvention (Protokoll Nr. 4)',
+    'Datenschutzgesetz ((DSG))',
+    'Datenschutzgesetz ( )',
+    'Datenschutzgesetz (DSG) 2000',
+  ])('does not treat %s as a pair', (name) => {
+    expect(readLawPair(name)).toBeUndefined();
+  });
+
+  const title = 'Konvention zum Schutze der Menschenrechte und Grundfreiheiten';
+  const pair = { title, abbreviation: 'EMRK' };
+  const record = {
+    shortTitle: 'Europäische Menschenrechtskonvention',
+    title: `(Übersetzung)\n${title.toUpperCase()}\nStF: BGBl. Nr. 210/1958`,
+    abbreviation: 'EMRK',
+  };
+
+  it('compares the complete title, keeping protocol names and years', () => {
+    expect(matchesLawPair(pair, record)).toBe(true);
+    expect(matchesLawPair(pair, { ...record, title: `Zusatzprotokoll zur ${title}` })).toBe(false);
+    expect(matchesLawPair(pair, { ...record, title: `${title}\nZusatzprotokoll` })).toBe(false);
+    expect(matchesLawPair(pair, { ...record, title: `${title} 1998` })).toBe(false);
+    expect(matchesLawPair(pair, { ...record, abbreviation: 'DSG' })).toBe(false);
+    expect(matchesLawPair(pair, { title })).toBe(false);
+    expect(matchesLawPair(pair, { abbreviation: 'EMRK' })).toBe(false);
+  });
+
+  it('compares a title without its own official short name on § 0', () => {
+    const title = 'Bundesgesetz über das Verfahren der Verwaltungsgerichte';
+    expect(
+      matchesLawPair(
+        { title, abbreviation: 'VwGVG' },
+        {
+          title: `${title} (Verwaltungsgerichtsverfahrensgesetz – VwGVG)\nStF.: BGBl. I Nr. 33/2013`,
+          shortTitle: 'Verwaltungsgerichtsverfahrensgesetz',
+          abbreviation: 'VwGVG',
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it('recognizes only a filed abbreviation appended to a title', () => {
+    const pair = { title: 'Kärntner Agrarbehördegesetz', abbreviation: 'K-ABG' };
+    expect(
+      matchesLawPair(pair, {
+        shortTitle: 'Kärntner Agrarbehördegesetz – K-ABG',
+        abbreviation: 'K-ABG',
+      }),
+    ).toBe(true);
+    expect(
+      matchesLawPair(pair, {
+        shortTitle: 'Kärntner Agrarbehördegesetz – K-XYZG',
+        abbreviation: 'K-ABG',
+      }),
+    ).toBe(false);
+  });
+
+  it('allows an omitted year but requires every supplied year on the same law', () => {
+    const law = { shortTitle: 'Einkommensteuergesetz 1988', abbreviation: 'EStG 1988' };
+    expect(matchesLawPair({ title: law.shortTitle, abbreviation: 'EStG' }, law)).toBe(true);
+    expect(matchesLawPair({ title: law.shortTitle, abbreviation: 'EStG 2000' }, law)).toBe(false);
+    expect(matchesLawPair({ title: 'Einkommensteuergesetz 2000', abbreviation: 'EStG' }, law)).toBe(
+      false,
+    );
+  });
+});
 
 /**
  * One law per line: jurisdiction | short title | abbreviation | original gazette number | the
