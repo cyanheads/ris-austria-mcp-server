@@ -156,6 +156,7 @@ describe('RIS framework tool contract', () => {
         'the application code the same result names (application, or court on case law)',
       );
       expect(text).not.toContain('servedApplication');
+      expect(text).toContain('infer the application from a recognized document_number');
       // ris_get_document reads a record's own document_url and eli, drafts included.
       expect(text).toContain(
         'or pass its document_url, eli, or one of its content_urls as document_url',

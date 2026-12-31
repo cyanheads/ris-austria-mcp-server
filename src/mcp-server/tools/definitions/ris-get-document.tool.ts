@@ -2,7 +2,7 @@
  * @fileoverview ris_get_document — read one RIS document's full text (markdown/html/xml)
  * or its rendition URLs, with explicit binding status and the amtssigniert Authentisch PDF
  * surfaced wherever it exists. Two addressing modes route to the same fetch path:
- * `document_number` + `application`, or a `document_url` — a record's own ELI or `Dokument.wxe`
+ * `document_number` with an explicit or inferred `application`, or a `document_url` — a record's own ELI or `Dokument.wxe`
  * web view, read for the pair it names without fetching it (see `readDocumentLink`), or a
  * `/Dokumente/` URL from a result's content_urls, which also carries the one route to a draft's
  * companion documents, whose per-record opaque filenames no document number reaches (see
@@ -58,7 +58,7 @@ import { NodeHtmlMarkdown, type TranslatorConfigFactory } from 'node-html-markdo
 
 import { getServerConfig } from '@/config/server-config.js';
 import { dropClosingMarks } from '@/services/ris/closing-marks.js';
-import { readDocumentLink } from '@/services/ris/document-link.js';
+import { inferDocumentApplication, readDocumentLink } from '@/services/ris/document-link.js';
 import type { RisApplication, RisBindingStatus } from '@/services/ris/reference/index.js';
 import { RIS_APPLICATIONS } from '@/services/ris/reference/index.js';
 import {
@@ -2430,26 +2430,26 @@ const ContentUrlsSchema = z
 export const risGetDocument = tool('ris_get_document', {
   title: 'Get RIS Document',
   description:
-    'Fetch one RIS document’s full text or its rendition URLs, with explicit binding status and the amtssigniert authentic PDF surfaced wherever it exists. Address the document exactly one of two ways: document_number plus application (both copied verbatim from a ris_search_* or ris_lookup_citation result), or a document_url — a record’s own document_url or eli (an ELI or Dokument.wxe web view, read for the document it names without fetching the link), one of its content_urls, or, for a draft’s companion documents (Erläuterungen, Textgegenüberstellung, WFA, cover letter, annexes), a ris_search_drafts record’s materials[].url, which is the only route to them. format: markdown (default — the HTML rendition converted to markdown, or the PDF’s extracted text where a PDF is the only rendition), html (raw HTML rendition), xml (the RIS Nutzdaten XML), or urls_only (no fetch — every rendition URL, including the Authentisch PDF). Format availability varies by application and the tool degrades explicitly, never silently: consolidated law, gazettes, case law, drafts, and most sectoral collections carry full text; district and municipal promulgations and court rules (Bvb, GrA, KmGer) publish only the signed authentic PDF; party-transparency decisions and council minutes (Upts, Mrp) are PDF-only; the 1848–1940 imperial gazettes (BgblAlt) are metadata-only. Where a PDF is the only rendition — those PDF-only and authentic-PDF-only applications, and a draft companion filed with no html twin — markdown returns the text extracted from it (text_source: pdf, a "--- Page N of M ---" line before each page, a notice naming the PDF); for an authentic application the signed PDF stays the binding artifact to cite. html and xml there, every format on BgblAlt, and a PDF whose text cannot be extracted (a scan with no text layer — no OCR is performed — or an oversized, unreadable, or unreachable file) return a format_unavailable notice with the usable URL, not an error. Every result carries binding_status; only authentic (amtssigniert) publications are legally binding. This tool returns content, not fresh metadata — the metadata rides the search/lookup step that produced the document number. When the markdown text overflows the 40,000-byte budget the tool returns an outline (kind: outline) instead of truncating: the document’s §/Artikel/Anlage sections, with text before the first as a Präambel, where that makes at least two entries, top-level sections listed largest first — with any section over the 40,000-byte budget split by its own unquoted inner headings into "<section> — <heading>" sub-entries (grouped in document order within the section, any sub-entry still over the budget cut into "(Part n of N)" parts) or directly into "<section> (Part n of N)" byte windows when it carries fewer than two unquoted inner headings; otherwise its own headings in document order — a draft’s Erläuterungen by its notes (Zu Z 10 (§ 14 Abs. 3 EU-JZG)), a decision by Spruch and Begründung — with an entry over the budget cut into parts named "<heading> (Part 1 of 2)"; and where it has fewer than two headings, contiguous byte windows named Part 1 of N … Part N of N covering the whole text, in document order. Re-call with sections:[…] naming outline entries to retrieve just those; a name matching nothing returns the outline again with a notice rather than the whole document. Windows and parts are cut at line breaks, not at sentence or § boundaries, so one can open mid-sentence — read them in order and pull the neighbour when a passage straddles a cut. Raw html and xml renditions are never sliced: at or under the 40,000-byte budget they return whole; over it the result is kind: link — no text, truncated: true, the full byte_size, and content_urls, whose html or xml entry fetches the whole artifact in one GET. Every HTML rendition opens with a 40–70 KB stylesheet, so html practically always returns kind: link — read with markdown, parse with xml, and fetch content_urls.html for the authentic markup. Markdown drops the screen-reader expansions RIS ships alongside each abbreviated citation, keeping the visible citation form, and prints each Absatz, Ziffer, and litera under its own statutory label — (1a), 2., b) — with no generated list number in front; raw html/xml renditions are returned exactly as published.',
+    'Fetch one RIS document’s full text or its rendition URLs, with explicit binding status and the amtssigniert authentic PDF surfaced wherever it exists. Address the document exactly one of two ways: document_number (copy verbatim from a ris_search_* or ris_lookup_citation result, including application unless the number identifies it unambiguously), or a document_url — a record’s own document_url or eli (an ELI or Dokument.wxe web view, read for the document it names without fetching the link), one of its content_urls, or, for a draft’s companion documents (Erläuterungen, Textgegenüberstellung, WFA, cover letter, annexes), a ris_search_drafts record’s materials[].url, which is the only route to them. format: markdown (default — the HTML rendition converted to markdown, or the PDF’s extracted text where a PDF is the only rendition), html (raw HTML rendition), xml (the RIS Nutzdaten XML), or urls_only (no fetch — every rendition URL, including the Authentisch PDF). Format availability varies by application and the tool degrades explicitly, never silently: consolidated law, gazettes, case law, drafts, and most sectoral collections carry full text; district and municipal promulgations and court rules (Bvb, GrA, KmGer) publish only the signed authentic PDF; party-transparency decisions and council minutes (Upts, Mrp) are PDF-only; the 1848–1940 imperial gazettes (BgblAlt) are metadata-only. Where a PDF is the only rendition — those PDF-only and authentic-PDF-only applications, and a draft companion filed with no html twin — markdown returns the text extracted from it (text_source: pdf, a "--- Page N of M ---" line before each page, a notice naming the PDF); for an authentic application the signed PDF stays the binding artifact to cite. html and xml there, every format on BgblAlt, and a PDF whose text cannot be extracted (a scan with no text layer — no OCR is performed — or an oversized, unreadable, or unreachable file) return a format_unavailable notice with the usable URL, not an error. Every result carries binding_status; only authentic (amtssigniert) publications are legally binding. This tool returns content, not fresh metadata — the metadata rides the search/lookup step that produced the document number. When the markdown text overflows the 40,000-byte budget the tool returns an outline (kind: outline) instead of truncating: the document’s §/Artikel/Anlage sections, with text before the first as a Präambel, where that makes at least two entries, top-level sections listed largest first — with any section over the 40,000-byte budget split by its own unquoted inner headings into "<section> — <heading>" sub-entries (grouped in document order within the section, any sub-entry still over the budget cut into "(Part n of N)" parts) or directly into "<section> (Part n of N)" byte windows when it carries fewer than two unquoted inner headings; otherwise its own headings in document order — a draft’s Erläuterungen by its notes (Zu Z 10 (§ 14 Abs. 3 EU-JZG)), a decision by Spruch and Begründung — with an entry over the budget cut into parts named "<heading> (Part 1 of 2)"; and where it has fewer than two headings, contiguous byte windows named Part 1 of N … Part N of N covering the whole text, in document order. Re-call with sections:[…] naming outline entries to retrieve just those; a name matching nothing returns the outline again with a notice rather than the whole document. Windows and parts are cut at line breaks, not at sentence or § boundaries, so one can open mid-sentence — read them in order and pull the neighbour when a passage straddles a cut. Raw html and xml renditions are never sliced: at or under the 40,000-byte budget they return whole; over it the result is kind: link — no text, truncated: true, the full byte_size, and content_urls, whose html or xml entry fetches the whole artifact in one GET. Every HTML rendition opens with a 40–70 KB stylesheet, so html practically always returns kind: link — read with markdown, parse with xml, and fetch content_urls.html for the authentic markup. Markdown drops the screen-reader expansions RIS ships alongside each abbreviated citation, keeping the visible citation form, and prints each Absatz, Ziffer, and litera under its own statutory label — (1a), 2., b) — with no generated list number in front; raw html/xml renditions are returned exactly as published.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     document_number: z
       .string()
       .optional()
       .describe(
-        'Technical RIS document number (Technisch.ID), e.g. NOR40262691, JJT_…, BGBLA_2026_II_171 — copy verbatim from a ris_search_* or ris_lookup_citation result. Requires application; mutually exclusive with document_url.',
+        'Technical RIS document number (Technisch.ID), e.g. NOR40262691, JJT_…, BGBLA_2026_II_171. Copy verbatim, preserving case. A recognized number identifies its application locally without checking existence. Mutually exclusive with document_url.',
       ),
     application: foldCodeCase(z.enum(APPLICATION_CODES).optional(), {
       definition: 'ris_get_document',
       field: 'application',
     }).describe(
-      'RIS application the document belongs to (e.g. BrKons, Dsk, BgblAuth) — copy verbatim from the same result. Required with document_number. Codes and coverage: ris_list_reference topic applications.',
+      'RIS application for document_number (e.g. BrKons, Dsk, BgblAuth). An explicit code always wins. Required only if the number alone does not identify the application. Copy application (court for case law) from the same result. Codes and coverage: ris_list_reference topic applications.',
     ),
     document_url: z
       .string()
       .optional()
       .describe(
-        'A link to one RIS document, passed exactly as a result returned it — the alternative to document_number + application. A full stop or other mark closing the sentence it was copied from is dropped. Accepted: a record’s own document_url or eli — an ELI or a Dokument.wxe web view on ris.bka.gv.at, www.ris.bka.gv.at, or ogd.ris.bka.gv.at, over https or http, read for the application and document number it names, so nothing is fetched from the link and the result is the document_number + application call’s; or a /Dokumente/… rendition URL on https://www.ris.bka.gv.at or https://ogd.ris.bka.gv.at from a result’s content_urls. Other RIS web views (GeltendeFassung, JudikaturEntscheidung, JudikaturRechtssaetze, VwghRechtssatzkette, VergEntscheidung) name a whole law or several documents and are rejected. Also the only way to read a draft’s companion documents: pass a ris_search_drafts record’s materials[].url (the Erläuterungen, Textgegenüberstellung, WFA, cover letter, or annex), whose filenames are opaque and per-record and so cannot be reached through document_number. Every companion filename RIS publishes is accepted, whichever shape it carries. The URL’s own extension is only checked against the rendition extensions RIS uses and is then discarded — format selects which rendition is returned, for a companion exactly as for a main document. A filename that is neither this document’s own rendition nor one of its companions is rejected; companion filenames cannot be composed by hand, so copy one verbatim.',
+        'A link to one RIS document, passed exactly as a result returned it — the alternative to document_number. A full stop or other mark closing the sentence it was copied from is dropped. Accepted: a record’s own document_url or eli — an ELI or a Dokument.wxe web view on ris.bka.gv.at, www.ris.bka.gv.at, or ogd.ris.bka.gv.at, over https or http, read for the application and document number it names, so nothing is fetched from the link and the result is the document_number + application call’s; or a /Dokumente/… rendition URL on https://www.ris.bka.gv.at or https://ogd.ris.bka.gv.at from a result’s content_urls. Other RIS web views (GeltendeFassung, JudikaturEntscheidung, JudikaturRechtssaetze, VwghRechtssatzkette, VergEntscheidung) name a whole law or several documents and are rejected. Also the only way to read a draft’s companion documents: pass a ris_search_drafts record’s materials[].url (the Erläuterungen, Textgegenüberstellung, WFA, cover letter, or annex), whose filenames are opaque and per-record and so cannot be reached through document_number. Every companion filename RIS publishes is accepted, whichever shape it carries. The URL’s own extension is only checked against the rendition extensions RIS uses and is then discarded — format selects which rendition is returned, for a companion exactly as for a main document. A filename that is neither this document’s own rendition nor one of its companions is rejected; companion filenames cannot be composed by hand, so copy one verbatim.',
       ),
     format: z
       .enum(['markdown', 'html', 'xml', 'urls_only'])
@@ -2537,9 +2537,9 @@ export const risGetDocument = tool('ris_get_document', {
     {
       reason: 'invalid_addressing',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Neither or both addressing modes were provided, document_number was given without application, or the document_number/application pairing is not a valid RIS document — thrown locally before any fetch.',
+      when: 'Neither or both addressing modes were provided, a bare document_number does not identify one application, or the address is malformed. Checked locally before any fetch.',
       recovery:
-        'Provide exactly one addressing mode: document_number plus application (both from one search result), or a document_url — the record’s document_url or eli, or an entry of its content_urls.',
+        'Copy document_number and application (court for case law) from one result, or pass its document_url, eli, or one of its content_urls as document_url instead.',
     },
     {
       reason: 'unsupported_url',
@@ -2612,7 +2612,7 @@ export const risGetDocument = tool('ris_get_document', {
     if (documentUrl !== undefined) {
       if (documentNumber !== undefined || application !== undefined) {
         throw failAddressing(
-          'Provide document_url OR document_number + application, not both addressing modes.',
+          'Provide document_url or document_number (with optional application), not both addressing modes.',
         );
       }
       // A record's document_url or eli names one document by its application and number, read
@@ -2629,12 +2629,18 @@ export const risGetDocument = tool('ris_get_document', {
       resolvedDocumentNumber = parsed.documentNumber;
       resolvedContentName = 'contentName' in parsed ? parsed.contentName : undefined;
     } else {
-      if (documentNumber === undefined || application === undefined) {
+      if (documentNumber === undefined) {
         throw failAddressing(
-          'Provide document_number together with application, or a document_url instead.',
+          'Provide document_number together with application if known, or a document_url instead.',
         );
       }
-      resolvedApplication = application;
+      const code = application ?? inferDocumentApplication(documentNumber);
+      if (code === undefined) {
+        throw failAddressing(
+          'Cannot infer one application from document_number. Check the case-sensitive technical ID and supply application.',
+        );
+      }
+      resolvedApplication = code;
       resolvedDocumentNumber = documentNumber;
     }
 

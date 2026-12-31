@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { readDocumentLink } from '@/services/ris/document-link.js';
+import { inferDocumentApplication, readDocumentLink } from '@/services/ris/document-link.js';
 import { RIS_STATES } from '@/services/ris/reference/states.js';
 
 const ORIGIN_ERROR =
@@ -27,6 +27,141 @@ const DOKUMENTNUMMER_INVALID_ERROR =
 
 const WEB_VIEW = 'https://ogd.ris.bka.gv.at/Dokument.wxe';
 const OGD_ELI = 'https://ogd.ris.bka.gv.at/eli';
+
+describe('inferDocumentApplication', () => {
+  // Technisch.Applikation and ID from active RIS search and History records.
+  it.each([
+    ['AsylGH', 'ASYLGHR_20080708_S9_319_795_12008_01'],
+    ['AsylGH', 'ASYLGHT_20110513_D4_303_642_1_2008_00'],
+    ['Avn', 'AVN_20251217_AVN_2025_47'],
+    ['Avsv', 'AVSV_2026_0092'],
+    ['Begut', 'BEGUT_EE9B330F_A540_4309_B671_D7662A709A74'],
+    ['BgblAlt', 'bgl1934_0404_00918'],
+    ['BgblAlt', 'glo1940_0049_00357'],
+    ['BgblAlt', 'rgb1913_0128_00372'],
+    ['BgblAlt', 'sgb1919_0467_01120'],
+    ['BgblAuth', 'BGBLA_2026_III_196'],
+    ['BgblPdf', '2003_118_1'],
+    ['Bks', 'BKSR_20011010_611901_005_BKS_2001_01'],
+    ['Bks', 'BKST_20131111_611808_0010_BKS_2013_00'],
+    ['BrKons', 'NOR12031618'],
+    ['Bvb', 'BVB_NI_BL_20261229_9'],
+    ['Bvwg', 'BVWGR_20180103_W144_2163719_1_01'],
+    ['Bvwg', 'BVWGT_20260916_W105_2313592_1_00'],
+    ['Dok', 'BEKRS_19990315_100_9_BK_98_01'],
+    ['Dok', 'BEKTE_20130516_33_13_BK_13_00'],
+    ['Dok', 'DKR_BFG_20190529_DG_001_2018_01'],
+    ['Dok', 'DKT_BDB_20261016_2026_0_556_151_00'],
+    ['Dok', 'DOKRS_19990122_84_6_DOK_98_01'],
+    ['Dok', 'DOKTE_20131129_64_8_DOK_13_00'],
+    ['Dsk', 'DSBR_20241007_2024_0_671_673_01'],
+    ['Dsk', 'DSBT_20261016_2026_0_133_602_00'],
+    ['Dsk', 'DSKRS_19961219_120515_9_DSK_96_01'],
+    ['Dsk', 'DSKTE_19941123_120478_8_DSK_94_00'],
+    ['Dsk', 'PDKT_20261007_2026_0_518_969__00'],
+    ['Erlaesse', 'ERL_BKA_20261222_2026_1_072_052'],
+    ['Erv', 'ERV_2011_1_107'],
+    ['Gbk', 'GBK_I_20251204_B_GBK_I_346_25'],
+    ['Gr', 'GEMRE_KA_20523_851_6__D_15037_2026'],
+    ['GrA', 'GEMREA_TI_70618_20261230_11'],
+    ['Justiz', 'JJR_20070503_OGH0002_0010OB00080_07G0000_001'],
+    ['Justiz', 'JJT_20260922_OLG0639_0060RS00034_26F0000_001'],
+    ['KmGer', 'KMGER_LVWGTI_20260807_LVwG_102_123_2026'],
+    ['Lgbl', 'LGBL_VO_19921112_42'],
+    ['LgblAuth', 'LGBLA_ST_20261230_126'],
+    ['LgblNO', 'LRNI_2009164'],
+    ['LrKons', 'LBG40016053'],
+    ['LrKons', 'LKT40020787'],
+    ['LrKons', 'LNO40077028'],
+    ['LrKons', 'LOO40026804'],
+    ['LrKons', 'LSB40029573'],
+    ['LrKons', 'LST40036769'],
+    ['LrKons', 'LTI40031200'],
+    ['LrKons', 'LVB40041357'],
+    ['LrKons', 'LWI40008737'],
+    ['Lvwg', 'LVWGR_VO_20261126_LVwG_382_4_2026_R10_02'],
+    ['Lvwg', 'LVWGT_VO_20261209_LVwG_488_36_2026_R22_00'],
+    ['Mrp', 'MRP_20261229_76a'],
+    ['Normenliste', 'NL00015286'],
+    ['PruefGewO', 'PRUEF_20261119_2026_0_794_659'],
+    ['Pvak', 'A24_PVAK_99_01'],
+    ['Pvak', 'G2_PVAK_99_01'],
+    ['Pvak', 'PVABR_20260625_A6_PVAB_26_03'],
+    ['Pvak', 'PVABT_20260625_A6_PVAB_26_00'],
+    ['Pvak', 'PVAKRS_19990920_A19_PVAK_99_03'],
+    ['Pvak', 'PVAKTE_20131210_A42_PVAK_12_00'],
+    ['RegV', 'REGV_184B507E_4264_41C7_9C97_6A86E40B7643'],
+    ['Spg', 'SPG_BU_RSG_G_20261116_10_2026'],
+    ['Ubas', 'UBASR_19980121_201_559_0_II_4_98_01'],
+    ['Ubas', 'UBAST_20030224_229_047_0_VIII_22_02_00'],
+    ['Umse', 'UMSER_20120430_US_2B_2007_19_16_01'],
+    ['Umse', 'UMSET_20120430_US_2B_2007_19_17_00'],
+    ['Upts', 'UPTS_20261103_2026_0_647_799_UPTS_MFG'],
+    ['Uvs', 'JUR_VO_19910109_000003_50_01_91_01'],
+    ['Uvs', 'JUT_KA_20110824_2482_14_2010_00'],
+    ['Vbl', 'VBL_TI_LR_20261230_119'],
+    ['Verg', 'VERGR_19940516_F_1_94_7_01'],
+    ['Verg', 'VERGT_20131121_537973_13_00'],
+    ['Vfgh', 'JFR_20261201_26E00228_01'],
+    ['Vfgh', 'JFT_20261215_26G00013_00'],
+    ['Vwgh', 'JWR_2026070002_20261112J03'],
+    ['Vwgh', 'JWT_2026070002_20261112J00'],
+    ['Pvak', 'A19_PVAK_99_03_01'],
+    ['Begut', 'BEGUT_COO_2026_100_2_364137'],
+    // Also a deleted KmGer record. The live decision belongs to Lvwg.
+    ['Lvwg', 'LVWGT_TI_20251009_LVwG_2025_47_1725_8_00'],
+    ['BgblPdf', '1945_1_0'],
+    ['BgblPdf', '1999_1_3'],
+    ['BgblPdf', '2000_1_2'],
+  ])('identifies %s from %s', (application, id) => {
+    expect(inferDocumentApplication(id)).toBe(application);
+  });
+
+  it.each([
+    '',
+    '.',
+    '..',
+    'NOR',
+    'NORbogus',
+    'nor40248354',
+    'LNO',
+    'LXX1',
+    'NL1x',
+    'RS0022961',
+    'ECLI:AT:OGH:2026:TEST',
+    'JJR_',
+    'JJT',
+    'JJT_text',
+    'jjT_1',
+    'JJR_1/2',
+    'JJR_1%2F',
+    'GEMREAX_1',
+    'X_JJT_1',
+    'constructor_1',
+    'COO_2026_100_2_364137',
+    'Materialien_0001_9D11747B_A91B_4FCA_BFD4_3F08E37B1D15',
+    'A24',
+    'G2',
+    'A24_PVAK_99',
+    'G2_PVAK_99_01_x',
+    '1944_1_0',
+    '2004_1_0',
+    '2003',
+    '2003_1_4',
+    '1999__1',
+    'rgb1848_0001_0001',
+    'RGB1848_0001_00001',
+    'rgb1848_0001_00001/',
+  ])('leaves %j unresolved', (id) => {
+    expect(inferDocumentApplication(id)).toBeUndefined();
+  });
+
+  it('keeps non-consolidated numbers out of ELI endings', () => {
+    expect(readDocumentLink(`${OGD_ELI}/bgbl/1974/60/P75/JJT_1`)).toEqual({
+      error: ELI_LAYOUT_ERROR,
+    });
+  });
+});
 
 describe('readDocumentLink — the links #110 and #111 name', () => {
   it.each([

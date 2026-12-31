@@ -214,6 +214,34 @@ beforeEach(() => {
 });
 
 describe('risGetDocument — addressing guards (no fetch)', () => {
+  it('honors a folded explicit application even when the number suggests another', async () => {
+    const result = await runToolContract(risGetDocument, {
+      application: 'justiz' as never,
+      document_number: 'NOR40248354',
+      format: 'urls_only',
+    });
+    expect(result.structuredContent).toMatchObject({
+      application: 'Justiz',
+      document_number: 'NOR40248354',
+      content_urls: {
+        html: 'https://ogd.ris.bka.gv.at/Dokumente/Justiz/NOR40248354/NOR40248354.html',
+      },
+    });
+    expect(contentText(result)).toContain('/Justiz/NOR40248354/');
+    expect(fetchDocumentContent).not.toHaveBeenCalled();
+    expect(fetchDocumentBytes).not.toHaveBeenCalled();
+  });
+
+  it('rejects a number beside a URL even without application', async () => {
+    const error = await contractError(risGetDocument, {
+      document_number: 'NOR40248354',
+      document_url: 'https://ris.bka.gv.at/eli/bgbl/i/1999/165/A2P4/NOR40212006',
+    });
+    expect(error.data?.reason).toBe('invalid_addressing');
+    expect(error.message).toContain('not both addressing modes');
+    expect(fetchDocumentContent).not.toHaveBeenCalled();
+  });
+
   it('rejects when neither addressing mode is provided', async () => {
     const ctx = createMockContext({ errors: risGetDocument.errors });
     const input = risGetDocument.input.parse({});
@@ -237,12 +265,69 @@ describe('risGetDocument — addressing guards (no fetch)', () => {
     expect(fetchDocumentContent).not.toHaveBeenCalled();
   });
 
-  it('rejects document_number without application', async () => {
-    const ctx = createMockContext({ errors: risGetDocument.errors });
-    const input = risGetDocument.input.parse({ document_number: 'NOR40262691' });
-    const err = await captureError(risGetDocument.handler(input, ctx));
-    expect(err.data).toMatchObject({ reason: 'invalid_addressing' });
-    expect(fetchDocumentContent).not.toHaveBeenCalled();
+  it.each([
+    ['BrKons', 'NOR40262691'],
+    ['LrKons', 'LWI40008737'],
+    ['Normenliste', 'NL00015286'],
+    ['BgblPdf', '2003_118_1'],
+    ['BgblAlt', 'rgb1848_0001_00001'],
+    ['Pvak', 'A19_PVAK_99_03_01'],
+    ['Dsk', 'PDKT_20261007_2026_0_518_969__00'],
+    ['Begut', 'BEGUT_COO_2026_100_2_364137'],
+    ['KmGer', 'KMGER_LVWGTI_20260807_LVwG_102_123_2026'],
+    ['Lvwg', 'LVWGT_TI_20251009_LVwG_2025_47_1725_8_00'],
+  ] as const)(
+    'returns the same urls_only result for %s and bare %s',
+    async (application, document_number) => {
+      const input = { document_number, format: 'urls_only' } as const;
+      const bare = await runToolContract(risGetDocument, input);
+      const pair = await runToolContract(risGetDocument, { ...input, application });
+      expect(bare.structuredContent).toMatchObject({ application, document_number });
+      expect(bare.structuredContent).toEqual(pair.structuredContent);
+      expect(bare.content).toEqual(pair.content);
+      const text = readCommonMark(contentText(bare));
+      expect(text).toContain(application);
+      expect(text).toContain(document_number);
+      expect(fetchDocumentContent).not.toHaveBeenCalled();
+      expect(fetchDocumentBytes).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['NORbogus', 'JJR_', '..', 'RS0022961', 'JJT_1/2', 'rgb1848_0001_00001/'])(
+    'asks for the application locally for %s',
+    async (document_number) => {
+      const result = await runToolContract(risGetDocument, { document_number });
+      expect(result.isError).toBe(true);
+      const hint = expect.stringContaining('application');
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'invalid_addressing', recovery: { hint } },
+        },
+      });
+      expect(contentText(result)).toContain('invalid_addressing');
+      expect(contentText(result)).toContain('application');
+      expect(buildDocumentContentUrl).not.toHaveBeenCalled();
+      expect(fetchDocumentBytes).not.toHaveBeenCalled();
+      expect(fetchDocumentContent).not.toHaveBeenCalled();
+    },
+  );
+
+  it('routes a bare decision to the ordinary rendition fetch and propagates a miss', async () => {
+    const document_number = 'JJT_20140709_OGH0002_0020OB00067_14P0000_000';
+    serveRendition('<p>Entscheidung</p>');
+    const result = await runToolContract(risGetDocument, { document_number });
+    expect(result.structuredContent).toMatchObject({
+      application: 'Justiz',
+      document_number,
+      text: 'Entscheidung',
+    });
+    expect(contentText(result)).toContain('Entscheidung');
+    expect(fetchDocumentContent).toHaveBeenCalledOnce();
+    fetchDocumentContent.mockRejectedValueOnce(notFound('Missing document'));
+    const missing = await contractError(risGetDocument, { document_number: 'NOR99999999' });
+    expect(missing.data?.reason).toBe('document_not_found');
+    expect(fetchDocumentContent).toHaveBeenCalledTimes(2);
   });
 
   it('rejects application without document_number', async () => {
@@ -903,7 +988,7 @@ describe('risGetDocument — format handling', () => {
     expect(fetchDocumentContent).toHaveBeenCalledOnce();
   });
 
-  it('reads blank optional addressing/format fields as omitted over runToolContract while keeping whitespace and missing pairs rejected (#138)', async () => {
+  it('reads blank optional addressing/format fields as omitted while keeping whitespace rejected (#138)', async () => {
     const url = 'https://www.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40262691/NOR40262691.html';
     fetchDocumentContent.mockResolvedValue({ text: '<p>Body</p>', byteSize: 11, url });
 
@@ -931,11 +1016,18 @@ describe('risGetDocument — format handling', () => {
     expect(urlWithAllBlank.structuredContent).toEqual(urlWithBlankApp.structuredContent);
     expect(contentText(urlWithAllBlank)).toBe(contentText(urlWithBlankApp));
 
-    // { application: "", document_number } strips application to undefined and fails with invalid_addressing (not -32602).
+    const inferred = await runToolContract(risGetDocument, {
+      application: '' as never,
+      document_number: 'NOR40262691',
+      document_url: '',
+    });
+    expect(inferred.structuredContent).toEqual(urlWithBlankApp.structuredContent);
+    expect(inferred.content).toEqual(urlWithBlankApp.content);
+
     fetchDocumentContent.mockClear();
     const missingApp = await contractError(risGetDocument, {
       application: '' as never,
-      document_number: 'NOR40262691',
+      document_number: 'UNKNOWN_1',
     });
     expect(missingApp.code).toBe(JsonRpcErrorCode.ValidationError);
     expect(missingApp.data).toMatchObject({ reason: 'invalid_addressing' });

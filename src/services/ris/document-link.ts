@@ -7,8 +7,7 @@
  * Grounded in 6,104 links on 4,757 records across all 39 applications (2026-11-09): BrKons,
  * LrKons, BgblAuth, and LgblAuth carry an ELI in both fields, and the other 35 a `Dokument.wxe`
  * `document_url`; every link read back to its record's own application and document number.
- * Also the document-number shape the content-URL builder checks, so a number read from a link
- * and one a caller passes meet the same test.
+ * Bare numbers use the same path check as the content-URL builder before local inference.
  * @module services/ris/document-link
  */
 
@@ -82,6 +81,91 @@ const LINK_ORIGINS = new Set(
 const FEDERAL_CONSOLIDATED_NUMBER = /^NOR\d+$/;
 const STATE_CONSOLIDATED_NUMBER = /^L(?:BG|KT|NO|OO|SB|ST|TI|VB|WI)\d+$/;
 
+function consolidatedApplication(id: string): 'BrKons' | 'LrKons' | undefined {
+  if (FEDERAL_CONSOLIDATED_NUMBER.test(id)) return 'BrKons';
+  if (STATE_CONSOLIDATED_NUMBER.test(id)) return 'LrKons';
+  return undefined;
+}
+
+/**
+ * Tokens before the first underscore in active RIS records. History also lists removals
+ * under former applications, e.g. LVWGT_ under KmGer, whose own rules use KMGER_.
+ */
+const APPLICATION_BY_TOKEN = new Map<string, RisApplicationCode>([
+  ['BGBLA', 'BgblAuth'],
+  ['BEGUT', 'Begut'],
+  ['REGV', 'RegV'],
+  ['ERV', 'Erv'],
+  ['LGBLA', 'LgblAuth'],
+  ['LGBL', 'Lgbl'],
+  ['LRNI', 'LgblNO'],
+  ['VBL', 'Vbl'],
+  ['BVB', 'Bvb'],
+  ['GEMRE', 'Gr'],
+  ['GEMREA', 'GrA'],
+  ['JFR', 'Vfgh'],
+  ['JFT', 'Vfgh'],
+  ['JWR', 'Vwgh'],
+  ['JWT', 'Vwgh'],
+  ['JJR', 'Justiz'],
+  ['JJT', 'Justiz'],
+  ['BVWGT', 'Bvwg'],
+  ['BVWGR', 'Bvwg'],
+  ['LVWGT', 'Lvwg'],
+  ['LVWGR', 'Lvwg'],
+  ['DSBT', 'Dsk'],
+  ['DSBR', 'Dsk'],
+  ['DSKTE', 'Dsk'],
+  ['DSKRS', 'Dsk'],
+  ['PDKT', 'Dsk'],
+  ['DKR', 'Dok'],
+  ['DKT', 'Dok'],
+  ['DOKTE', 'Dok'],
+  ['DOKRS', 'Dok'],
+  ['BEKTE', 'Dok'],
+  ['BEKRS', 'Dok'],
+  ['PVABT', 'Pvak'],
+  ['PVABR', 'Pvak'],
+  ['PVAKRS', 'Pvak'],
+  ['PVAKTE', 'Pvak'],
+  ['GBK', 'Gbk'],
+  ['JUT', 'Uvs'],
+  ['JUR', 'Uvs'],
+  ['ASYLGHT', 'AsylGH'],
+  ['ASYLGHR', 'AsylGH'],
+  ['UBAST', 'Ubas'],
+  ['UBASR', 'Ubas'],
+  ['UMSET', 'Umse'],
+  ['UMSER', 'Umse'],
+  ['BKST', 'Bks'],
+  ['BKSR', 'Bks'],
+  ['VERGT', 'Verg'],
+  ['VERGR', 'Verg'],
+  ['PRUEF', 'PruefGewO'],
+  ['AVSV', 'Avsv'],
+  ['SPG', 'Spg'],
+  ['AVN', 'Avn'],
+  ['KMGER', 'KmGer'],
+  ['UPTS', 'Upts'],
+  ['MRP', 'Mrp'],
+  ['ERL', 'Erlaesse'],
+]);
+
+/** Infer a bare, case-sensitive number's application without checking whether the record exists. */
+export function inferDocumentApplication(id: string): RisApplicationCode | undefined {
+  if (!isDocumentNumber(id)) return undefined;
+  const separator = id.indexOf('_');
+  if (separator === -1) return /^NL\d+$/.test(id) ? 'Normenliste' : consolidatedApplication(id);
+
+  if (/^(?:19(?:4[5-9]|[5-9]\d)|200[0-3])_\d+_[0-3]$/.test(id)) return 'BgblPdf';
+  if (/^(?:rgb|sgb|bgl|glo)\d{4}_\d{4}_\d{5}$/.test(id)) return 'BgblAlt';
+  if (/^[AG]\d+_PVAK_\d{2}_\d{2}(?:_\d{2})?$/.test(id)) return 'Pvak';
+
+  // Suffixes range from UUIDs to court references with mixed case and repeated underscores.
+  if (!/\d/.test(id.slice(separator + 1))) return undefined;
+  return APPLICATION_BY_TOKEN.get(id.slice(0, separator));
+}
+
 /** An authentic gazette's ELI after `/eli/`: series, part or state, year, number, date. */
 const FEDERAL_GAZETTE_ELI = /^bgbl\/(i{1,3})\/(\d{4})\/(\d+)\/\d{8}$/i;
 const STATE_GAZETTE_ELI = /^lgbl\/([a-z]{2})\/(\d{4})\/(\d+)\/(\d{8})$/i;
@@ -133,11 +217,9 @@ export function readDocumentLink(url: string): DocumentLink | { error: string } 
 /** Read the path after `/eli/`, trying the layouts in order. */
 function readEli(path: string): DocumentLink | { error: string } {
   const last = path.slice(path.lastIndexOf('/') + 1);
-  if (FEDERAL_CONSOLIDATED_NUMBER.test(last)) {
-    return { kind: 'consolidated', application: 'BrKons', documentNumber: last };
-  }
-  if (STATE_CONSOLIDATED_NUMBER.test(last)) {
-    return { kind: 'consolidated', application: 'LrKons', documentNumber: last };
+  const application = consolidatedApplication(last);
+  if (application !== undefined) {
+    return { kind: 'consolidated', application, documentNumber: last };
   }
 
   const [, roman, federalYear, federalNumber] = FEDERAL_GAZETTE_ELI.exec(path) ?? [];
