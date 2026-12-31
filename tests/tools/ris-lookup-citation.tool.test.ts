@@ -20053,6 +20053,57 @@ describe('risLookupCitation — title and abbreviation (#198, #199)', () => {
   const lookupPair = (citation: string, hints: Record<string, string> = {}) =>
     runToolContract(risLookupCitation, { citation, in_force_as_of, ...hints });
 
+  it('retries a spaced f after a confirmed title pair has no suffixed provision', async () => {
+    const law = page('search-brkons-vwgvg-section-28.json');
+    const heading = pageRefiled('search-brkons-vwgvg-section-28.json', { sectionLabel: '§ 0' });
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(heading)
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(law);
+    const res = await lookupPair(`§ 28 f ${procedure}`);
+    expect(res.structuredContent).toMatchObject({
+      found: true,
+      record: { law_id: '20008255', document_number: 'NOR40196850' },
+      resolution_note: expect.stringContaining('and following'),
+    });
+    expect(searchLegislation.mock.calls.map(([q]) => q.sectionFrom)).toEqual([
+      '28f',
+      '0',
+      '28f',
+      '28',
+    ]);
+    expect(searchLegislation.mock.calls[3]?.[0]).toEqual({
+      application: 'BrKons',
+      lawId: '20008255',
+      sectionFrom: '28',
+      sectionTo: '28',
+      sectionType: 'Paragraph',
+      inForceAsOf: in_force_as_of,
+      pageSize: 100,
+    });
+    expectSameOnBothSurfaces(res);
+  });
+
+  it.each(['partial', 'neighbor', 'exact'])(
+    'keeps a spaced f on a %s title pair page',
+    async (kind) => {
+      const heading = pageRefiled('search-brkons-vwgvg-section-28.json', { sectionLabel: '§ 0' });
+      const hit = pageRefiled('search-brkons-vwgvg-section-28.json', {
+        sectionLabel: kind === 'neighbor' ? '§ 28g' : '§ 28f',
+      });
+      searchLegislation
+        .mockResolvedValueOnce(zeroHits())
+        .mockResolvedValueOnce(heading)
+        .mockResolvedValueOnce(kind === 'partial' ? { ...zeroHits(), total: 101 } : hit);
+      const res = await lookupPair(`§ 28 f ${procedure}`);
+      expect(res.structuredContent).toMatchObject({ found: kind === 'exact' });
+      expect(searchLegislation).toHaveBeenCalledTimes(3);
+      expect(contentText(res)).not.toContain('and following');
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
   it('keeps a literal provision hit and leaves prose unclassified', async () => {
     searchLegislation.mockResolvedValue(page('search-brkons-vwgvg-section-28.json'));
     const res = await lookupPair(`§ 28 Abs. 1 ${procedure}`);

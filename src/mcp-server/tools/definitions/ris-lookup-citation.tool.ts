@@ -3481,6 +3481,10 @@ function provisionByPublication(
   return match ?? conflict ?? 'No exact match to the original publication was confirmed.';
 }
 
+function spacedFNote(section: string): string {
+  return ` No match for § ${section}, so the spaced f was read as “and following”.`;
+}
+
 /**
  * RIS indexes some long titles only on § 0. Keep the pair intact there, then use the
  * confirmed law ID for the provision. Neither the abbreviation nor the publication alone
@@ -3571,7 +3575,16 @@ async function resolveLawPair(
     if (!completePage(page)) return partial(page);
     let provision = target;
     let interpretation = '';
-    if (page.total === 0 && target.article && target.sectionType === 'Paragraph') {
+    if (page.total === 0 && target.spacedF && target.section) {
+      const section = target.section.slice(0, -1);
+      provision = { ...target, section };
+      query = { ...query, sectionFrom: section, sectionTo: section };
+      step = `The fallback search for § ${section} by law_id "${lawId}"`;
+      page = await search(query);
+      if (!page) return { guidance: rejectedFilter('law_id') };
+      if (!completePage(page)) return partial(page);
+      interpretation = spacedFNote(target.section);
+    } else if (page.total === 0 && target.article && target.sectionType === 'Paragraph') {
       const { article, ...rest } = target;
       provision = { ...rest, section: article, sectionType: 'Artikel' };
       query = { ...query, sectionFrom: article, sectionTo: article, sectionType: 'Artikel' };
@@ -5804,7 +5817,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             guidance: `${outcome.result.guidance}${failurePhrase('The second reading of f as “and following”', err)}`,
           };
         }
-        const note = ` No match for § ${normTarget.section}, so the spaced f was read as “and following”.`;
+        const note = spacedFNote(normTarget.section);
         return retry.result.found
           ? { ...retry.result, resolution_note: `${retry.result.resolution_note}${note}` }
           : { ...retry.result, guidance: `${retry.result.guidance}${note}` };
