@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.16](changelog/0.6.x/0.6.16.md) — 2026-12-30
+
+Citation lookup finds provisions by full law title or original gazette. Recognized RIS document numbers work without an application code.
+
 ## [0.6.15](changelog/0.6.x/0.6.15.md) — 2026-12-29
 
 Fix ris_lookup_citation norm parsing for non-comma law switches, change clauses and dotted a.F./n.F. markers, generic act-kind gazettes, parenthesized Refugee Convention aliases, own-law Art. N, § M splits, and ordinal-led laws after joiners.
