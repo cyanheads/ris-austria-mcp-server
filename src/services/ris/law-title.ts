@@ -11,6 +11,7 @@
 import { dropClosingMarks } from './closing-marks.js';
 import { RIS_STATES } from './reference/states.js';
 import type { RisStateCode } from './request-builder.js';
+import { CANONICAL_ROMAN, ROMAN_ARTIKEL_NUMBER } from './sub-provisions.js';
 
 /** A shortened law name, spelled out. */
 export interface ShortLawName {
@@ -466,6 +467,65 @@ const ADJECTIVE_RECHT = /(?:ge|auf|senk|waag|wag|lot)rechtes$/i;
 const NOMINATIVE_HEAD_NOUN =
   /(?:gesetzbuch|gesetz|verordnung|ordnung|vertrag|statut|übereinkommen|uebereinkommen|abkommen|kundmachung|änderung|abänderung|durchführung|aufhebung|novelle|satzung|konvention|charta|beschluss|erlass|entschließung|vereinbarung|richtlinie),?$/i;
 
+/**
+ * A provision reference inside a parenthetical ("Art62 StrukturanpassungsG", "Art. 15a B-VG",
+ * "Art. II ...", "Paragraph 5 ...", "Anlage 1 ...", "Anlage A ...", "Abs. 1a ...", "Z 5b ...",
+ * "Nr. 5 ...", "Abschn. 2 ...", "Abschnitt III ...", "Buchst. a ...", "TP 1 ...", "sublit. aa ...",
+ * "lit. a ..."): an omnibus-act or provision citation, never a law abbreviation. Roman numerals
+ * and letters after `Art`/`Anl`/`Abschn` require a dot or space so real abbreviations such as
+ * `ArtV`, `AnlV`, `ZPO`, `NrG`, `AbsG`, `TPG`, and `ÖStP 2025` stay intact, and a preceding
+ * hyphen never opens a provision keyword.
+ */
+const PAREN_PROVISION = new RegExp(
+  String.raw`(?<![\p{L}\d-])(?:(?:[Aa][Rr][Tt](?:[Ii][Kk][Ee][Ll])?)(?:\.?\s*(?:\d|[Ee][Ii][Nn][Ss](?![\p{L}\d]))|(?:\.\s*|\s+)${ROMAN_ARTIKEL_NUMBER})|[Pp][Aa][Rr][Aa][Gg][Rr][Aa](?:[Pp][Hh]|[Ff])(?:[Ee][Nn]|[Ee]?[Ss])?\s+(?:\d|[Ee][Ii][Nn][Ss](?![\p{L}\d]))|(?:[Aa][Nn][Ll][Aa][Gg][Ee]\s+|[Aa][Nn][Ll]\.?\s*)\d|(?:[Aa][Nn][Ll][Aa][Gg][Ee]\s+|[Aa][Nn][Ll](?:\.\s*|\s+))(?:${CANONICAL_ROMAN}(?![\p{L}\d])|[A-Z](?![\p{L}\d]))|[Aa][Bb][Ss][Cc][Hh][Nn](?:[Ii][Tt][Tt][Ee]?)?(?:\.\s*|\s+)(?:\d{1,3}[a-z]{0,2}|${CANONICAL_ROMAN}|[A-Za-z])(?![\p{L}\d])|(?:[Aa][Bb][Ss](?:[Aa][Tt][Zz](?:[Ee][Ss])?|(?:[äÄ]|[Aa][Ee])[Tt][Zz][Ee][Nn]?)?\.?|[Zz](?:[Ii](?:[Ff]{1,2}(?:[Ee][Rr][Nn]?)?)?)?\.?|[Nn][Rr]\.?|[Nn][Uu][Mm][Mm][Ee][Rr][Nn]?|TP\.?|[Tt][Aa][Rr][Ii][Ff][Pp][Oo][Ss][Tt](?:[Ee][Nn])?)\s*\d{1,3}[a-z]{0,2}(?![\p{L}\d])|(?:(?:[Ss][Uu][Bb]-?)?[Ll][Ii][Tt](?:[Ee][Rr][Aa])?|[Bb][Uu][Cc][Hh][Ss][Tt](?:[Aa][Bb][Ee][Nn]?)?)(?:\.\s*|\s+)[a-z]{1,2}(?![\p{L}\d]))`,
+  'u',
+);
+
+const PROTOCOL_QUALIFIER = /\([^()]*protokoll[^()]*\)/i;
+/** Suffixes after `<abbr>-` that name a distinct ordinance or amendment, never a qualifier like `-B`. */
+const FURTHER_ACT_SUFFIX = /^(?:v|vo|dv|nov\.?)(?:-|$)/i;
+
+/** Strip a trailing appended abbreviation when it matches the law's filed abbreviation (with or without its year). */
+function withoutFiledAbbreviation(title: string, abbreviation: string): string {
+  const [, head, tail] = APPENDED.exec(title) ?? [];
+  if (head === undefined || tail === undefined) return title;
+  const normalizedTail = comparableLawName(tail);
+  const normalizedAbbr = comparableLawName(abbreviation);
+  return normalizedTail === normalizedAbbr ||
+    normalizedTail === splitTrailingYear(normalizedAbbr)?.base
+    ? head
+    : title;
+}
+
+/** Normalize a law's title or abbreviation for paired comparison, stripping an appended filed abbreviation and state markers. */
+function readLawIdentity(
+  raw: string,
+  state: RisStateCode | undefined,
+  filedAbbreviation?: string,
+): { base: string; year?: string } {
+  let text = tidy(raw);
+  if (filedAbbreviation !== undefined) {
+    text = withoutFiledAbbreviation(text, filedAbbreviation);
+  }
+  text = withoutState(text, state);
+  const { base, year } = splitTrailingYear(text) ?? { base: text };
+  const stripped = withoutState(base, state);
+  return {
+    base: comparableLawName(stripped || base),
+    ...(year !== undefined && { year }),
+  };
+}
+
+/** True when a short title carries `year` as its trailing year or as a standalone year word when it has no trailing year. */
+function shortTitleCarriesYear(
+  shortTitle: string | undefined,
+  filedShortYear: string | undefined,
+  year: string,
+): boolean {
+  if (filedShortYear !== undefined) return filedShortYear === year;
+  return shortTitle !== undefined && tidy(shortTitle).split(/\s+/).includes(year);
+}
+
 /** Two names that must identify the same law, including any year and state qualifier. */
 export interface LawPair {
   readonly abbreviation: string;
@@ -476,6 +536,7 @@ export interface LawPair {
  * Read only the final parenthesis. A protocol qualifier can be part of the title itself.
  * A title usually has a legal head noun. Where it doesn't ("Fleischuntersuchungsgebühren"),
  * require a noun heading and a distinctive mixed-case or hyphenated abbreviation ("WrFlUGV").
+ * Provision-bearing parentheticals ("Art62 StrukturanpassungsG", "Anlage 1 ...") are excluded.
  */
 export function readLawPair(name: string): LawPair | undefined {
   if (!name.endsWith(')')) return;
@@ -485,6 +546,7 @@ export function readLawPair(name: string): LawPair | undefined {
   if (
     !/^(?:\d+\.\s*)?\p{L}[\p{L}\d.\s–—-]*$/u.test(abbreviation) ||
     /^(?:eu|eg|ewg|egks|euratom)$/i.test(abbreviation) ||
+    PAREN_PROVISION.test(abbreviation) ||
     !(/^[\p{Ll}\d.-]+$/u.test(abbreviation) || /\p{Lu}[\p{Ll}\d.-]*\p{Lu}/u.test(abbreviation))
   )
     return;
@@ -512,38 +574,151 @@ export function readLawPair(name: string): LawPair | undefined {
 
 /**
  * Compare whole names. RIS can append the filed abbreviation to the Kurztitel in state law,
- * and puts the Stammfassung and a translation label beside the title on § 0. Neither a substring
- * of a protocol's title nor a reference in its publication history identifies the convention.
+ * invert or omit state markers under a known Bundesland, file the year on only one of
+ * `Kurztitel` or `Abkuerzung`, and put the Stammfassung and a translation label beside the title
+ * on § 0. Neither a substring of a protocol's title nor a reference in its publication history
+ * identifies the convention.
  */
 export function matchesLawPair(
   pair: LawPair,
   law: LawFields & { readonly title?: string },
+  state?: RisStateCode,
 ): boolean {
   if (!law.abbreviation) return false;
-  const abbreviated = comparableLawName(law.abbreviation);
-  const inner = comparableLawName(pair.abbreviation);
-  if (inner !== abbreviated && inner !== splitTrailingYear(abbreviated)?.base) return false;
-  const cited = comparableLawName(pair.title);
-  const short = comparableLawName(law.shortTitle ?? '');
+  const citedTitle = readLawIdentity(pair.title, state, law.abbreviation);
+  const citedAbbr = readLawIdentity(pair.abbreviation, state);
+  const filedAbbr = readLawIdentity(law.abbreviation, state);
+  const filedShort = readLawIdentity(law.shortTitle ?? '', state, law.abbreviation);
+  if (!citedTitle.base || !citedAbbr.base || !filedAbbr.base) return false;
   if (
-    short === cited ||
-    splitTrailingYear(short)?.base === cited ||
-    short === `${cited}-${abbreviated}` ||
-    short === `${cited}, ${abbreviated}` ||
-    short === `${cited} (${abbreviated})`
+    citedTitle.year !== undefined &&
+    citedAbbr.year !== undefined &&
+    citedTitle.year !== citedAbbr.year
   )
-    return true;
+    return false;
+  if (citedAbbr.base !== filedAbbr.base) return false;
+  const abbrYearOk =
+    citedAbbr.year === undefined ||
+    citedAbbr.year === filedAbbr.year ||
+    (filedAbbr.year === undefined &&
+      shortTitleCarriesYear(law.shortTitle, filedShort.year, citedAbbr.year));
+  if (!abbrYearOk) return false;
+  if (filedShort.base !== '' && citedTitle.base === filedShort.base) {
+    const titleYearOk =
+      citedTitle.year === undefined ||
+      citedTitle.year === filedShort.year ||
+      (filedShort.year === undefined && filedAbbr.year === citedTitle.year);
+    if (titleYearOk) return true;
+  }
   if (!law.title) return false;
-  const title = law.title
+  const rawTitle = law.title
     .split(/^[ \t]*StF\.?[ \t]*:/im, 1)[0]
     ?.trim()
     .replace(/^\(Übersetzung\)/i, '');
-  if (!title) return false;
-  const full = comparableLawName(title);
+  if (!rawTitle) return false;
+  const full = comparableLawName(rawTitle);
+  const citedRaw = comparableLawName(pair.title);
+  const rawAbbr = comparableLawName(law.abbreviation);
+  const rawShort = comparableLawName(law.shortTitle ?? '');
+  const fullNoState =
+    state !== undefined ? comparableLawName(withoutState(tidy(rawTitle), state)) : full;
+  const citedNoState =
+    state !== undefined ? comparableLawName(withoutState(tidy(pair.title), state)) : citedRaw;
   return (
-    full === cited ||
-    full === `${cited} (${abbreviated})` ||
-    (short !== '' && full === `${cited} (${short}-${abbreviated})`)
+    full === citedRaw ||
+    (state !== undefined && fullNoState === citedNoState) ||
+    full === `${citedRaw} (${rawAbbr})` ||
+    (rawShort !== '' && full === `${citedRaw} (${rawShort}-${rawAbbr})`)
+  );
+}
+
+/**
+ * True when a hit's filed abbreviation (and years) do not contradict a cited pair's abbreviation.
+ * Used to guard shortened-title and umlaut retries after a paired § 0 miss and as the
+ * abbreviation check on non-exact literal provision fallback.
+ */
+export function pairAbbreviationCompatible(
+  pair: LawPair,
+  law: LawFields,
+  state?: RisStateCode,
+): boolean {
+  const abbrStanding = lawNameStanding(pair.abbreviation, law);
+  if (abbrStanding === 'other-act') return false;
+  const citedTitle = readLawIdentity(pair.title, state, law.abbreviation);
+  const citedAbbr = readLawIdentity(pair.abbreviation, state);
+  if (!citedAbbr.base) return false;
+  if (
+    citedTitle.year !== undefined &&
+    citedAbbr.year !== undefined &&
+    citedTitle.year !== citedAbbr.year
+  )
+    return false;
+  const filedShort = law.shortTitle
+    ? readLawIdentity(law.shortTitle, state, law.abbreviation)
+    : undefined;
+  const citedYear = citedAbbr.year ?? citedTitle.year;
+  if (citedYear !== undefined && filedShort?.year !== undefined && filedShort.year !== citedYear)
+    return false;
+  if (law.abbreviation) {
+    const filedAbbr = readLawIdentity(law.abbreviation, state);
+    if (!filedAbbr.base) return false;
+    if (citedYear !== undefined && filedAbbr.year !== undefined && filedAbbr.year !== citedYear)
+      return false;
+    if (
+      citedAbbr.year !== undefined &&
+      filedAbbr.year === undefined &&
+      !shortTitleCarriesYear(law.shortTitle, filedShort?.year, citedAbbr.year)
+    )
+      return false;
+    const exact =
+      citedAbbr.base === filedAbbr.base ||
+      (state === undefined && matchesFederalAbbreviation(citedAbbr.base, filedAbbr.base));
+    const qualified =
+      filedAbbr.base.startsWith(`${citedAbbr.base}-`) &&
+      !FURTHER_ACT_SUFFIX.test(filedAbbr.base.slice(citedAbbr.base.length + 1));
+    return exact || qualified;
+  }
+  return (
+    abbrStanding === 'whole' ||
+    (law.shortTitle !== undefined &&
+      abbreviatesTitle(tidy(law.shortTitle), tidy(pair.abbreviation)))
+  );
+}
+
+/**
+ * True when a non-exact literal provision hit agrees with both sides of a cited pair (such as
+ * "Staatsgrundgesetz (StGG)" against "Staatsgrundgesetz über die allgemeinen Rechte der
+ * Staatsbürger" / "StGG", or "Grundversorgungsgesetz (GVG)" against "GVG-B 2005"), rejecting
+ * conflicting abbreviations or titles, year mismatches, and unmatched protocol qualifiers.
+ */
+export function pairCompatible(
+  pair: LawPair,
+  law: LawFields & { readonly title?: string },
+  state?: RisStateCode,
+): boolean {
+  if (matchesLawPair(pair, law, state)) return true;
+  const titleStanding = lawNameStanding(pair.title, law);
+  if (titleStanding === 'other-act') return false;
+  if (!pairAbbreviationCompatible(pair, law, state)) return false;
+  if (!law.shortTitle) return false;
+  if (PROTOCOL_QUALIFIER.test(law.shortTitle) && !PROTOCOL_QUALIFIER.test(pair.title)) return false;
+  const citedTitle = readLawIdentity(pair.title, state, law.abbreviation);
+  const filedShort = readLawIdentity(law.shortTitle, state, law.abbreviation);
+  if (!citedTitle.base || !filedShort.base) return false;
+  if (citedTitle.year !== undefined) {
+    const filedAbbrYear =
+      law.abbreviation !== undefined ? readLawIdentity(law.abbreviation, state).year : undefined;
+    const yearMatches =
+      citedTitle.year === filedShort.year ||
+      (filedShort.year === undefined && filedAbbrYear === citedTitle.year) ||
+      shortTitleCarriesYear(law.shortTitle, filedShort.year, citedTitle.year);
+    if (!yearMatches) return false;
+  }
+  return (
+    filedShort.base === citedTitle.base ||
+    filedShort.base.startsWith(`${citedTitle.base} `) ||
+    filedShort.base.startsWith(`${citedTitle.base}-`) ||
+    titleStanding === 'whole'
   );
 }
 

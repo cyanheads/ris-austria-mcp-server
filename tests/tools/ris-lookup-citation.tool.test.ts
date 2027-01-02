@@ -21809,3 +21809,1881 @@ describe('risLookupCitation — verify fix round (Findings 1–8)', () => {
     });
   });
 });
+
+describe('risLookupCitation — dotted and comma law names in chains and lists (#205)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  /** Live RIS LrKons responses captured for #205 (`Stmk. BauG`, `Oö. BauO 1994`, `K-BO 1996`). */
+  const stmkBauGPage = () =>
+    parseSearchResponse({
+      OgdSearchResult: {
+        OgdDocumentResults: {
+          Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': '2' },
+          OgdDocumentReference: [
+            {
+              Data: {
+                Metadaten: {
+                  Technisch: { ID: 'LST40025386', Applikation: 'LrKons', Organ: 'LReg Steiermark' },
+                  Allgemein: {
+                    Veroeffentlicht: '2020-02-18',
+                    Geaendert: '2021-06-28',
+                    DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/lgbl/ST/1995/59/P26/LST40025386',
+                  },
+                  Landesrecht: {
+                    Kurztitel: 'Steiermärkisches Baugesetz',
+                    Bundesland: 'Steiermark',
+                    LrKons: {
+                      Kundmachungsorgan:
+                        'LGBl. Nr. 59/1995 zuletzt geändert durch LGBl. Nr. 11/2020 ',
+                      Typ: 'LG',
+                      Dokumenttyp: 'Paragraph',
+                      ArtikelParagraphAnlage: '§ 26',
+                      StammnormPublikationsorgan: 'LGBl. Nr.',
+                      StammnormBgblnummer: '59/1995',
+                      NovellenPublikationsorgan: 'LGBl. Nr.',
+                      NovellenBgblnummer: '11/2020',
+                      NovellenBeziehung: 'zuletzt geändert durch',
+                      Inkrafttretensdatum: '2020-02-04',
+                      Abkuerzung: 'Stmk. BauG',
+                      Gesetzesnummer: '20000070',
+                      GesamteRechtsvorschriftUrl:
+                        'https://ogd.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=LrStmk&Gesetzesnummer=20000070',
+                      Eli: 'https://www.ris.bka.gv.at/eli/lgbl/ST/1995/59/P26/LST40025386',
+                    },
+                  },
+                },
+              },
+            },
+            {
+              Data: {
+                Metadaten: {
+                  Technisch: { ID: 'LST40011036', Applikation: 'LrKons', Organ: 'LReg Steiermark' },
+                  Allgemein: {
+                    Veroeffentlicht: '2014-02-09',
+                    Geaendert: '2017-10-30',
+                    DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/lgbl/ST/1995/59/P26a/LST40011036',
+                  },
+                  Landesrecht: {
+                    Kurztitel: 'Steiermärkisches Baugesetz',
+                    Bundesland: 'Steiermark',
+                    LrKons: {
+                      Kundmachungsorgan:
+                        'LGBl. Nr. 59/1995 zuletzt geändert durch LGBl. Nr. 87/2013 ',
+                      Typ: 'LG',
+                      Dokumenttyp: 'Paragraph',
+                      ArtikelParagraphAnlage: '§ 26a',
+                      StammnormPublikationsorgan: 'LGBl. Nr.',
+                      StammnormBgblnummer: '59/1995',
+                      Inkrafttretensdatum: '2014-01-01',
+                      Abkuerzung: 'Stmk. BauG',
+                      Gesetzesnummer: '20000070',
+                      Eli: 'https://www.ris.bka.gv.at/eli/lgbl/ST/1995/59/P26a/LST40011036',
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+
+  const ooeBauOPage = () =>
+    parseSearchResponse({
+      OgdSearchResult: {
+        OgdDocumentResults: {
+          Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': '1' },
+          OgdDocumentReference: {
+            Data: {
+              Metadaten: {
+                Technisch: {
+                  ID: 'LOO40022395',
+                  Applikation: 'LrKons',
+                  Organ: 'LReg Oberösterreich',
+                },
+                Allgemein: {
+                  Veroeffentlicht: '2021-07-19',
+                  Geaendert: '2023-02-20',
+                  DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/lgbl/OB/1994/66/P31/LOO40022395',
+                },
+                Landesrecht: {
+                  Kurztitel: 'Oö. Bauordnung 1994',
+                  Bundesland: 'Oberösterreich',
+                  LrKons: {
+                    Kundmachungsorgan: 'LGBl.Nr. 66/1994 zuletzt geändert durch LGBl.Nr. 55/2021 ',
+                    Typ: 'LG',
+                    Dokumenttyp: 'Paragraph',
+                    ArtikelParagraphAnlage: '§ 31',
+                    StammnormPublikationsorgan: 'LGBl.Nr.',
+                    StammnormBgblnummer: '66/1994',
+                    Inkrafttretensdatum: '2021-09-01',
+                    Abkuerzung: 'Oö. BauO 1994',
+                    Gesetzesnummer: '10000411',
+                    Eli: 'https://ris.bka.gv.at/eli/lgbl/OB/1994/66/P31/LOO40022395',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+  const ktnBauOPage = () =>
+    parseSearchResponse({
+      OgdSearchResult: {
+        OgdDocumentResults: {
+          Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': '1' },
+          OgdDocumentReference: {
+            Data: {
+              Metadaten: {
+                Technisch: { ID: 'LKT40016951', Applikation: 'LrKons', Organ: 'LReg Kärnten' },
+                Allgemein: {
+                  Veroeffentlicht: '2022-11-17',
+                  Geaendert: '2022-11-17',
+                  DokumentUrl: 'https://ogd.ris.bka.gv.at/eli/lgbl/KA/1996/62/P23/LKT40016951',
+                },
+                Landesrecht: {
+                  Kurztitel: 'Kärntner Bauordnung 1996 - K-BO 1996',
+                  Bundesland: 'Kärnten',
+                  LrKons: {
+                    Kundmachungsorgan: 'LGBl.Nr. 62/1996 zuletzt geändert durch LGBl.Nr. 77/2022 ',
+                    Typ: 'LG',
+                    Dokumenttyp: 'Paragraph',
+                    ArtikelParagraphAnlage: '§ 23',
+                    StammnormPublikationsorgan: 'LGBl.Nr.',
+                    StammnormBgblnummer: '62/1996',
+                    Inkrafttretensdatum: '2022-09-01',
+                    Abkuerzung: 'K-BO 1996',
+                    Gesetzesnummer: '10000201',
+                    Eli: 'https://ris.bka.gv.at/eli/lgbl/KA/1996/62/P23/LKT40016951',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+  describe('pre-change characterization (#202, #188, #193, #197, #72, #76 controls)', () => {
+    it.each<[string, string, string, 'Paragraph' | 'Artikel', string | undefined]>([
+      ['§ 6 DSG. § 7 DSG', 'DSG', '6', 'Paragraph', 'The entry also cites § 7 DSG —'],
+      ['§ 6 DSG. FPG § 52', 'DSG', '6', 'Paragraph', 'The entry also cites FPG § 52 —'],
+      [
+        '§ 6 DSG, FPG § 52 Abs. 2',
+        'DSG',
+        '6',
+        'Paragraph',
+        'The entry also cites FPG § 52 Abs. 2 —',
+      ],
+      ['§ 5 B-VG, § 6 DSG', 'B-VG', '5', 'Paragraph', 'The entry also cites § 6 DSG —'],
+      [
+        'StPO §252, StPO §281 Abs1 Z4 B',
+        'StPO',
+        '252',
+        'Paragraph',
+        'The entry also cites StPO §281 Abs1 Z4 B —',
+      ],
+      ['StGB §146, StGB §148a', 'StGB', '146', 'Paragraph', 'The entry also cites StGB §148a —'],
+      [
+        'AsylG 2005 § 8 Abs. 1, FPG § 52 Abs. 2',
+        'AsylG 2005',
+        '8',
+        'Paragraph',
+        'The entry also cites FPG § 52 Abs. 2 —',
+      ],
+      [
+        'ABGB §863 GI, ABGB §914 IIIb',
+        'ABGB',
+        '863',
+        'Paragraph',
+        'The entry also cites ABGB §914 IIIb —',
+      ],
+      ['DSG § 6 i.d.g.F. und § 7', 'DSG', '6', 'Paragraph', 'The entry also cites DSG § 7 —'],
+      [
+        'ParteienG 2012 §1, §2. §4, §10, §11',
+        'ParteienG 2012',
+        '1',
+        'Paragraph',
+        'The entry also cites ParteienG 2012 §2, ParteienG 2012 §4, ParteienG 2012 §10 and ParteienG 2012 §11 —',
+      ],
+      [
+        'DSG § 6, B-VG, Art 9, Art 10',
+        'DSG',
+        '6',
+        'Paragraph',
+        'The entry also cites B-VG Art 9 and B-VG Art 10 —',
+      ],
+      ['DSG Art. 2, § 28 VwGVG', 'DSG', '2', 'Artikel', 'The entry also cites § 28 VwGVG —'],
+      ['GGG Art. 5, § 1', 'GGG', '1', 'Paragraph', undefined],
+      [
+        'DSG § 5 iVm 1. COVID-19-JuBG § 1',
+        'DSG',
+        '5',
+        'Paragraph',
+        'The entry also cites 1. COVID-19-JuBG § 1 —',
+      ],
+      [
+        'VStG §9. AVG 1991, §42, §44',
+        'VStG',
+        '9',
+        'Paragraph',
+        'The entry also cites AVG 1991 §42 and AVG 1991 §44 —',
+      ],
+      ['ZPO §1. 12. Mai §2', 'ZPO', '1', 'Paragraph', 'The entry also cites 12. Mai §2 —'],
+    ])(
+      'preserves existing split for "%s"',
+      async (citation, title, section, sectionType, expectedClause) => {
+        searchLegislation.mockResolvedValue(zeroHits());
+        const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+        expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+          title,
+          sectionFrom: section,
+          sectionType,
+        });
+        const guidance = (res.structuredContent as { guidance: string }).guidance;
+        if (expectedClause === undefined) {
+          expect(guidance).not.toContain('The entry also cites');
+        } else {
+          expect(guidance).toContain(expectedClause);
+        }
+        expectSameOnBothSurfaces(res);
+      },
+    );
+
+    it('keeps "DSG §1, Artenschutz" unreadable with 0 RIS requests', async () => {
+      const res = await runToolContract(risLookupCitation, {
+        citation: 'DSG §1, Artenschutz',
+        in_force_as_of,
+      });
+      expect(searchLegislation).not.toHaveBeenCalled();
+      expect(res.structuredContent).toEqual({
+        found: false,
+        kind: 'norm',
+        guidance: UNREADABLE_NORM('DSG §1, Artenschutz'),
+      });
+      expectSameOnBothSurfaces(res);
+    });
+  });
+
+  describe('reported live-fixture resolutions (#205)', () => {
+    it('resolves "§ 26 Stmk. BauG iVm § 42 AVG" to LST40025386 in 1 request on both surfaces', async () => {
+      searchLegislation.mockResolvedValue(stmkBauGPage());
+      const res = await runToolContract(risLookupCitation, {
+        citation: '§ 26 Stmk. BauG iVm § 42 AVG',
+        state: 'steiermark',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        application: 'LrKons',
+        state: 'steiermark',
+        title: 'Stmk. BauG',
+        sectionFrom: '26',
+        sectionTo: '26',
+        sectionType: 'Paragraph',
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'LST40025386' },
+        resolution_note: expect.stringContaining(
+          'The entry also cites § 42 AVG — look it up as its own citation.',
+        ),
+      });
+      expectSameOnBothSurfaces(res);
+    });
+
+    it('resolves "§ 31 Oö. BauO 1994, § 42 AVG" to LOO40022395 in 1 request on both surfaces', async () => {
+      searchLegislation.mockResolvedValue(ooeBauOPage());
+      const res = await runToolContract(risLookupCitation, {
+        citation: '§ 31 Oö. BauO 1994, § 42 AVG',
+        state: 'oberoesterreich',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        application: 'LrKons',
+        state: 'oberoesterreich',
+        title: 'Oö. BauO 1994',
+        sectionFrom: '31',
+        sectionTo: '31',
+        sectionType: 'Paragraph',
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'LOO40022395' },
+        resolution_note: expect.stringContaining(
+          'The entry also cites § 42 AVG — look it up as its own citation.',
+        ),
+      });
+      expectSameOnBothSurfaces(res);
+    });
+
+    it('resolves "§ 23 Ktn. BauO 1996 iVm § 42 AVG" via spelled-out retry to LKT40016951 on both surfaces', async () => {
+      searchLegislation
+        .mockResolvedValueOnce(zeroHits())
+        .mockResolvedValueOnce(zeroHits())
+        .mockResolvedValueOnce(ktnBauOPage());
+      const res = await runToolContract(risLookupCitation, {
+        citation: '§ 23 Ktn. BauO 1996 iVm § 42 AVG',
+        state: 'kaernten',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(3);
+      expect(searchLegislation.mock.calls.map(([p]) => p.title)).toEqual([
+        'Ktn. BauO 1996',
+        'Ktn. BauO',
+        'BauO ODER Bauordnung',
+      ]);
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'LKT40016951' },
+        resolution_note: expect.stringContaining(
+          'The entry also cites § 42 AVG — look it up as its own citation.',
+        ),
+      });
+      expectSameOnBothSurfaces(res);
+    });
+
+    it('resolves "§ 26 Stmk. BauG. § 42 AVG" to LST40025386 in 1 request naming § 42 AVG', async () => {
+      searchLegislation.mockResolvedValue(stmkBauGPage());
+      const res = await runToolContract(risLookupCitation, {
+        citation: '§ 26 Stmk. BauG. § 42 AVG',
+        state: 'steiermark',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'Stmk. BauG',
+        sectionFrom: '26',
+        sectionType: 'Paragraph',
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'LST40025386' },
+        resolution_note: expect.stringContaining(
+          'The entry also cites § 42 AVG — look it up as its own citation.',
+        ),
+      });
+      expectSameOnBothSurfaces(res);
+    });
+
+    it('resolves "AVG § 5, Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 3" in 1 request', async () => {
+      searchLegislation.mockResolvedValue(
+        pageRefiled('search-brkons-avg-section-1.json', { sectionLabel: '§ 5' }),
+      );
+      const res = await runToolContract(risLookupCitation, {
+        citation: 'AVG § 5, Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 3',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'AVG',
+        sectionFrom: '5',
+        sectionTo: '5',
+        sectionType: 'Paragraph',
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        resolution_note: expect.stringContaining(
+          'The entry also cites Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 3 — look it up as its own citation.',
+        ),
+      });
+      expectSameOnBothSurfaces(res);
+    });
+
+    it('keeps full comma title intact on miss for "§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales iVm § 5 AVG"', async () => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      const res = await runToolContract(risLookupCitation, {
+        citation:
+          '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales iVm § 5 AVG',
+        in_force_as_of,
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title: 'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        sectionFrom: '3',
+        sectionType: 'Paragraph',
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: false,
+        kind: 'norm',
+        guidance: expect.stringContaining(
+          'The entry also cites § 5 AVG — look it up as its own citation.',
+        ),
+      });
+      expectSameOnBothSurfaces(res);
+    });
+  });
+
+  describe('dotted law names across all Austrian state markers, general abbreviations, joiners, versions, and . -chains (#205)', () => {
+    it.each<[string, string, string, string, boolean]>([
+      ['§ 14 Nö. BauO 2014 iVm § 42 AVG', 'Nö. BauO 2014', '14', '§ 42 AVG', false],
+      ['§ 14 NÖ. BauO 2014, § 42 AVG', 'NÖ. BauO 2014', '14', '§ 42 AVG', false],
+      ['§ 10 Sbg. ROG 2009 iVm § 42 AVG', 'Sbg. ROG 2009', '10', '§ 42 AVG', false],
+      ['§ 10 Salzb. ROG 2009 iVm § 42 AVG', 'Salzb. ROG 2009', '10', '§ 42 AVG', false],
+      ['§ 10 Slbg. ROG 2009 iVm § 42 AVG', 'Slbg. ROG 2009', '10', '§ 42 AVG', false],
+      ['§ 1 S. BG iVm § 42 AVG', 'S. BG', '1', '§ 42 AVG', false],
+      ['§ 1 Abs. 1 S. BG iVm § 42 AVG', 'S. BG', '1', '§ 42 AVG', false],
+      ['§ 1 S. LSG, § 42 AVG', 'S. LSG', '1', '§ 42 AVG', false],
+      ['§ 18 Bgld. BauG 1997 iVm § 42 AVG', 'Bgld. BauG 1997', '18', '§ 42 AVG', false],
+      ['§ 18 Bgld. BauG 1997 und § 19', 'Bgld. BauG 1997', '18', 'Bgld. BauG 1997 § 19', false],
+      ['§ 28 Vlbg. BauG iVm § 42 AVG', 'Vlbg. BauG', '28', '§ 42 AVG', false],
+      ['§ 28 Vbg. BauG bzw. § 29', 'Vbg. BauG', '28', 'Vbg. BauG § 29', false],
+      ['§ 5 Wr. ReiG iVm § 42 AVG', 'Wr. ReiG', '5', '§ 42 AVG', false],
+      ['§ 5 Wr. ReiG sowie § 6', 'Wr. ReiG', '5', 'Wr. ReiG § 6', false],
+      ['§ 1 Tir. BauO 2022 iVm § 42 AVG', 'Tir. BauO 2022', '1', '§ 42 AVG', false],
+      ['§ 23 Krnt. BauO 1996 iVm § 42 AVG', 'Krnt. BauO 1996', '23', '§ 42 AVG', false],
+      ['§ 1 Allg. GAG iVm § 42 AVG', 'Allg. GAG', '1', '§ 42 AVG', false],
+      ['§ 1 Geo. iVm § 42 AVG', 'Geo', '1', '§ 42 AVG', false],
+      ['§ 1 Geo. § 2 AVG', 'Geo', '1', '§ 2 AVG', false],
+      ['§ 1 Abs. 1 Stmk. BauG iVm § 42 AVG', 'Stmk. BauG', '1', '§ 42 AVG', false],
+      ['§ 26 Stmk. BauG und § 27', 'Stmk. BauG', '26', 'Stmk. BauG § 27', false],
+      ['§ 26 Stmk. BauG, § 27', 'Stmk. BauG', '26', 'Stmk. BauG § 27', false],
+      ['§ 26 Stmk. BauG. § 42 AVG', 'Stmk. BauG', '26', '§ 42 AVG', false],
+      ['§ 26 Stmk. BauG. AVG § 42', 'Stmk. BauG', '26', 'AVG § 42', false],
+      ['§ 26 Stmk. BauG. Oö. BauO 1994 § 31', 'Stmk. BauG', '26', 'Oö. BauO 1994 § 31', false],
+      ['§ 42 AVG. § 26 Stmk. BauG', 'AVG', '42', '§ 26 Stmk. BauG', false],
+      [
+        '§ 42 AVG. § 26 Stmk. BauG iVm § 13 AVG',
+        'AVG',
+        '42',
+        '§ 26 Stmk. BauG and § 13 AVG',
+        false,
+      ],
+      ['AVG § 42. § 26 Stmk. BauG', 'AVG', '42', '§ 26 Stmk. BauG', false],
+      [
+        'AVG § 42, § 26 Stmk. BauG, § 27',
+        'AVG',
+        '42',
+        '§ 26 Stmk. BauG and Stmk. BauG § 27',
+        false,
+      ],
+      [
+        '§ 42 AVG iVm § 31 Oö. BauO 1994, § 32',
+        'AVG',
+        '42',
+        '§ 31 Oö. BauO 1994 and Oö. BauO 1994 § 32',
+        false,
+      ],
+      ['DSG § 5, Stmk. BauG § 26', 'DSG', '5', 'Stmk. BauG § 26', false],
+      ['DSG § 5 iVm Stmk. BauG § 26', 'DSG', '5', 'Stmk. BauG § 26', false],
+      ['§ 6 DSG. Bgld. BauG § 1', 'DSG', '6', 'Bgld. BauG § 1', false],
+      ['§ 6 DSG. 1. COVID-19-JuBG § 1', 'DSG', '6', '1. COVID-19-JuBG § 1', false],
+      ['§ 1 1. COVID-19-JuBG. § 2 AVG', '1. COVID-19-JuBG', '1', '§ 2 AVG', false],
+      ['§ 26 Stmk. BauG idF LGBl. Nr. 45/2022 iVm § 42 AVG', 'Stmk. BauG', '26', '§ 42 AVG', true],
+      ['§ 26 Stmk. BauG i.d.g.F. und § 27', 'Stmk. BauG', '26', 'Stmk. BauG § 27', false],
+      ['§ 26 Stmk. BauG a.F. iVm § 42 AVG', 'Stmk. BauG', '26', '§ 42 AVG', true],
+      // Unknown/unlisted dotted abbreviation still stays intact structurally.
+      ['§ 26 Foo. BarG iVm § 42 AVG', 'Foo. BarG', '26', '§ 42 AVG', false],
+      ['§ 26 Foo. BarG, § 27', 'Foo. BarG', '26', 'Foo. BarG § 27', false],
+      ['§ 26 Foo. BarG. § 42 AVG', 'Foo. BarG', '26', '§ 42 AVG', false],
+      ['§ 26 Foo. BarG. AVG § 42', 'Foo. BarG', '26', 'AVG § 42', false],
+      ['§ 42 AVG. § 26 Foo. BarG', 'AVG', '42', '§ 26 Foo. BarG', false],
+      ['DSG § 5, Foo. BarG § 26', 'DSG', '5', 'Foo. BarG § 26', false],
+      ['DSG § 5 iVm Foo. BarG § 26', 'DSG', '5', 'Foo. BarG § 26', false],
+    ])(
+      'keeps dotted law intact in "%s"',
+      async (citation, title, section, expectedOthers, versioned) => {
+        searchLegislation.mockResolvedValue(
+          pageRefiled('search-brkons-dsg-section-6.json', {
+            abbreviation: title,
+            sectionLabel: `§ ${section}`,
+          }),
+        );
+        const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+        expect(searchLegislation).toHaveBeenCalledTimes(1);
+        expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+          title,
+          sectionFrom: section,
+          sectionTo: section,
+          sectionType: 'Paragraph',
+        });
+        const note = (res.structuredContent as { resolution_note: string }).resolution_note;
+        expect(note).toContain(`The entry also cites ${expectedOthers} —`);
+        expect(note.includes('was not applied')).toBe(versioned);
+        expectSameOnBothSurfaces(res);
+      },
+    );
+  });
+
+  describe('comma titles (single, multi, inverted state, versions, parenthesized pairs, and sectionFirstLaw fold-in) (#205)', () => {
+    it.each<[string, string, string, string, boolean]>([
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales, § 5 AVG',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        '§ 5 AVG',
+        false,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales, § 4',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 4',
+        false,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales und § 4',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 4',
+        false,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales iVm AVG § 5',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        'AVG § 5',
+        false,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales, FPG § 52',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        'FPG § 52',
+        false,
+      ],
+      [
+        '§ 1 Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz iVm § 5 AVG',
+        'Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz',
+        '1',
+        '§ 5 AVG',
+        false,
+      ],
+      [
+        '§ 1 Verordnung des Bundesministers für Land- und Forstwirtschaft, Umwelt und Wasserwirtschaft, § 2',
+        'Verordnung des Bundesministers für Land- und Forstwirtschaft, Umwelt und Wasserwirtschaft',
+        '1',
+        'Verordnung des Bundesministers für Land- und Forstwirtschaft, Umwelt und Wasserwirtschaft § 2',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler iVm § 42 AVG',
+        'Bauordnung 2022, Tiroler',
+        '1',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler, § 42 AVG',
+        'Bauordnung 2022, Tiroler',
+        '1',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler, § 2',
+        'Bauordnung 2022, Tiroler',
+        '1',
+        'Bauordnung 2022, Tiroler § 2',
+        false,
+      ],
+      [
+        '§ 5 AVG, § 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales, § 4',
+        'AVG',
+        '5',
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales and Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 4',
+        false,
+      ],
+      [
+        'AVG § 5 iVm § 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales, § 4',
+        'AVG',
+        '5',
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales and Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 4',
+        false,
+      ],
+      [
+        'AVG § 5, Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz § 3, § 4',
+        'AVG',
+        '5',
+        'Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz § 3 and Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz § 4',
+        false,
+      ],
+      [
+        'AVG § 5, Bauordnung 2022, Tiroler § 1, FPG § 52',
+        'AVG',
+        '5',
+        'Bauordnung 2022, Tiroler § 1 and FPG § 52',
+        false,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales idF BGBl. II Nr. 1/2020 iVm § 5 AVG',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        '§ 5 AVG',
+        true,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales i.d.g.F. und § 4',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 4',
+        false,
+      ],
+      [
+        '§ 1 Anerkennung des Qualitätsrahmens, Vereinbarung gemäß Art. 15a B-VG iVm § 5 AVG',
+        'Anerkennung des Qualitätsrahmens, Vereinbarung gemäß Art. 15a B-VG',
+        '1',
+        '§ 5 AVG',
+        false,
+      ],
+      [
+        '§ 1 Anwendung und Umsetzung der VRV 2015 durch die Länder, Vereinbarung gemäß Art. 15a B-VG iVm § 42 AVG',
+        'Anwendung und Umsetzung der VRV 2015 durch die Länder, Vereinbarung gemäß Art. 15a B-VG',
+        '1',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        'AVG § 5, Anerkennung des Qualitätsrahmens für die Erwachsenenbildung Ö-Cert, Vereinbarung gemäß Art. 15a B-VG § 1',
+        'AVG',
+        '5',
+        'Anerkennung des Qualitätsrahmens für die Erwachsenenbildung Ö-Cert, Vereinbarung gemäß Art. 15a B-VG § 1',
+        false,
+      ],
+      [
+        'AVG § 5, 2. Vereinb. gem. Art. 15a B-VG zwischen Bund und Ländern Niederösterreich, Oberösterreich und Wien über Hochwasserschutz der österr. Donau § 1',
+        'AVG',
+        '5',
+        '2. Vereinb. gem. Art. 15a B-VG zwischen Bund und Ländern Niederösterreich, Oberösterreich und Wien über Hochwasserschutz der österr. Donau § 1',
+        false,
+      ],
+      [
+        '§ 1 Abfallgebührengesetz, Tiroler. § 42 AVG',
+        'Abfallgebührengesetz, Tiroler',
+        '1',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales. § 5 AVG',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        '§ 5 AVG',
+        false,
+      ],
+      [
+        '§ 1 Änderung der Grenze zwischen den Bundesländern Niederösterreich und Oberösterreich. § 42 AVG',
+        'Änderung der Grenze zwischen den Bundesländern Niederösterreich und Oberösterreich',
+        '1',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 1 30. und 31. Nachtrag zum Arzneibuch, § 2',
+        '30. und 31. Nachtrag zum Arzneibuch',
+        '1',
+        '30. und 31. Nachtrag zum Arzneibuch § 2',
+        false,
+      ],
+      [
+        '§ 1 30. und 31. Nachtrag zum Arzneibuch. § 42 AVG',
+        '30. und 31. Nachtrag zum Arzneibuch',
+        '1',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 1 Badeverbot in Lobau, Albern u Freudenau, § 2',
+        'Badeverbot in Lobau, Albern u Freudenau',
+        '1',
+        'Badeverbot in Lobau, Albern u Freudenau § 2',
+        false,
+      ],
+      // Parenthesized pairs containing periods or commas (#205 x #206).
+      [
+        '§ 26 Steiermärkisches Baugesetz (Stmk. BauG) iVm § 42 AVG',
+        'Steiermärkisches Baugesetz (Stmk. BauG)',
+        '26',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 26 Stmk. BauG (Stmk. BauG) iVm § 42 AVG',
+        'Stmk. BauG (Stmk. BauG)',
+        '26',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler (TBO 2022) iVm § 42 AVG',
+        'Bauordnung 2022, Tiroler (TBO 2022)',
+        '1',
+        '§ 42 AVG',
+        false,
+      ],
+      [
+        '§ 1 Vereinbarung über Vorhaben des Hochwasserschutzes (Bund – NÖ, OÖ, Wien) iVm § 5 AVG',
+        'Vereinbarung über Vorhaben des Hochwasserschutzes (Bund – NÖ, OÖ, Wien)',
+        '1',
+        '§ 5 AVG',
+        false,
+      ],
+      // Fold-in: section-first title with internal "und" before comma or iVm stays intact.
+      [
+        '§ 1 Gesetz über Arbeit und Soziales, § 2',
+        'Gesetz über Arbeit und Soziales',
+        '1',
+        'Gesetz über Arbeit und Soziales § 2',
+        false,
+      ],
+      [
+        'DSG Art. 2, § 3 Gesetz über Arbeit und Soziales iVm § 5 AVG, § 6',
+        'DSG',
+        '2',
+        '§ 3 Gesetz über Arbeit und Soziales, § 5 AVG and AVG § 6',
+        false,
+      ],
+      [
+        'DSG § 5, § 3 Gesetz über Arbeit und Soziales, § 4',
+        'DSG',
+        '5',
+        '§ 3 Gesetz über Arbeit und Soziales and Gesetz über Arbeit und Soziales § 4',
+        false,
+      ],
+      // Fix-round Finding 1: section-first norm followed by ", <bare law>, <provision>".
+      ['§ 6 DSG, B-VG, Art 9, Art 10', 'DSG', '6', 'B-VG Art 9 and B-VG Art 10', false],
+      ['§ 5 AVG, B-VG, Art 9', 'AVG', '5', 'B-VG Art 9', false],
+      ['§ 6 DSG, AVG 1991, § 42, § 44', 'DSG', '6', 'AVG 1991 § 42 and AVG 1991 § 44', false],
+      [
+        '§ 1 Bauordnung 2022, Tiroler, B-VG, Art 9',
+        'Bauordnung 2022, Tiroler',
+        '1',
+        'B-VG Art 9',
+        false,
+      ],
+      [
+        '§ 3 Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales, B-VG, Art 9',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales',
+        '3',
+        'B-VG Art 9',
+        false,
+      ],
+      // Fix-round Finding 3: second-position comma-bearing law-first titles after section-first norms.
+      [
+        '§ 1 Oö. AOG, Abgabengesetz, Tiroler § 1',
+        'Oö. AOG',
+        '1',
+        'Abgabengesetz, Tiroler § 1',
+        false,
+      ],
+      [
+        '§ 5 AVG, Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 3',
+        'AVG',
+        '5',
+        'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 3',
+        false,
+      ],
+      [
+        '§ 42 AVG, Bauordnung 2022, Tiroler § 1',
+        'AVG',
+        '42',
+        'Bauordnung 2022, Tiroler § 1',
+        false,
+      ],
+      [
+        '§ 5 AVG, Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz § 1',
+        'AVG',
+        '5',
+        'Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz § 1',
+        false,
+      ],
+      [
+        '§ 1 Oö. AOG, Bauordnung 2022, Tiroler (TBO 2022) § 1',
+        'Oö. AOG',
+        '1',
+        'Bauordnung 2022, Tiroler (TBO 2022) § 1',
+        false,
+      ],
+      [
+        '§ 5 AVG, Anerkennung des Qualitätsrahmens, Vereinbarung gemäß Art. 15a B-VG § 1',
+        'AVG',
+        '5',
+        'Anerkennung des Qualitätsrahmens, Vereinbarung gemäß Art. 15a B-VG § 1',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler, Abgabengesetz, Tiroler § 1',
+        'Bauordnung 2022, Tiroler',
+        '1',
+        'Abgabengesetz, Tiroler § 1',
+        false,
+      ],
+      // Controls: first-position comma-bearing titles stay intact across all state adjectives and tails.
+      [
+        '§ 1 Abgabengesetz, Tiroler, § 2',
+        'Abgabengesetz, Tiroler',
+        '1',
+        'Abgabengesetz, Tiroler § 2',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler, AVG § 42',
+        'Bauordnung 2022, Tiroler',
+        '1',
+        'AVG § 42',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler und AVG § 42',
+        'Bauordnung 2022, Tiroler',
+        '1',
+        'AVG § 42',
+        false,
+      ],
+      [
+        '§ 1 Bauordnung 2022, Tiroler (TBO 2022), § 2',
+        'Bauordnung 2022, Tiroler (TBO 2022)',
+        '1',
+        'Bauordnung 2022, Tiroler (TBO 2022) § 2',
+        false,
+      ],
+      [
+        '§ 1 Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz, § 2',
+        'Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz',
+        '1',
+        'Verordnung des Bundesministers für Arbeit, Soziales, Gesundheit und Konsumentenschutz § 2',
+        false,
+      ],
+      [
+        '§ 1 Gesetz, Vorarlberger, § 2',
+        'Gesetz, Vorarlberger',
+        '1',
+        'Gesetz, Vorarlberger § 2',
+        false,
+      ],
+      [
+        '§ 1 Gesetz, Steiermärkisches, § 2',
+        'Gesetz, Steiermärkisches',
+        '1',
+        'Gesetz, Steiermärkisches § 2',
+        false,
+      ],
+      [
+        '§ 1 Gesetz, Niederösterreichische, § 2',
+        'Gesetz, Niederösterreichische',
+        '1',
+        'Gesetz, Niederösterreichische § 2',
+        false,
+      ],
+      [
+        '§ 1 Gesetz, Oberösterreichische, § 2',
+        'Gesetz, Oberösterreichische',
+        '1',
+        'Gesetz, Oberösterreichische § 2',
+        false,
+      ],
+      ['§ 1 Gesetz, Salzburger, § 2', 'Gesetz, Salzburger', '1', 'Gesetz, Salzburger § 2', false],
+      ['§ 1 Gesetz, Kärntner, § 2', 'Gesetz, Kärntner', '1', 'Gesetz, Kärntner § 2', false],
+      [
+        '§ 1 Gesetz, Burgenländisches, § 2',
+        'Gesetz, Burgenländisches',
+        '1',
+        'Gesetz, Burgenländisches § 2',
+        false,
+      ],
+      ['§ 1 Gesetz, Wiener, § 2', 'Gesetz, Wiener', '1', 'Gesetz, Wiener § 2', false],
+      // Fix-round Finding 2: Salzburg S. and dotted abbreviations before und/sowie/oder <Law> § <n>.
+      ['§ 1 Abs. 1 S. BVB-KG und AVG § 42', 'S. BVB-KG', '1', 'AVG § 42', false],
+      ['§ 1 Abs. 1 S. BG und AVG § 42', 'S. BG', '1', 'AVG § 42', false],
+      ['§ 1 Abs 1 S. BG und AVG § 42', 'S. BG', '1', 'AVG § 42', false],
+      ['§ 1 S. BG und AVG § 42', 'S. BG', '1', 'AVG § 42', false],
+      ['§ 1 (1) S. BVB-KG und AVG § 42', 'S. BVB-KG', '1', 'AVG § 42', false],
+      ['§ 1 Abs. 1 lit. a S. BVB-KG und AVG § 42', 'S. BVB-KG', '1', 'AVG § 42', false],
+      ['§ 1 Abs. 1 S. BVB-KG sowie AVG § 42', 'S. BVB-KG', '1', 'AVG § 42', false],
+      ['§ 1 Abs. 1 S. BVB-KG oder AVG § 42', 'S. BVB-KG', '1', 'AVG § 42', false],
+      ['§ 1 Kärntn. BauO 1996 und AVG § 42', 'Kärntn. BauO 1996', '1', 'AVG § 42', false],
+      ['§ 1 Salzbg. ROG 2009 und AVG § 42', 'Salzbg. ROG 2009', '1', 'AVG § 42', false],
+      ['§ 1 Burgenl. BauG und AVG § 42', 'Burgenl. BauG', '1', 'AVG § 42', false],
+      ['§ 1 Allg. GAG und AVG § 42', 'Allg. GAG', '1', 'AVG § 42', false],
+      ['§ 1 Unbek. Gesetz und AVG § 42', 'Unbek. Gesetz', '1', 'AVG § 42', false],
+      // Controls: genuine . -chains with joined or title-internal und still split cleanly.
+      ['§ 6 DSG. AVG § 42 und § 43', 'DSG', '6', 'AVG § 42 und § 43', false],
+      [
+        '§ 6 DSG. StPO §252, StPO §281 Abs1 Z4 B',
+        'DSG',
+        '6',
+        'StPO §252 and StPO §281 Abs1 Z4 B',
+        false,
+      ],
+      ['§ 6 DSG. AVG § 42 iVm § 13 AVG', 'DSG', '6', 'AVG § 42 and § 13 AVG', false],
+      [
+        '§ 6 DSG. Gesetz über Arbeit und Soziales § 5',
+        'DSG',
+        '6',
+        'Gesetz über Arbeit und Soziales § 5',
+        false,
+      ],
+      [
+        '§ 6 DSG. Krankenanstalten- und Kuranstaltengesetz § 1',
+        'DSG',
+        '6',
+        'Krankenanstalten- und Kuranstaltengesetz § 1',
+        false,
+      ],
+      ['§ 1 S. BG. § 42 AVG', 'S. BG', '1', '§ 42 AVG', false],
+      ['§ 1 S. BG. AVG § 42', 'S. BG', '1', 'AVG § 42', false],
+      ['§ 1 Abs. 1 S. § 2 AVG', 'S', '1', '§ 2 AVG', false],
+      ['§ 1 Abs. 1 S. Art. 2 B-VG', 'S', '1', 'Art. 2 B-VG', false],
+      ['§ 1 Foo S. AVG § 42', 'Foo S', '1', 'AVG § 42', false],
+      ['§ 1 Bauordnung für Wien. § 42 AVG', 'Bauordnung für Wien', '1', '§ 42 AVG', false],
+    ])(
+      'keeps comma/paired/internal-und title intact in "%s"',
+      async (citation, title, section, expectedOthers, versioned) => {
+        const sectionType = citation.startsWith('DSG Art.') ? 'Artikel' : 'Paragraph';
+        const pairMatch = /^(.*)\s+\(([^()]+)\)$/.exec(title);
+        const refiled =
+          pairMatch?.[1] !== undefined && pairMatch[2] !== undefined
+            ? {
+                abbreviation: pairMatch[2],
+                shortTitle: pairMatch[1],
+                sectionLabel: `${sectionType === 'Artikel' ? 'Art' : '§'} ${section}`,
+              }
+            : {
+                abbreviation: title,
+                sectionLabel: `${sectionType === 'Artikel' ? 'Art' : '§'} ${section}`,
+              };
+        searchLegislation.mockResolvedValue(
+          pageRefiled('search-brkons-dsg-section-6.json', refiled),
+        );
+        const hit = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+        expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+          title,
+          sectionFrom: section,
+          sectionTo: section,
+          sectionType,
+        });
+        const note = (hit.structuredContent as { resolution_note: string }).resolution_note;
+        expect(note).toContain(`The entry also cites ${expectedOthers} —`);
+        expect(note.includes('was not applied')).toBe(versioned);
+        expectSameOnBothSurfaces(hit);
+
+        searchLegislation.mockClear();
+        searchLegislation.mockResolvedValue(zeroHits());
+        const miss = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+        expect((miss.structuredContent as { guidance: string }).guidance).toContain(
+          `The entry also cites ${expectedOthers} —`,
+        );
+        expectSameOnBothSurfaces(miss);
+      },
+    );
+  });
+
+  describe('Linear-time timing bounds (#205)', () => {
+    it.each<[string, (n: number) => string]>([
+      [
+        'repeated dotted state prefixes before iVm',
+        (n) => `§ 26 ${'Stmk. '.repeat(Math.floor(n / 6))}BauG iVm § 42 AVG`,
+      ],
+      [
+        'repeated unknown dotted words before . §',
+        (n) => `§ 26 ${'Foo. '.repeat(Math.floor(n / 5))}BarG. § 42 AVG`,
+      ],
+      [
+        'repeated comma title segments before iVm',
+        (n) => `§ 3 ${'Arbeit, '.repeat(Math.floor(n / 8))}Soziales iVm § 5 AVG`,
+      ],
+      [
+        'repeated comma title segments after law-first norm',
+        (n) => `AVG § 5${', Arbeit'.repeat(Math.floor(n / 8))} § 3`,
+      ],
+      [
+        'repeated comma words after law-first norm with no second provision',
+        (n) => `AVG § 5${', Arbeit'.repeat(Math.floor(n / 8))}`,
+      ],
+      [
+        'unclosed opening parens with dots and commas',
+        (n) =>
+          `§ 26 ${'('.repeat(Math.floor(n / 2))}${'Stmk. '.repeat(Math.floor(n / 12))}BauG iVm § 42 AVG`,
+      ],
+      [
+        'nested balanced parens around dotted title',
+        (n) =>
+          `§ 26 ${'('.repeat(Math.floor(n / 4))}Stmk. BauG${')'.repeat(Math.floor(n / 4))} iVm § 42 AVG`,
+      ],
+      [
+        'alternating joiners in section-first comma title',
+        (n) => `§ 3 ${'A und B iVm '.repeat(Math.floor(n / 12))}§ 5 AVG`,
+      ],
+      [
+        'repeated gemäß Art. 1 inside law-first title after comma',
+        (n) => `AVG § 5, A ${'gemäß Art. 1 '.repeat(Math.floor(n / 13))}§ 2`,
+      ],
+      [
+        'repeated Salzburg S. tokens before und AVG § 42',
+        (n) => `§ 1 Abs. 1 ${'S. '.repeat(Math.floor(n / 3))}BVB-KG und AVG § 42`,
+      ],
+      [
+        'repeated und tokens inside law-first norm after dotted prefix',
+        (n) => `§ 1 Unbek. ${'Arbeit und '.repeat(Math.floor(n / 11))}Soziales § 5`,
+      ],
+      [
+        'repeated comma segments after section-first before law-first',
+        (n) => `§ 5 AVG${', Arbeit'.repeat(Math.floor(n / 8))} § 3`,
+      ],
+      ['long line ending in newline break', (n) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`],
+      [
+        'CRLF breaks throughout dotted/comma chain',
+        (n) => `§ 26 Stmk. BauG${'  \r\n'.repeat(Math.floor(n / 4))}iVm § 42 AVG`,
+      ],
+    ])('stays linear (#205): %s', { timeout: 0 }, async (_shape, build) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      await expectLinearResolution(build, {}, 1_250);
+    });
+
+    it('stays linear (5k–320k, #205): long law token after dotted state prefix', {
+      timeout: 0,
+    }, async () => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      await expectLinearResolution((n) => `§ 26 Stmk. ${'A'.repeat(n)} iVm § 42 AVG`, {});
+    });
+
+    it('stays linear (5k–320k, #205): long law token in second-position comma title', {
+      timeout: 0,
+    }, async () => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      await expectLinearResolution((n) => `AVG § 5, ${'A'.repeat(n)}, B § 3`, {});
+    });
+  });
+});
+
+describe('risLookupCitation — paired-title pre-change characterization (#206)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  const makeBrKonsHit = (fields: {
+    id: string;
+    kurztitel: string;
+    section: string;
+    lawId: string;
+    stammnorm: string;
+    abkuerzung?: string;
+    titel?: string;
+    typ?: string;
+  }) => ({
+    Data: {
+      Metadaten: {
+        Technisch: { ID: fields.id, Applikation: 'BrKons', Organ: 'BKA (Bundeskanzleramt)' },
+        Allgemein: { DokumentUrl: `https://ogd.ris.bka.gv.at/eli/bgbl/2004/66/P17/${fields.id}` },
+        Bundesrecht: {
+          Kurztitel: fields.kurztitel,
+          ...(fields.titel !== undefined && { Titel: fields.titel }),
+          BrKons: {
+            Kundmachungsorgan: `BGBl. I Nr. ${fields.stammnorm}`,
+            Typ: fields.typ ?? 'BG',
+            Dokumenttyp: fields.section === '§ 0' ? 'Norm' : 'Paragraph',
+            ArtikelParagraphAnlage: fields.section,
+            StammnormPublikationsorgan: 'BGBl. I Nr.',
+            StammnormBgblnummer: fields.stammnorm,
+            Inkrafttretensdatum: '2008-08-01',
+            ...(fields.abkuerzung !== undefined && { Abkuerzung: fields.abkuerzung }),
+            Gesetzesnummer: fields.lawId,
+          },
+        },
+      },
+    },
+  });
+
+  const makeLrKonsHit = (fields: {
+    id: string;
+    state: string;
+    kurztitel: string;
+    section: string;
+    lawId: string;
+    stammnorm: string;
+    abkuerzung?: string;
+  }) => ({
+    Data: {
+      Metadaten: {
+        Technisch: { ID: fields.id, Applikation: 'LrKons', Organ: `LReg ${fields.state}` },
+        Allgemein: { DokumentUrl: `https://ogd.ris.bka.gv.at/eli/lgbl/1996/62/P1/${fields.id}` },
+        Landesrecht: {
+          Kurztitel: fields.kurztitel,
+          Bundesland: fields.state,
+          LrKons: {
+            Kundmachungsorgan: `LGBl. Nr. ${fields.stammnorm}`,
+            Typ: 'LG',
+            Dokumenttyp: fields.section === '§ 0' ? 'Norm' : 'Paragraph',
+            ArtikelParagraphAnlage: fields.section,
+            StammnormPublikationsorgan: 'LGBl. Nr.',
+            StammnormBgblnummer: fields.stammnorm,
+            Inkrafttretensdatum: '2022-05-01',
+            ...(fields.abkuerzung !== undefined && { Abkuerzung: fields.abkuerzung }),
+            Gesetzesnummer: fields.lawId,
+          },
+        },
+      },
+    },
+  });
+
+  const rawPage = (...refs: unknown[]) =>
+    parseSearchResponse({
+      OgdSearchResult: {
+        OgdDocumentResults: {
+          Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': String(refs.length) },
+          OgdDocumentReference: refs.length === 1 ? refs[0] : refs,
+        },
+      },
+    });
+
+  it('pins current exact-pair priority, appended-abbr state match, GVG-B note, and PassG-DV exclusion', async () => {
+    const glbgPage = rawPage(
+      makeBrKonsHit({
+        id: 'NOR40229498',
+        kurztitel: 'Bundes-Gleichbehandlungsgesetz',
+        abkuerzung: 'B-GlBG',
+        section: '§ 17',
+        lawId: '10008858',
+        stammnorm: '100/1993',
+      }),
+      makeBrKonsHit({
+        id: 'NOR40052839',
+        kurztitel: 'Bundes-Gleichbehandlungsgesetz',
+        abkuerzung: 'B-GlBG',
+        section: '§ 17a',
+        lawId: '10008858',
+        stammnorm: '100/1993',
+      }),
+      makeBrKonsHit({
+        id: 'NOR40052840',
+        kurztitel: 'Bundes-Gleichbehandlungsgesetz',
+        abkuerzung: 'B-GlBG',
+        section: '§ 17b',
+        lawId: '10008858',
+        stammnorm: '100/1993',
+      }),
+      makeBrKonsHit({
+        id: 'NOR40052841',
+        kurztitel: 'Bundes-Gleichbehandlungsgesetz',
+        abkuerzung: 'B-GlBG',
+        section: '§ 17c',
+        lawId: '10008858',
+        stammnorm: '100/1993',
+      }),
+      makeBrKonsHit({
+        id: 'NOR40100140',
+        kurztitel: 'Gleichbehandlungsgesetz',
+        abkuerzung: 'GlBG',
+        section: '§ 17',
+        lawId: '20003395',
+        stammnorm: '66/2004',
+      }),
+    );
+    searchLegislation.mockResolvedValueOnce(glbgPage);
+    const glbg = await runToolContract(risLookupCitation, {
+      citation: '§ 17 Gleichbehandlungsgesetz (GlBG)',
+      in_force_as_of,
+    });
+    expect(glbg.structuredContent).toMatchObject({
+      found: true,
+      alternatives_count: 4,
+      record: { document_number: 'NOR40100140', abbreviation: 'GlBG', law_id: '20003395' },
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(glbg);
+
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(
+      rawPage(
+        makeLrKonsHit({
+          id: 'LKT40019702',
+          state: 'Kärnten',
+          kurztitel: 'Kärntner Bauordnung 1996 - K-BO 1996',
+          abkuerzung: 'K-BO 1996',
+          section: '§ 1',
+          lawId: '10000201',
+          stammnorm: '62/1996',
+        }),
+      ),
+    );
+    const kbo = await runToolContract(risLookupCitation, {
+      citation: '§ 1 Kärntner Bauordnung 1996 (K-BO 1996)',
+      state: 'kaernten',
+      in_force_as_of,
+    });
+    expect(kbo.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'LKT40019702', abbreviation: 'K-BO 1996' },
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(kbo);
+
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(page('search-brkons-gvg-section-5.json'));
+    const gvg = await runToolContract(risLookupCitation, {
+      citation: 'Grundversorgungsgesetz (GVG) §5',
+      in_force_as_of,
+    });
+    expect(gvg.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40278155' },
+      resolution_note: expect.stringContaining(
+        'RIS files the law returned under "GVG-B 2005", not "Grundversorgungsgesetz (GVG)"',
+      ),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(gvg);
+
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(page('search-brkons-passg-section-14.json'));
+    const passg = await runToolContract(risLookupCitation, {
+      citation: '§ 14 Passgesetz (PassG)',
+      in_force_as_of,
+    });
+    expect(passg.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(passg);
+  });
+});
+
+describe('risLookupCitation — paired title regressions and guards (#206)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  const makeBrKonsHit = (fields: {
+    id: string;
+    kurztitel: string;
+    section: string;
+    lawId: string;
+    stammnorm: string;
+    abkuerzung?: string;
+    titel?: string;
+    typ?: string;
+    organ?: string;
+  }) => ({
+    Data: {
+      Metadaten: {
+        Technisch: { ID: fields.id, Applikation: 'BrKons', Organ: 'BKA (Bundeskanzleramt)' },
+        Allgemein: { DokumentUrl: `https://ogd.ris.bka.gv.at/eli/bgbl/2005/100/P1/${fields.id}` },
+        Bundesrecht: {
+          Kurztitel: fields.kurztitel,
+          ...(fields.titel !== undefined && { Titel: fields.titel }),
+          BrKons: {
+            Kundmachungsorgan: `${fields.organ ?? 'BGBl. I Nr.'} ${fields.stammnorm}`,
+            Typ: fields.typ ?? 'BG',
+            Dokumenttyp: fields.section === '§ 0' ? 'Norm' : 'Paragraph',
+            ArtikelParagraphAnlage: fields.section,
+            StammnormPublikationsorgan: fields.organ ?? 'BGBl. I Nr.',
+            StammnormBgblnummer: fields.stammnorm,
+            Inkrafttretensdatum: '2022-05-01',
+            ...(fields.abkuerzung !== undefined && { Abkuerzung: fields.abkuerzung }),
+            Gesetzesnummer: fields.lawId,
+          },
+        },
+      },
+    },
+  });
+
+  const makeLrKonsHit = (fields: {
+    id: string;
+    state: string;
+    kurztitel: string;
+    section: string;
+    lawId: string;
+    stammnorm: string;
+    abkuerzung?: string;
+  }) => ({
+    Data: {
+      Metadaten: {
+        Technisch: { ID: fields.id, Applikation: 'LrKons', Organ: `LReg ${fields.state}` },
+        Allgemein: { DokumentUrl: `https://ogd.ris.bka.gv.at/eli/lgbl/2022/44/P1/${fields.id}` },
+        Landesrecht: {
+          Kurztitel: fields.kurztitel,
+          Bundesland: fields.state,
+          LrKons: {
+            Kundmachungsorgan: `LGBl. Nr. ${fields.stammnorm}`,
+            Typ: 'LG',
+            Dokumenttyp: fields.section === '§ 0' ? 'Norm' : 'Paragraph',
+            ArtikelParagraphAnlage: fields.section,
+            StammnormPublikationsorgan: 'LGBl. Nr.',
+            StammnormBgblnummer: fields.stammnorm,
+            Inkrafttretensdatum: '2022-05-01',
+            ...(fields.abkuerzung !== undefined && { Abkuerzung: fields.abkuerzung }),
+            Gesetzesnummer: fields.lawId,
+          },
+        },
+      },
+    },
+  });
+
+  const rawPage = (...refs: unknown[]) =>
+    parseSearchResponse({
+      OgdSearchResult: {
+        OgdDocumentResults: {
+          Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': String(refs.length) },
+          OgdDocumentReference: refs.length === 1 ? refs[0] : refs,
+        },
+      },
+    });
+
+  const stggArt5 = makeBrKonsHit({
+    id: 'NOR12000061',
+    kurztitel: 'Staatsgrundgesetz über die allgemeinen Rechte der Staatsbürger',
+    abkuerzung: 'StGG',
+    section: 'Art. 5',
+    lawId: '10000006',
+    stammnorm: '142/1867',
+    organ: 'RGBl. Nr.',
+    typ: 'BVG',
+  });
+  const fpgSec6 = makeBrKonsHit({
+    id: 'NOR40278222',
+    kurztitel: 'Fremdenpolizeigesetz 2005',
+    abkuerzung: 'FPG',
+    section: '§ 6',
+    lawId: '20004241',
+    stammnorm: '100/2005',
+  });
+  const tboSec1 = makeLrKonsHit({
+    id: 'LTI40053243',
+    state: 'Tirol',
+    kurztitel: 'Bauordnung 2022, Tiroler',
+    abkuerzung: 'TBO 2022',
+    section: '§ 1',
+    lawId: '20000911',
+    stammnorm: '44/2022',
+  });
+  const boWienSec60 = makeLrKonsHit({
+    id: 'LWI40016441',
+    state: 'Wien',
+    kurztitel: 'Bauordnung für Wien',
+    abkuerzung: 'BO für Wien',
+    section: '§ 60',
+    lawId: '20000006',
+    stammnorm: '11/1930',
+  });
+  const enabgSec2 = makeBrKonsHit({
+    id: 'NOR40243167',
+    kurztitel: 'Energieabgabenvergütungsgesetz',
+    section: '§ 2',
+    lawId: '10005029',
+    stammnorm: '201/1996',
+    organ: 'BGBl. Nr.',
+  });
+  const stgbHeading = makeBrKonsHit({
+    id: 'NOR11002319',
+    kurztitel: 'Strafgesetzbuch',
+    titel:
+      'Bundesgesetz vom 23. Jänner 1974 über die mit gerichtlicher Strafe bedrohten Handlungen (Strafgesetzbuch – StGB)\nStF: BGBl. Nr. 60/1974',
+    abkuerzung: 'StGB',
+    section: '§ 0',
+    lawId: '10002296',
+    stammnorm: '60/1974',
+    organ: 'BGBl. Nr.',
+  });
+
+  it.each(['Art. 5 Staatsgrundgesetz (StGG)', 'Staatsgrundgesetz (StGG) Art. 5'])(
+    'resolves %s in 1 request with no mismatch warning (#206)',
+    async (citation) => {
+      searchLegislation.mockResolvedValueOnce(rawPage(stggArt5));
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'NOR12000061', abbreviation: 'StGG', law_id: '10000006' },
+      });
+      expect((res.structuredContent as { resolution_note: string }).resolution_note).not.toContain(
+        'RIS files the law returned under',
+      );
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each(['§ 6 Fremdenpolizeigesetz 2005 (FPG 2005)', 'Fremdenpolizeigesetz 2005 (FPG 2005) § 6'])(
+    'resolves %s in 1 request (#206)',
+    async (citation) => {
+      searchLegislation.mockResolvedValueOnce(rawPage(fpgSec6));
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'NOR40278222', abbreviation: 'FPG', law_id: '20004241' },
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each([
+    ['§ 1 Tiroler Bauordnung 2022 (TBO 2022)', 'tirol', tboSec1, 'LTI40053243'],
+    ['Tiroler Bauordnung 2022 (TBO 2022) § 1', 'tirol', tboSec1, 'LTI40053243'],
+    ['§ 60 Bauordnung für Wien (BO)', 'wien', boWienSec60, 'LWI40016441'],
+    ['Bauordnung für Wien (BO) § 60', 'wien', boWienSec60, 'LWI40016441'],
+  ] as const)(
+    'resolves state-normalized pair %s (%s) in 1 request (#206)',
+    async (citation, state, hit, docNum) => {
+      searchLegislation.mockResolvedValueOnce(rawPage(hit));
+      const res = await runToolContract(risLookupCitation, { citation, state, in_force_as_of });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: docNum },
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each([
+    [
+      'Fremdenpolizeigesetz 2005 (FPG 2005)',
+      undefined,
+      {
+        ...fpgSec6,
+        Data: {
+          Metadaten: {
+            ...fpgSec6.Data.Metadaten,
+            Bundesrecht: {
+              ...fpgSec6.Data.Metadaten.Bundesrecht,
+              BrKons: {
+                ...fpgSec6.Data.Metadaten.Bundesrecht.BrKons,
+                ArtikelParagraphAnlage: '§ 0',
+              },
+            },
+          },
+        },
+      },
+      'NOR40278222',
+    ],
+    [
+      'Tiroler Bauordnung 2022 (TBO 2022)',
+      'tirol',
+      {
+        ...tboSec1,
+        Data: {
+          Metadaten: {
+            ...tboSec1.Data.Metadaten,
+            Landesrecht: {
+              ...tboSec1.Data.Metadaten.Landesrecht,
+              LrKons: {
+                ...tboSec1.Data.Metadaten.Landesrecht.LrKons,
+                ArtikelParagraphAnlage: '§ 0',
+              },
+            },
+          },
+        },
+      },
+      'LTI40053243',
+    ],
+    [
+      'Bauordnung für Wien (BO)',
+      'wien',
+      {
+        ...boWienSec60,
+        Data: {
+          Metadaten: {
+            ...boWienSec60.Data.Metadaten,
+            Landesrecht: {
+              ...boWienSec60.Data.Metadaten.Landesrecht,
+              LrKons: {
+                ...boWienSec60.Data.Metadaten.Landesrecht.LrKons,
+                ArtikelParagraphAnlage: '§ 0',
+              },
+            },
+          },
+        },
+      },
+      'LWI40016441',
+    ],
+  ] as const)(
+    'resolves bare year/state pair %s via § 0 in 1 request (#206)',
+    async (citation, state, headingHit, docNum) => {
+      searchLegislation.mockResolvedValueOnce(rawPage(headingHit));
+      const res = await runToolContract(risLookupCitation, {
+        citation,
+        in_force_as_of,
+        ...(state !== undefined && { state }),
+      });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: docNum },
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        sectionFrom: '0',
+        sectionTo: '0',
+      });
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each([
+    'EnergieabgabenvergütungsG (Art62 StrukturanpassungsG) §2 Abs1',
+    '§ 2 Abs. 1 EnergieabgabenvergütungsG (Art62 StrukturanpassungsG)',
+  ])(
+    'resolves %s in 2 requests via readShortLawName with no wasted § 0 (#206)',
+    async (citation) => {
+      searchLegislation.mockResolvedValueOnce(zeroHits()).mockResolvedValueOnce(rawPage(enabgSec2));
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(res.structuredContent).toMatchObject({
+        found: true,
+        kind: 'norm',
+        record: { document_number: 'NOR40243167', short_title: 'Energieabgabenvergütungsgesetz' },
+      });
+      expect(searchLegislation).toHaveBeenCalledTimes(2);
+      expect(searchLegislation.mock.calls.map(([q]) => [q.title, q.sectionFrom])).toEqual([
+        ['EnergieabgabenvergütungsG (Art62 StrukturanpassungsG)', '2'],
+        ['Energieabgabenvergütungsgesetz', '2'],
+      ]);
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it('retries shortened and umlaut titles after a paired § 0 miss while rejecting conflicting abbreviations (#206)', async () => {
+    const epigHit = makeBrKonsHit({
+      id: 'NOR40240001',
+      kurztitel: 'Epidemiegesetz 1950',
+      abkuerzung: 'EpiG',
+      section: '§ 1',
+      lawId: '10010265',
+      stammnorm: '186/1950',
+      organ: 'BGBl. Nr.',
+    });
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(rawPage(epigHit));
+    const epig = await runToolContract(risLookupCitation, {
+      citation: '§ 1 EpidemieG 1950 (EpiG)',
+      in_force_as_of,
+    });
+    expect(epig.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40240001', abbreviation: 'EpiG' },
+      resolution_note: expect.stringContaining(
+        'Title "EpidemieG 1950 (EpiG)" matched nothing, so it was read as "Epidemiegesetz 1950"',
+      ),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(3);
+    expectSameOnBothSurfaces(epig);
+
+    searchLegislation.mockReset();
+    const gebgHit = makeBrKonsHit({
+      id: 'NOR40240002',
+      kurztitel: 'Gebührengesetz 1957',
+      abkuerzung: 'GebG',
+      section: '§ 1',
+      lawId: '10003882',
+      stammnorm: '267/1957',
+      organ: 'BGBl. Nr.',
+    });
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(rawPage(gebgHit));
+    const gebg = await runToolContract(risLookupCitation, {
+      citation: '§ 1 Gebuehrengesetz 1957 (GebG)',
+      in_force_as_of,
+    });
+    expect(gebg.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'NOR40240002', abbreviation: 'GebG' },
+      resolution_note: expect.stringContaining('umlaut spelling'),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(3);
+    expectSameOnBothSurfaces(gebg);
+
+    searchLegislation.mockReset();
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(page('search-brkons-dsg-section-6.json'));
+    const conflict = await runToolContract(risLookupCitation, {
+      citation: '§ 6 DatenschutzG (EMRK)',
+      in_force_as_of,
+    });
+    expect(conflict.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(conflict);
+
+    searchLegislation.mockReset();
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(rawPage(gebgHit));
+    const umlautConflict = await runToolContract(risLookupCitation, {
+      citation: '§ 1 Gebuehrengesetz 1957 (EMRK)',
+      in_force_as_of,
+    });
+    expect(umlautConflict.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(umlautConflict);
+  });
+
+  it('names § 209 as not in force and suggests law_id + include_all_versions: true on confirmed-law miss (#206)', async () => {
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(rawPage(stgbHeading))
+      .mockResolvedValueOnce(zeroHits());
+    const res = await runToolContract(risLookupCitation, {
+      citation: '§ 209 Strafgesetzbuch (StGB)',
+      in_force_as_of,
+    });
+    expect(res.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    const guidance = (res.structuredContent as { guidance: string }).guidance;
+    expect(guidance).toContain('§ 209');
+    expect(guidance).toContain('10002296');
+    expect(guidance).toContain('include_all_versions: true');
+    expect(guidance).not.toContain('Could not verify');
+    expect(guidance).not.toContain('section_from: "0"');
+    expect(searchLegislation).toHaveBeenCalledTimes(3);
+    expectSameOnBothSurfaces(res);
+  });
+
+  it('keeps guards active on literal fallback: other-act, lettered sections, conflicts, protocols, EU-abbr, and jurisdiction (#206)', async () => {
+    // 1. other-act: PassG-DV is named and never returned
+    searchLegislation.mockResolvedValueOnce(page('search-brkons-passg-section-14.json'));
+    const passg = await runToolContract(risLookupCitation, {
+      citation: '§ 14 Passgesetz (PassG)',
+      in_force_as_of,
+    });
+    expect(passg.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('PassG-DV'),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(passg);
+
+    // 2. lettered neighbor sections: ApoG § 62a/§ 62b named and never returned
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(page('search-brkons-apog-section-62.json'));
+    const apog = await runToolContract(risLookupCitation, {
+      citation: '§ 62 Apothekengesetz (ApoG)',
+      in_force_as_of,
+    });
+    expect(apog.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('ApoG § 62a'),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(apog);
+
+    // 3. conflicting law returned on literal page never resolves
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(page('search-brkons-dsg-section-6.json'));
+    const dsgEmrk = await runToolContract(risLookupCitation, {
+      citation: '§ 6 Datenschutzgesetz (EMRK)',
+      in_force_as_of,
+    });
+    expect(dsgEmrk.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(dsgEmrk);
+
+    // 4. B-GlBG alone never resolves for Gleichbehandlungsgesetz (GlBG)
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(
+      rawPage(
+        makeBrKonsHit({
+          id: 'NOR40229498',
+          kurztitel: 'Bundes-Gleichbehandlungsgesetz',
+          abkuerzung: 'B-GlBG',
+          section: '§ 17',
+          lawId: '10008858',
+          stammnorm: '100/1993',
+        }),
+      ),
+    );
+    const bglbgOnly = await runToolContract(risLookupCitation, {
+      citation: '§ 17 Gleichbehandlungsgesetz (GlBG)',
+      in_force_as_of,
+    });
+    expect(bglbgOnly.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(bglbgOnly);
+
+    // 5. Protocol alone on literal page never resolves for main convention
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(
+      rawPage(
+        makeBrKonsHit({
+          id: 'NOR11000467',
+          kurztitel: 'Europäische Menschenrechtskonvention (Protokoll Nr. 4)',
+          abkuerzung: 'EMRK',
+          section: 'Art. 6',
+          lawId: '10000465',
+          stammnorm: '434/1969',
+          organ: 'BGBl. Nr.',
+        }),
+      ),
+    );
+    const protocolOnly = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 Europäische Menschenrechtskonvention (EMRK)',
+      in_force_as_of,
+    });
+    expect(protocolOnly.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(protocolOnly);
+
+    // 6. EU-abbr pair keeps EUR-Lex guidance even if literal page returns a non-matching hit
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(page('search-brkons-dsg-section-6.json'));
+    const dsgvo = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 Datenschutz-Grundverordnung (DSGVO)',
+      in_force_as_of,
+    });
+    expect(dsgvo.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('EUR-Lex'),
+    });
+    expectSameOnBothSurfaces(dsgvo);
+
+    // 7. Wrong jurisdiction hit rejected
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(rawPage(stggArt5));
+    const wrongState = await runToolContract(risLookupCitation, {
+      citation: 'Art. 5 Staatsgrundgesetz (StGG)',
+      state: 'wien',
+      in_force_as_of,
+    });
+    expect(wrongState.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(wrongState);
+  });
+
+  it('composes cleanly with #205 on dotted and comma state law pairs in iVm chains (#206)', async () => {
+    const stmkHit = makeLrKonsHit({
+      id: 'LST40025386',
+      state: 'Steiermark',
+      kurztitel: 'Steiermärkisches Baugesetz',
+      abkuerzung: 'Stmk. BauG',
+      section: '§ 26',
+      lawId: '20000070',
+      stammnorm: '59/1995',
+    });
+    searchLegislation.mockResolvedValueOnce(rawPage(stmkHit));
+    const stmk = await runToolContract(risLookupCitation, {
+      citation: '§ 26 Steiermärkisches Baugesetz (Stmk. BauG) iVm § 42 AVG',
+      state: 'steiermark',
+      in_force_as_of,
+    });
+    expect(stmk.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'LST40025386' },
+      resolution_note: expect.stringContaining('The entry also cites § 42 AVG —'),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(stmk);
+
+    searchLegislation.mockReset();
+    searchLegislation.mockResolvedValueOnce(rawPage(tboSec1));
+    const tirol = await runToolContract(risLookupCitation, {
+      citation: '§ 1 Bauordnung 2022, Tiroler (TBO 2022) iVm § 42 AVG',
+      state: 'tirol',
+      in_force_as_of,
+    });
+    expect(tirol.structuredContent).toMatchObject({
+      found: true,
+      record: { document_number: 'LTI40053243' },
+      resolution_note: expect.stringContaining('The entry also cites § 42 AVG —'),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(tirol);
+  });
+
+  it('guards title-only year mismatches, EU-pair fallback retries, and lettered Artikel fallback wording (#206)', async () => {
+    const stgbSec1 = makeBrKonsHit({
+      id: 'NOR12029544',
+      kurztitel: 'Strafgesetzbuch',
+      abkuerzung: 'StGB',
+      section: '§ 1',
+      lawId: '10002296',
+      stammnorm: '60/1974',
+    });
+    searchLegislation.mockResolvedValueOnce(rawPage(stgbSec1));
+    const wrongYear = await runToolContract(risLookupCitation, {
+      citation: '§ 1 Strafgesetzbuch 2005 (StGB)',
+      in_force_as_of,
+    });
+    expect(wrongYear.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(wrongYear);
+
+    searchLegislation.mockReset();
+    const unrelatedDsg = makeBrKonsHit({
+      id: 'NOR40195905',
+      kurztitel: 'Datenschutzgesetz',
+      abkuerzung: 'DSG',
+      section: 'Art. 6',
+      lawId: '10001597',
+      stammnorm: '165/1999',
+    });
+    searchLegislation.mockResolvedValueOnce(rawPage(unrelatedDsg));
+    const euPair = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 Europaeische Datenschutz-Grundverordnung (DSGVO)',
+      in_force_as_of,
+    });
+    expect(euPair.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('EUR-Lex'),
+    });
+    expect(searchLegislation).toHaveBeenCalledTimes(1);
+    expectSameOnBothSurfaces(euPair);
+
+    searchLegislation.mockReset();
+    const emrkSec0 = makeBrKonsHit({
+      id: 'NOR11000220',
+      kurztitel: 'Europäische Menschenrechtskonvention',
+      abkuerzung: 'EMRK',
+      section: '§ 0',
+      lawId: '10000308',
+      stammnorm: '210/1958',
+    });
+    const emrkArt2a = makeBrKonsHit({
+      id: 'NOR40000001',
+      kurztitel: 'Europäische Menschenrechtskonvention',
+      abkuerzung: 'EMRK',
+      section: 'Art. 2a',
+      lawId: '10000308',
+      stammnorm: '210/1958',
+    });
+    searchLegislation
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(rawPage(emrkSec0))
+      .mockResolvedValueOnce(zeroHits())
+      .mockResolvedValueOnce(rawPage(emrkArt2a));
+    const artFallback = await runToolContract(risLookupCitation, {
+      citation: 'Art. 2 § 1 Europäische Menschenrechtskonvention (EMRK)',
+      in_force_as_of,
+    });
+    expect(artFallback.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('matched no exact Artikel'),
+    });
+    expect((artFallback.structuredContent as { guidance?: string }).guidance).not.toContain(
+      'which matched nothing',
+    );
+    expectSameOnBothSurfaces(artFallback);
+  });
+
+  it.each<[string, (n: number) => string]>([
+    [
+      'repeated parentheses in pair',
+      (n) => `§ 6 Datenschutzgesetz ${'()'.repeat(Math.floor(n / 2))}(DSG)`,
+    ],
+    [
+      'repeated Art keyword inside parens',
+      (n) => `§ 6 Datenschutzgesetz (${'Art '.repeat(Math.floor(n / 4))}DSG)`,
+    ],
+    [
+      'repeated Paragraph keyword inside parens',
+      (n) => `§ 6 Datenschutzgesetz (${'Paragraph '.repeat(Math.floor(n / 10))}DSG)`,
+    ],
+    [
+      'repeated Anlage keyword inside parens',
+      (n) => `§ 6 Datenschutzgesetz (${'Anlage '.repeat(Math.floor(n / 7))}DSG)`,
+    ],
+    ['long line ending in newline break', (n) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`],
+    [
+      'CRLF breaks throughout pair',
+      (n) => `§ 6 Datenschutzgesetz${'  \r\n'.repeat(Math.floor(n / 4))}(DSG)`,
+    ],
+  ])('stays linear (#206): %s', { timeout: 0 }, async (_shape, build) => {
+    searchLegislation.mockResolvedValue(zeroHits());
+    await expectLinearResolution(build, {}, 1_250);
+  });
+});

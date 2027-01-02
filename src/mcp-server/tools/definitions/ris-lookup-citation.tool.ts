@@ -34,6 +34,7 @@ import { composeText } from '@/services/ris/compose-text.js';
 import { type DocumentLink, readDocumentLink } from '@/services/ris/document-link.js';
 import {
   comparableLawName,
+  type LawNameStanding,
   type LawPair,
   lawNameStanding,
   matchesFederalAbbreviation,
@@ -41,6 +42,8 @@ import {
   matchShortLawName,
   normalizeGenitiveLawTitle,
   originalGazetteYear,
+  pairAbbreviationCompatible,
+  pairCompatible,
   readLawName,
   readLawPair,
   readShortLawName,
@@ -1499,13 +1502,19 @@ function sectionFirstLaw(segment: string): SectionFirstAnalysis | undefined {
   const versionIndex = findSpecificVersionClause(rawTail, true)?.index ?? rawTail.length;
   const scanRange = rawTail.slice(0, versionIndex);
   const firstProvIdx = NORM_EXPLICIT.exec(scanRange)?.index;
+  const withinParen = withinParenTest(scanRange);
   let joinerCut = rawTail.length;
   for (const match of scanRange.matchAll(JOINER_MATCH)) {
+    if (firstProvIdx !== undefined && match.index >= firstProvIdx) break;
+    if (withinParen(match.index)) continue;
     const prevEnd = skipTrailingSpaces(scanRange, match.index);
     if (match[0].toLowerCase() === 'und' && scanRange.charAt(prevEnd - 1) === '-') continue;
-    if (IVM_JOINER.test(match[0]) || (firstProvIdx !== undefined && match.index < firstProvIdx)) {
+    if (IVM_JOINER.test(match[0])) {
       joinerCut = match.index;
       break;
+    }
+    if (firstProvIdx !== undefined) {
+      joinerCut = match.index;
     }
   }
   const beforeJoiner = rawTail.slice(0, joinerCut).trimEnd();
@@ -1538,43 +1547,548 @@ function sectionFirstLaw(segment: string): SectionFirstAnalysis | undefined {
   return { kind: 'own_law', law, ...(article !== undefined && { article }) };
 }
 
+const ORDINAL_LED_START = new RegExp(`^${ORDINAL_LED_WORD}`);
+/** Joiners that never appear inside a law's own title ("iVm", "in Verbindung mit", "bzw."). */
+const NON_TITLE_JOINER_WORD = /^(?:i\.?\s*v\.?\s*m\.?|in\s+verbindung\s+mit|bzw\.?)$/i;
+/** Joiners that commonly appear inside an Austrian law's own title (`und`, `oder`, `sowie`, `u.`). */
+const SECTION_FIRST_TITLE_JOINER = /^(?:und|oder|sowie|u\.?)$/i;
+/** A single word joiner or sentence preposition right before a provision — never a law name. */
+const SINGLE_NON_LAW_CONNECTOR = new RegExp(`^(?:${WORD_JOINER}|${LAW_FIRST_SENTENCE_WORD})$`);
+
+interface ParenSpan {
+  readonly end: number;
+  readonly start: number;
+}
+
 /**
- * Inspect disjoint intervals between commas. A law name can only open another cite after a
- * provision, so commas inside the opening title survive. Keep version clauses, promulgation
- * gazettes and sub-provisions with their owner. A second law can itself set its provision off
- * with a comma ("DSG § 6, B-VG, Art 9").
+ * Maximal balanced `(...)` spans in `s`, sorted by `start` and disjoint, computed in one
+ * linear pass. Unmatched openers never produce a span, so unclosed `(` never swallows the rest.
+ */
+function balancedParenSpans(s: string): readonly ParenSpan[] {
+  const stack: number[] = [];
+  const spans: ParenSpan[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code === 40) {
+      stack.push(i);
+    } else if (code === 41) {
+      const start = stack.pop();
+      if (start === undefined) continue;
+      while ((spans.at(-1)?.start ?? -1) > start) spans.pop();
+      spans.push({ start, end: i });
+    }
+  }
+  return spans;
+}
+
+/**
+ * Monotonic predicate testing whether `index` lies strictly inside a precomputed balanced
+ * `(...)` span. Callers query ascending indices for O(n) total work.
+ */
+function withinParenSpans(spans: readonly ParenSpan[]): (index: number) => boolean {
+  if (spans.length === 0) return () => false;
+  let at = 0;
+  return (index) => {
+    while ((spans[at]?.end ?? Number.POSITIVE_INFINITY) < index) at++;
+    const span = spans[at];
+    return span !== undefined && span.start < index && index < span.end;
+  };
+}
+
+/**
+ * Monotonic predicate testing whether `index` lies strictly inside a balanced `(...)` span.
+ * Callers query ascending indices for O(n) total work.
+ */
+function withinParenTest(s: string): (index: number) => boolean {
+  return s.includes('(') ? withinParenSpans(balancedParenSpans(s)) : () => false;
+}
+
+/**
+ * Inverted Austrian Bundesland adjective closing a comma-inverted state title (", Tiroler",
+ * ", Vorarlberger", ", Steiermärkisches", ", Tiroler (TBO 2022)"): never opens a new law.
+ */
+const INVERTED_STATE_ADJECTIVE =
+  /^(?:burgenl(?:ä|ae)ndische[rs]?|k(?:ä|ae)rntner|nieder(?:ö|oe)sterreichische[rs]?|ober(?:ö|oe)sterreichische[rs]?|salzburger|stei(?:erm(?:ä|ae)rk|r)ische[rs]?|tiroler|vorarlberger|wiener)(?:\s+\([^()]+\))?$/i;
+/** Generic RIS inverted Art.-15a-B-VG agreement suffix with no topic words of its own. */
+const BARE_ART15A_SUFFIX =
+  /^(?:vereinbarung|vereinb\.)\s+(?:gem(?:äß|aess|äss|\.)\s+)?art\.?\s*15a\s+b-vg$/i;
+/** Ordinal-only subordinate act suffix (", Erste Durchführungsverordnung", ", 2. Novelle"). */
+const BARE_ORDINAL_SUBORDINATE = new RegExp(
+  String.raw`^(?:${ORDINAL_WORD}|\d+\.)\s+(?:durchführungsverordnung|novelle|änderung|abänderung|kundmachung)$`,
+  'i',
+);
+const LAW_HEAD_CLAUSE_BREAK = new Set([
+  'am',
+  'an',
+  'auf',
+  'aus',
+  'bei',
+  'beim',
+  'betr.',
+  'betreffend',
+  'bezüglich',
+  'das',
+  'dem',
+  'den',
+  'der',
+  'des',
+  'die',
+  'durch',
+  'ein',
+  'eine',
+  'einem',
+  'einen',
+  'einer',
+  'eines',
+  'für',
+  'gegen',
+  'gegenüber',
+  'gem.',
+  'gemäß',
+  'hinsichtlich',
+  'im',
+  'in',
+  'laut',
+  'lt.',
+  'mit',
+  'nach',
+  'ohne',
+  'samt',
+  'über',
+  'unter',
+  'vom',
+  'von',
+  'vor',
+  'wodurch',
+  'womit',
+  'zu',
+  'zum',
+  'zur',
+  'zwischen',
+]);
+const LAW_HEAD_NOUN =
+  /(?:gesetzbuch|gesetz|verordnung|verordn\.?|ordnung|vertrag|statut|übereinkommen|uebereinkommen|abkommen|kundmachung|änderung|abänderung|durchführung|aufhebung|novelle|satzung|konvention|charta|beschluss|erlass|entschließung|vereinbarung|vereinb\.?|richtlinie)$/i;
+const SHORTENED_LAW_TOKEN = /[a-zäöüß](?:VO|OG|G|O|V)\.?$/;
+const LEADING_LAW_PREFIX =
+  /^(?:(?:bgld|burgenl|ktn|krnt|k(?:ä|ae)rntn?|n(?:ö|oe)|o(?:ö|oe)|sbg|salzbg?|slbg|stmk|steierm|steir|tir|vlbg|vbg|vorarlbg?|wr|allg|österr|oesterr|st)\.?|s\.)\s+/i;
+const BARE_PREFIX_ONLY =
+  /^(?:bgld|burgenl|ktn|krnt|k(?:ä|ae)rntn?|n(?:ö|oe)|o(?:ö|oe)|sbg|salzbg?|slbg|stmk|steierm|steir|tir|vlbg|vbg|vorarlbg?|wr|allg|österr|oesterr|st|s)\.?$/i;
+const STATE_NAME_LOWER = new Set(RIS_STATES.map((s) => s.name.toLowerCase()));
+
+/**
+ * True when `clean` is a single-token law abbreviation (optionally after an ordinal or state
+ * prefix and optionally followed by a 4-digit year or `[für] <State>`), such as `B-VG`,
+ * `AVG 1991`, `Stmk. BauG`, `Oö. AOG`, `S. BVB-KG`, `1. COVID-19-JuBG`, `BO für Wien`, `Geo.`.
+ * Rejects plain Title-Case German words (`Tiroler`, `Soziales`, `Arbeit`) and multi-word tails.
+ */
+function isCompactLawAbbreviation(clean: string): boolean {
+  let core = clean
+    .replace(/^\d+\.\s?/, '')
+    .replace(LEADING_LAW_PREFIX, '')
+    .trim();
+  const yearTok = readTrailingWord(core, core.length);
+  if (yearTok !== undefined && /^\d{4}$/.test(yearTok.word)) {
+    core = core.slice(0, yearTok.start).trimEnd();
+  }
+  const stateTok = readTrailingWord(core, core.length);
+  if (stateTok !== undefined && STATE_NAME_LOWER.has(stateTok.word.toLowerCase())) {
+    let trimmed = core.slice(0, stateTok.start).trimEnd();
+    const prepTok = readTrailingWord(trimmed, trimmed.length);
+    if (prepTok !== undefined && prepTok.word.toLowerCase() === 'für') {
+      trimmed = trimmed.slice(0, prepTok.start).trimEnd();
+    }
+    if (trimmed !== '') core = trimmed;
+  }
+  if (core.length < 2 || !LATIN_LETTER.test(core) || BARE_PREFIX_ONLY.test(core)) return false;
+  for (let i = 0; i < core.length; i++) {
+    if (isWhitespaceChar(core.charAt(i))) return false;
+  }
+  for (let i = 1; i < core.length; i++) {
+    if (/[A-ZÄÖÜ]/.test(core.charAt(i))) return true;
+  }
+  return core.endsWith('.') && /^[A-ZÄÖÜ]/.test(core);
+}
+
+/** True when `clean` carries a nominative legal act head noun or shortened law suffix before any clause break. */
+function hasLawHeadNoun(clean: string): boolean {
+  let i = 0;
+  while (i < clean.length) {
+    while (i < clean.length && isWhitespaceChar(clean.charAt(i))) i++;
+    if (i >= clean.length) break;
+    const start = i;
+    while (i < clean.length && !isWhitespaceChar(clean.charAt(i))) i++;
+    const token = clean.slice(start, i);
+    if (LAW_HEAD_CLAUSE_BREAK.has(token.toLowerCase())) return false;
+    const tail = token.length > 24 ? token.slice(-24) : token;
+    if (LAW_HEAD_NOUN.test(tail) || SHORTENED_LAW_TOKEN.test(tail)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when `raw` names an independent law or opens a law title (`B-VG`, `AVG`, `Abgabengesetz`,
+ * `Bauordnung 2022`, `Verordnung des Bundesministers für Arbeit`, `Stmk. BauG`) rather than a
+ * comma/joiner continuation tail (`Tiroler`, `Gesundheit und Soziales`, `Soziales`,
+ * `Vereinbarung gemäß Art. 15a B-VG`). Runs in O(|raw|).
+ */
+function isStandaloneLawHead(raw: string): boolean {
+  const candidate = dropLeadingArticle(raw.trim());
+  const clean = lawOf(candidate, false).trim();
+  if (
+    !clean ||
+    !/^(?:\d+\.\s?)?(?:[A-ZÄÖÜ]|e[A-ZÄÖÜ])/.test(clean) ||
+    INVERTED_STATE_ADJECTIVE.test(clean) ||
+    BARE_ART15A_SUFFIX.test(clean) ||
+    BARE_ORDINAL_SUBORDINATE.test(clean) ||
+    SUB_PROVISION.test(clean) ||
+    BARE_SUB_KEYWORD.test(clean) ||
+    SENTENCE_WORDS_ONLY.test(clean) ||
+    NON_LAW_MODIFIER.test(clean) ||
+    isOrdinalsOnly(clean)
+  ) {
+    return false;
+  }
+  if (readLawPair(clean) !== undefined || resolveFederalAlias(clean) !== undefined) {
+    return true;
+  }
+  return isCompactLawAbbreviation(clean) || hasLawHeadNoun(clean);
+}
+
+/** Index of the first qualifying after-law provision outside balanced parens in `scope`, or -1. */
+function findFirstDirectProvision(scope: string, parenSpans: readonly ParenSpan[]): number {
+  const insideParen = withinParenSpans(parenSpans);
+  for (const match of scope.matchAll(AFTER_LAW)) {
+    if (insideParen(match.index)) continue;
+    const prev = readTrailingWord(scope, match.index);
+    if (
+      prev === undefined ||
+      prev.word.endsWith(',') ||
+      !/[A-Za-zÄÖÜäöüß0-9).]$/.test(prev.word) ||
+      SINGLE_NON_LAW_CONNECTOR.test(prev.word)
+    ) {
+      continue;
+    }
+    if (provisionNumber(scope, match, 'after-law') !== undefined) {
+      return match.index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Return the law text preceding the opening direct provision when `raw` opens directly with a
+ * law-first norm (`FPG § 52`, `StPO §252`, `Bgld. BauG § 1`, `Gesetz über Arbeit und Soziales § 5`),
+ * or `undefined` when it is a title tail before a joiner (`BauG iVm § 42 AVG`, `BVB-KG und AVG § 42`,
+ * `BauO 1996 und AVG § 42`, `Gesundheit und Soziales iVm AVG § 5`), a title phrase citing another
+ * provision (`Vereinbarung gemäß Art. 15a B-VG`), or a comma-spanning fragment with
+ * `allowCommaBeforeProvision` false. Runs in O(|raw|).
+ */
+function directLawFirstHead(
+  raw: string,
+  allowCommaBeforeProvision: boolean,
+  allowDateStart = false,
+): string | undefined {
+  const text = raw.trim();
+  if (!text || SECTION_LEAD.test(text) || STARTS_WITH_WORD_JOINER.test(text)) return undefined;
+  if (!(allowDateStart ? ORDINAL_LED_START : LAW_START).test(text)) return undefined;
+
+  const parenSpans = text.includes('(') ? balancedParenSpans(text) : [];
+  let firstComma = -1;
+  if (text.includes(',')) {
+    const insideParen = withinParenSpans(parenSpans);
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 44 && !insideParen(i)) {
+        firstComma = i;
+        break;
+      }
+    }
+  }
+
+  let firstProvIdx =
+    firstComma >= 0 ? findFirstDirectProvision(text.slice(0, firstComma), parenSpans) : -1;
+  if (firstProvIdx < 0) {
+    if (firstComma >= 0 && !allowCommaBeforeProvision) return undefined;
+    firstProvIdx = findFirstDirectProvision(text, parenSpans);
+  }
+  if (firstProvIdx < 0) return undefined;
+
+  const insideParenJoin = withinParenSpans(parenSpans);
+  const beforeProv = text.slice(0, firstProvIdx);
+  const joiners: { readonly end: number; readonly start: number }[] = [];
+  for (const jm of beforeProv.matchAll(JOINER_MATCH)) {
+    if (insideParenJoin(jm.index)) continue;
+    const prevEnd = skipTrailingSpaces(beforeProv, jm.index);
+    if (jm[0].toLowerCase() === 'und' && beforeProv.charAt(prevEnd - 1) === '-') continue;
+    if (NON_TITLE_JOINER_WORD.test(jm[0])) return undefined;
+    if (SECTION_FIRST_TITLE_JOINER.test(jm[0])) {
+      joiners.push({ start: jm.index, end: jm.index + jm[0].length });
+    }
+  }
+  for (let j = 0; j < joiners.length; j++) {
+    const from = joiners[j]?.end ?? 0;
+    const to = j + 1 < joiners.length ? (joiners[j + 1]?.start ?? firstProvIdx) : firstProvIdx;
+    if (isStandaloneLawHead(beforeProv.slice(from, to))) return undefined;
+  }
+
+  return beforeProv.trimEnd();
+}
+
+/**
+ * True when `raw` opens directly with a law-first norm (`FPG § 52`, `StPO §252`,
+ * `Bgld. BauG § 1`), or — when `allowCommaBeforeProvision` is true — a bare law followed by a
+ * comma and a lawless provision (`DSG, § 6`).
+ */
+function opensLawFirstNorm(
+  raw: string,
+  allowCommaBeforeProvision: boolean,
+  allowDateStart = false,
+): boolean {
+  const text = raw.trim();
+  if (!text || SECTION_LEAD.test(text) || STARTS_WITH_WORD_JOINER.test(text)) return false;
+  if (!(allowDateStart ? ORDINAL_LED_START : LAW_START).test(text)) return false;
+
+  if (allowCommaBeforeProvision && text.includes(',')) {
+    const parenSpans = text.includes('(') ? balancedParenSpans(text) : [];
+    const insideParen = withinParenSpans(parenSpans);
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 44 && !insideParen(i)) {
+        const beforeComma = text.slice(0, i).trim();
+        const afterComma = text.slice(i + 1).trim();
+        if (INITIAL_PROVISION.test(afterComma)) {
+          return isBareLaw(lawOf(beforeComma)) && sectionFirstLaw(afterComma) === undefined;
+        }
+        break;
+      }
+    }
+  }
+
+  return directLawFirstHead(text, allowCommaBeforeProvision, allowDateStart) !== undefined;
+}
+
+type SegmentState = 'closed_provision' | 'opening_law' | 'section_first';
+
+/**
+ * Determine the trailing norm state of one comma-free interval so `provisionSegments` knows
+ * whether a following comma can still belong to an open title (`opening_law` / `section_first`)
+ * or follows a completed provision (`closed_provision`).
+ */
+function segmentStateAfter(
+  part: string,
+  explicit: boolean,
+  directLawFirst: boolean,
+  prevState: SegmentState | undefined,
+): SegmentState {
+  if (explicit || directLawFirst) {
+    const split = splitJoinedSegment(part, false);
+    const tail = split.joined.at(-1) ?? split.base;
+    if (SECTION_LEAD.test(tail)) {
+      return sectionFirstLaw(tail) !== undefined ? 'section_first' : 'closed_provision';
+    }
+    return 'closed_provision';
+  }
+  if (prevState === undefined) return 'opening_law';
+  const withinParen = withinParenTest(part);
+  let lastIvmEnd = -1;
+  for (const m of part.matchAll(JOINER_MATCH)) {
+    if (!withinParen(m.index) && IVM_JOINER.test(m[0])) lastIvmEnd = m.index + m[0].length;
+  }
+  if (lastIvmEnd >= 0) {
+    const afterIvm = part.slice(lastIvmEnd).trim();
+    if (SECTION_LEAD.test(afterIvm)) {
+      return sectionFirstLaw(afterIvm) !== undefined ? 'section_first' : 'closed_provision';
+    }
+    if (opensLawFirstNorm(afterIvm, false)) return 'closed_provision';
+  }
+  return prevState;
+}
+
+/**
+ * Inspect disjoint intervals between commas (outside balanced parentheses). Tracks the current
+ * segment's state — `opening_law` (law-first title before its provision), `section_first` (an
+ * open section-first law name where title commas stay intact), or `closed_provision` (a norm
+ * whose provision already ended) — so single- and multi-comma titles stay intact in first and
+ * later positions while comma-introduced laws and bare laws before `, §`/`Art.` still split.
  */
 function provisionSegments(entry: string): string[] {
+  const withinParen = withinParenTest(entry);
+  const boundIdx: number[] = [];
+  for (const boundary of entry.matchAll(PROVISION_BOUNDARY)) {
+    if (withinParen(boundary.index)) continue;
+    boundIdx.push(boundary.index);
+  }
+  if (boundIdx.length === 0) return [entry.trim()];
+
+  const partCount = boundIdx.length + 1;
+  const parts: string[] = new Array<string>(partCount);
+  const explicit: boolean[] = new Array<boolean>(partCount);
+  const directLawHeads: (string | undefined)[] = new Array<string | undefined>(partCount);
+  const directLawFirst: boolean[] = new Array<boolean>(partCount);
+  const isNonLawTail: boolean[] = new Array<boolean>(partCount);
+
+  for (let i = 0; i < partCount; i++) {
+    const from = i === 0 ? 0 : (boundIdx[i - 1] ?? 0) + 1;
+    const to = i < boundIdx.length ? (boundIdx[i] ?? entry.length) : entry.length;
+    const part = entry.slice(from, to).trim();
+    parts[i] = part;
+    const isExp = INITIAL_PROVISION.test(part);
+    explicit[i] = isExp;
+    const lawHead = isExp ? undefined : directLawFirstHead(part, false);
+    directLawHeads[i] = lawHead;
+    directLawFirst[i] = lawHead !== undefined;
+    if (i > 0) {
+      SUB_AT.lastIndex = 0;
+      isNonLawTail[i] =
+        isAfterLawCommaTail(entry, boundIdx[i - 1] ?? -1) ||
+        SUB_AT.test(part) ||
+        BARE_SUB_KEYWORD.test(part) ||
+        NON_LAW_MODIFIER.test(part);
+    } else {
+      isNonLawTail[i] = false;
+    }
+  }
+
+  /**
+   * True when interval `i` opens a law-first norm (possibly spanning title commas) or a bare law
+   * followed by an explicit lawless provision (`DSG § 6, B-VG, Art 9`, `AVG § 5, Verordnung …, § 3`).
+   */
+  const reachesProvision = new Uint8Array(partCount);
+  for (let i = partCount - 1; i >= 0; i--) {
+    if (explicit[i]) continue;
+    if (directLawFirst[i]) {
+      reachesProvision[i] = 1;
+      continue;
+    }
+    const part = parts[i] ?? '';
+    if (i > 0 && isNonLawTail[i]) continue;
+    if (!LAW_START.test(part) || STARTS_WITH_WORD_JOINER.test(part)) continue;
+    if (i + 1 < partCount) {
+      if (reachesProvision[i + 1] === 1) {
+        reachesProvision[i] = 1;
+      } else if (
+        explicit[i + 1] &&
+        readTrailingBareLaw(part) !== undefined &&
+        sectionFirstLaw(parts[i + 1] ?? '') === undefined
+      ) {
+        reachesProvision[i] = 1;
+      }
+    }
+  }
+
+  /**
+   * Indices `i >= 1` that genuinely open a new norm after an open `section_first` segment:
+   * a self-contained law-first norm (`FPG § 52`), the opening interval of a comma-bearing
+   * law-first norm (`Abgabengesetz, Tiroler § 1`, `Verordnung …, Gesundheit und Soziales § 3`),
+   * or a standalone bare law before a lawless explicit provision (`B-VG, Art 9`). First-position
+   * title continuations (`§ 1 Abgabengesetz, Tiroler, § 2`, `§ 3 Verordnung …, Gesundheit und
+   * Soziales, § 4`) stay unsplit. Computed in one right-to-left O(n) pass.
+   */
+  const opensAfterSectionFirst = new Uint8Array(partCount);
+  let tailKind: 'before_lawless_exp' | 'need_bare_law_head' | 'need_law_first_head' | 'none' =
+    'none';
+  let earliestLawFirstCandidate = -1;
+  for (let i = partCount - 1; i >= 1; i--) {
+    const part = parts[i] ?? '';
+    if (explicit[i]) {
+      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
+        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
+      }
+      tailKind = sectionFirstLaw(part) === undefined ? 'before_lawless_exp' : 'none';
+      earliestLawFirstCandidate = -1;
+      continue;
+    }
+    if (isNonLawTail[i]) {
+      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
+        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
+      }
+      tailKind = 'none';
+      earliestLawFirstCandidate = -1;
+      continue;
+    }
+    if (directLawFirst[i]) {
+      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
+        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
+      }
+      if (isStandaloneLawHead(directLawHeads[i] ?? '')) {
+        opensAfterSectionFirst[i] = 1;
+        tailKind = 'none';
+        earliestLawFirstCandidate = -1;
+      } else {
+        tailKind = 'need_law_first_head';
+        earliestLawFirstCandidate = i;
+      }
+      continue;
+    }
+    if (!LAW_START.test(part) || STARTS_WITH_WORD_JOINER.test(part)) {
+      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
+        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
+      }
+      tailKind = 'none';
+      earliestLawFirstCandidate = -1;
+      continue;
+    }
+    if (tailKind === 'before_lawless_exp') {
+      if (readTrailingBareLaw(part) === undefined) {
+        tailKind = 'none';
+      } else if (isStandaloneLawHead(part)) {
+        opensAfterSectionFirst[i] = 1;
+        tailKind = 'none';
+      } else {
+        tailKind = 'need_bare_law_head';
+      }
+    } else if (tailKind === 'need_bare_law_head') {
+      if (INVERTED_STATE_ADJECTIVE.test(part)) {
+        tailKind = 'none';
+      } else if (readTrailingBareLaw(part) !== undefined && isStandaloneLawHead(part)) {
+        opensAfterSectionFirst[i] = 1;
+        tailKind = 'none';
+      }
+    } else if (tailKind === 'need_law_first_head') {
+      if (INVERTED_STATE_ADJECTIVE.test(part)) {
+        if (earliestLawFirstCandidate >= 0) {
+          opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
+        }
+        tailKind = 'none';
+        earliestLawFirstCandidate = -1;
+      } else if (isStandaloneLawHead(part)) {
+        opensAfterSectionFirst[i] = 1;
+        tailKind = 'none';
+        earliestLawFirstCandidate = -1;
+      } else {
+        earliestLawFirstCandidate = i;
+      }
+    }
+  }
+  if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
+    opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
+  }
+
   const segments: string[] = [];
   let start = 0;
-  let seenProvision = false;
-  let previous = -1;
-  const consider = (end: number, nextIsProvision: boolean) => {
-    const part = entry.slice(previous + 1, end).trim();
-    const explicit = INITIAL_PROVISION.test(part);
-    const afterLaw = PROVISION_AFTER_LAW.test(part);
-    SUB_AT.lastIndex = 0;
-    const newLaw =
-      seenProvision &&
-      !explicit &&
-      !isAfterLawCommaTail(entry, previous) &&
-      !SUB_AT.test(part) &&
-      !BARE_SUB_KEYWORD.test(part) &&
-      !NON_LAW_MODIFIER.test(part) &&
-      ((afterLaw && LAW_START.test(part) && !STARTS_WITH_WORD_JOINER.test(part)) ||
-        (nextIsProvision && readTrailingBareLaw(part) !== undefined));
-    if (previous >= 0 && (explicit || newLaw)) {
-      segments.push(entry.slice(start, previous).trim());
-      start = previous + 1;
+  let segState: SegmentState = segmentStateAfter(
+    parts[0] ?? '',
+    explicit[0] === true,
+    directLawFirst[0] === true,
+    undefined,
+  );
+  for (let i = 1; i < partCount; i++) {
+    const part = parts[i] ?? '';
+    const isExp = explicit[i] === true;
+    const isLaw = directLawFirst[i] === true;
+    const nonLaw = isNonLawTail[i] === true;
+    const splitHere =
+      isExp ||
+      (!nonLaw &&
+        ((segState === 'closed_provision' && reachesProvision[i] === 1) ||
+          (segState === 'section_first' && opensAfterSectionFirst[i] === 1)));
+    if (splitHere) {
+      const boundary = boundIdx[i - 1] ?? 0;
+      segments.push(entry.slice(start, boundary).trim());
+      start = boundary + 1;
+      segState = segmentStateAfter(part, isExp, isLaw, undefined);
+    } else {
+      segState = segmentStateAfter(part, false, !nonLaw && isLaw, segState);
     }
-    seenProvision ||= explicit || afterLaw;
-    previous = end;
-  };
-  for (const boundary of entry.matchAll(PROVISION_BOUNDARY)) {
-    SECTION_FIRST_HEAD_AT.lastIndex = skipSpaces(entry, boundary.index + 1);
-    consider(boundary.index, SECTION_FIRST_HEAD_AT.test(entry));
   }
-  consider(entry.length, false);
   segments.push(entry.slice(start).trim());
   return segments;
 }
@@ -1681,8 +2195,10 @@ function startsWithGazettePrefix(text: string): boolean {
  * follows — a trailing bare law ("DSG §5 iVm B-VG" before ", Art 9").
  */
 function splitJoinedSegment(segment: string, hasFollowingComma: boolean): JoinedSegmentSplit {
+  const withinParen = withinParenTest(segment);
   const tokens: { readonly end: number; readonly start: number; readonly word: string }[] = [];
   for (const match of segment.matchAll(JOINER_MATCH)) {
+    if (withinParen(match.index)) continue;
     const prevEnd = skipTrailingSpaces(segment, match.index);
     if (match[0].toLowerCase() === 'und' && segment.charAt(prevEnd - 1) === '-') continue;
     tokens.push({ end: match.index + match[0].length, start: match.index, word: match[0] });
@@ -1699,7 +2215,13 @@ function splitJoinedSegment(segment: string, hasFollowingComma: boolean): Joined
     const start = j === 0 ? 0 : (tokens[j - 1]?.end ?? 0);
     const end = j < tokens.length ? (tokens[j]?.start ?? segment.length) : segment.length;
     const text = segment.slice(start, end).trim();
-    const explicit = NORM_EXPLICIT.test(text);
+    const explicit =
+      NORM_EXPLICIT.test(text) &&
+      (SECTION_LEAD.test(text) ||
+        opensLawFirstNorm(dropLeadingArticle(text), true) ||
+        RECITAL_ONLY.test(text) ||
+        RECITAL_FIRST.test(text) ||
+        RECITAL_AFTER.test(text));
     starts[j] = start;
     ends[j] = end;
     texts[j] = text;
@@ -1722,38 +2244,43 @@ function splitJoinedSegment(segment: string, hasFollowingComma: boolean): Joined
     }
     let candidateStartInterval = j;
     if (!SECTION_LEAD.test(currentText)) {
-      let k = j;
-      while (k - 1 > lastSeenProvIdx) {
-        const joiner = tokens[k - 1];
-        const prevText = texts[k - 1] ?? '';
-        if (
-          joiner !== undefined &&
-          TITLE_INTERNAL_JOINER.test(joiner.word) &&
-          isTitleContinuationCandidate(prevText)
-        ) {
-          k--;
-        } else {
-          break;
+      const currentLawHead = directLawFirstHead(dropLeadingArticle(currentText), true);
+      if (currentLawHead === undefined || !isStandaloneLawHead(currentLawHead)) {
+        let k = j;
+        while (k - 1 > lastSeenProvIdx) {
+          const joiner = tokens[k - 1];
+          const prevText = texts[k - 1] ?? '';
+          if (
+            joiner !== undefined &&
+            TITLE_INTERNAL_JOINER.test(joiner.word) &&
+            isTitleContinuationCandidate(prevText)
+          ) {
+            k--;
+            if (isStandaloneLawHead(prevText)) break;
+          } else {
+            break;
+          }
         }
+        candidateStartInterval = k;
       }
-      candidateStartInterval = k;
     }
     lastSeenProvIdx = j;
     const pieceStartPos = starts[candidateStartInterval] ?? 0;
     const pieceEndPos = ends[j] ?? segment.length;
     const probeText = segment.slice(pieceStartPos, pieceEndPos).trim();
+    const probeLaw = dropLeadingArticle(probeText);
     const boundaryJoiner = tokens[candidateStartInterval - 1];
     const allowedPastVersion =
       !inVersion ||
       (!startsWithGazettePrefix(probeText) &&
         ((boundaryJoiner !== undefined && IVM_JOINER.test(boundaryJoiner.word)) ||
           probeText.includes('§') ||
-          (!/^\d+\./.test(dropLeadingArticle(probeText)) &&
+          (!/^\d+\./.test(probeLaw) &&
             (!SECTION_LEAD.test(probeText) || sectionFirstLaw(probeText)?.kind === 'own_law'))));
     const valid =
       allowedPastVersion &&
       (SECTION_LEAD.test(probeText) ||
-        parseAbbreviationFirst(dropLeadingArticle(probeText)) !== null);
+        (opensLawFirstNorm(probeLaw, true) && parseAbbreviationFirst(probeLaw) !== null));
     if (valid) {
       pieceStartIntervals.push(candidateStartInterval);
       lastProvIdx = j;
@@ -1767,8 +2294,14 @@ function splitJoinedSegment(segment: string, hasFollowingComma: boolean): Joined
   let lastIncludedInterval = intervalCount - 1;
   if (hasFollowingComma && lastProvIdx < intervalCount - 1) {
     const trailingJoiner = tokens[intervalCount - 2];
+    const lastPieceHead = texts[pieceStartIntervals.at(-1) ?? 0] ?? '';
+    const titleInternalJoiner =
+      SECTION_LEAD.test(lastPieceHead) &&
+      trailingJoiner !== undefined &&
+      SECTION_FIRST_TITLE_JOINER.test(trailingJoiner.word);
     const allowedBare =
-      !inVersion || (trailingJoiner !== undefined && IVM_JOINER.test(trailingJoiner.word));
+      !titleInternalJoiner &&
+      (!inVersion || (trailingJoiner !== undefined && IVM_JOINER.test(trailingJoiner.word)));
     if (allowedBare) {
       const trailingCandidate = texts[intervalCount - 1] ?? '';
       const bare = readTrailingBareLaw(trailingCandidate);
@@ -1912,8 +2445,14 @@ function parseJoinedParts(
     const cleaned = dropLeadingArticle(piece);
     let parsed = parseAbbreviationFirst(cleaned);
     if (parsed === null) {
-      const comma = cleaned.indexOf(',');
-      if (comma >= 0) parsed = parseAbbreviationFirst(cleaned.slice(0, comma));
+      const lastComma = cleaned.lastIndexOf(',');
+      if (lastComma >= 0) parsed = parseAbbreviationFirst(cleaned.slice(0, lastComma));
+      if (parsed === null) {
+        const firstComma = cleaned.indexOf(',');
+        if (firstComma >= 0 && firstComma !== lastComma) {
+          parsed = parseAbbreviationFirst(cleaned.slice(0, firstComma));
+        }
+      }
     }
     if (parsed === null) {
       others.push(cleaned);
@@ -2005,8 +2544,10 @@ const JOINER_OR_NOTHING = new RegExp(String.raw`^(?:${WORD_JOINER}\s+)?$`);
  * ("Abs1. 2. und 5. Fall", "Abs1. und Z 2"). Ask in ascending order; the answers together take
  * one pass over the sub-provisions.
  */
-function withinProvisionTest(s: string): (dot: number, next: number) => boolean {
-  const spans = subProvisionSpans(s);
+function withinProvisionTest(
+  s: string,
+  spans = subProvisionSpans(s),
+): (dot: number, next: number) => boolean {
   let at = 0;
   return (dot, next) => {
     while ((spans[at]?.end ?? Number.POSITIVE_INFINITY) < dot) at++;
@@ -2031,7 +2572,7 @@ function withinProvisionTest(s: string): (dot: number, next: number) => boolean 
  * continuation lists like `§§ 5 und 6.` and `Abs 1 Z 1 bis 3 und 4.` still split).
  */
 const PROTECTED_CHAIN_PREFIX = new RegExp(
-  String.raw`(?<![A-Za-zÄÖÜäöüß])(?:(?<ver>(?:idF|i\.\s*d\.\s*F|[Ii]n\s+der\s+(?:[Ss]tamm)?[Ff]assung|${CHANGE_VERSION_MARKER})(?![A-Za-zÄÖÜäöüß])\.?)|(?<idgf>(?:idj?gF|i\.\s*d\.\s*(?:j\.\s*)?g\.\s*F)(?![A-Za-zÄÖÜäöüß]))|(?<anf>(?<=[\s,(])[an]\.\s?F)(?=\.(?![A-Za-zÄÖÜäöüß])|(?![A-Za-zÄÖÜäöüß.]))|(?<gaz>(?:BGB[lI]|RGBl|StGBl|LGBl(?:Bgld|Ktn|NÖ|OÖ|Sbg|Stmk|Tir|Vbg|W)?|Nr)\.(?!\d))|(?<date>(?<!\d)\d{1,2}\.(?=\s?[A-Za-zÄÖÜäöüß]))|(?<join>${WORD_JOINER}))`,
+  String.raw`(?<![A-Za-zÄÖÜäöüß])(?:(?<ver>(?:idF|i\.\s*d\.\s*F|[Ii]n\s+der\s+(?:[Ss]tamm)?[Ff]assung|${CHANGE_VERSION_MARKER})(?![A-Za-zÄÖÜäöüß])\.?)|(?<idgf>(?:idj?gF|i\.\s*d\.\s*(?:j\.\s*)?g\.\s*F)(?![A-Za-zÄÖÜäöüß]))|(?<anf>(?<=[\s,(])[an]\.\s?F)(?=\.(?![A-Za-zÄÖÜäöüß])|(?![A-Za-zÄÖÜäöüß.]))|(?<gaz>(?:BGB[lI]|RGBl|StGBl|LGBl(?:Bgld|Ktn|NÖ|OÖ|Sbg|Stmk|Tir|Vbg|W)?|Nr)\.(?!\d))|(?<prefix>(?:[Bb]gld|[Bb]urgenl|[Kk]tn|[Kk]rnt|[Kk](?:ä|ae)rntn?|[Nn](?:[öÖ]|[Oo][Ee])|[Nn]ieder(?:ö|oe)sterr|[Oo](?:[öÖ]|[Oo][Ee])|[Oo]ber(?:ö|oe)sterr|[Ss]bg|[Ss]alzbg?|[Ss]lbg|[Ss]tmk|[Ss]teierm|[Ss]teir|[Tt]ir|[Vv]lbg|[Vv]bg|[Vv]orarlbg?|[Ww]r|[Aa]llg|[Öö]sterr|[Oo]esterr|St|gem|zw|betr|Vereinb|Verordn)\.(?=\s))|(?<salzburg>S\.(?=\s))|(?<date>(?<!\d)\d{1,2}\.(?=\s?[A-Za-zÄÖÜäöüß]))|(?<join>${WORD_JOINER}))`,
   'g',
 );
 const ARTICLE_AT = /d(?:e[rsnm]|as|ie)\s+/y;
@@ -2039,7 +2580,50 @@ const ORDINAL_AFTER_VERSION_AT = /\d+\./y;
 const WORD_JOINER_FOLLOWED_BY_SPACE_AT = new RegExp(String.raw`${WORD_JOINER}(?=\s)`, 'y');
 const AMENDING_ACT_WORD_AT = /[A-Za-zÄÖÜäöüß0-9-]+/y;
 const ARTIKEL_WORD_AT = new RegExp(String.raw`${ARTIKEL}(?=\s|\d|$)`, 'y');
+const ARTIKEL_PROVISION_AT = new RegExp(
+  String.raw`${ARTIKEL}\s*(?:\d|${ROMAN_ARTIKEL_NUMBER})`,
+  'y',
+);
+const COMPACT_SECTION_WORD = new RegExp(
+  String.raw`^(?:§+\d+[a-zA-Z]?|${ARTIKEL}(?:\d+[a-zA-Z]?|${ROMAN_ARTIKEL_NUMBER}))$`,
+);
+const PROVISION_NUMBER_WORD = new RegExp(String.raw`^(?:\d+[a-zA-Z]?|${ROMAN_ARTIKEL_NUMBER})$`);
+const SECTION_MARKER_WORD = new RegExp(`^(?:§+|${ARTIKEL})$`);
 const NUMERIC_CONTINUATION_END = /\d[a-zA-Z]{0,2}\)?$/;
+
+/**
+ * True when the token immediately before `prevEnd` can precede a Salzburg `S.` law prefix
+ * (punctuation, joiner/sentence word, or a §/Artikel provision head — sub-provisions are checked
+ * directly against `subSpans`). Excludes ordinary law words (`§ 1 Foo S. AVG § 42`).
+ */
+function precedesSalzburgPrefix(s: string, prevEnd: number): boolean {
+  const prevCh = s.charAt(prevEnd - 1);
+  if (prevCh === '.' || prevCh === ',' || prevCh === '(' || prevCh === ';' || prevCh === ':') {
+    return true;
+  }
+  const prev = readTrailingWord(s, prevEnd);
+  if (prev === undefined) return true;
+  if (
+    WORD_JOINER_ONLY.test(prev.word) ||
+    SENTENCE_WORDS_ONLY.test(prev.word) ||
+    COMPACT_SECTION_WORD.test(prev.word)
+  ) {
+    return true;
+  }
+  if (FOLLOWING_ONLY.test(prev.word)) {
+    const beforeFollow = readTrailingWord(s, prev.start);
+    return (
+      beforeFollow !== undefined &&
+      (COMPACT_SECTION_WORD.test(beforeFollow.word) ||
+        PROVISION_NUMBER_WORD.test(beforeFollow.word))
+    );
+  }
+  if (PROVISION_NUMBER_WORD.test(prev.word)) {
+    const marker = readTrailingWord(s, prev.start);
+    return marker !== undefined && SECTION_MARKER_WORD.test(marker.word);
+  }
+  return false;
+}
 
 /**
  * True when the whitespace-delimited token immediately before `joinStart` ends in a numeric
@@ -2102,8 +2686,12 @@ function scanAmendingActBeforeGazette(s: string, start: number): number | undefi
  * gazette prefix, a German month date (`12. Dezember 1990`), or an ordinal-led law following a
  * word joiner rather than separating two norms. One linear pass over `s`.
  */
-function withinProtectedChainSpanTest(s: string): (dot: number) => boolean {
+function withinProtectedChainSpanTest(
+  s: string,
+  subSpans = subProvisionSpans(s),
+): (dot: number) => boolean {
   const spans: { readonly end: number; readonly start: number }[] = [];
+  let subAt = 0;
   const pushSpan = (start: number, end: number) => {
     const prev = spans.at(-1);
     if (prev !== undefined && end <= prev.end) return;
@@ -2185,6 +2773,22 @@ function withinProtectedChainSpanTest(s: string): (dot: number) => boolean {
           if (GAZETTE_PREFIX_AT.test(s)) end = pos;
         }
       }
+    } else if (m.groups?.salzburg !== undefined) {
+      const nextPos = skipSpaces(s, end);
+      const nextCh = s.charAt(nextPos);
+      ARTIKEL_PROVISION_AT.lastIndex = nextPos;
+      if (/[A-ZÄÖÜ]/.test(nextCh) && !ARTIKEL_PROVISION_AT.test(s)) {
+        const prevEnd = skipTrailingSpaces(s, start);
+        while ((subSpans[subAt]?.end ?? Number.POSITIVE_INFINITY) < prevEnd) subAt++;
+        if (
+          prevEnd === 0 ||
+          subSpans[subAt]?.end === prevEnd ||
+          precedesSalzburgPrefix(s, prevEnd)
+        ) {
+          pushSpan(start, end);
+        }
+      }
+      continue;
     } else if (m.groups?.date !== undefined) {
       const pos = skipSpaces(s, end);
       ACT_DATE_MONTH_WORD_AT.lastIndex = pos;
@@ -2231,58 +2835,211 @@ function withinProtectedChainSpanTest(s: string): (dot: number) => boolean {
   };
 }
 
+type ChainPartState =
+  'closed_provision' | 'none' | 'section_first' | 'section_incomplete' | 'unfinished';
+
+/** True when `text` has a `PROVISION_AFTER_LAW` outside balanced parentheses. */
+function hasProvisionAfterLawOutsideParens(
+  text: string,
+  parenSpans?: readonly ParenSpan[],
+): boolean {
+  const withinParen =
+    parenSpans !== undefined ? withinParenSpans(parenSpans) : withinParenTest(text);
+  for (const m of text.matchAll(AFTER_LAW)) {
+    if (!withinParen(m.index)) return true;
+  }
+  return false;
+}
+
+/**
+ * Advance the accumulated chain-part state across one elementary interval between candidate
+ * `. ` separators in O(|interval|). Distinguishes a completed law-first norm (`closed_provision`),
+ * an open section-first norm (`section_first`), an ordinal-only section head (`section_incomplete`),
+ * and a trailing unfinished new law after `,` or a joiner (`DSG § 5, Foo`, `DSG § 5 iVm Foo`).
+ */
+function advanceChainPartState(interval: string, prevState: ChainPartState): ChainPartState {
+  const trimmed = interval.trim();
+  if (!trimmed) return prevState;
+  if (prevState === 'section_incomplete') {
+    if (LATIN_LETTER.test(trimmed) && !SUB_PROVISION.test(trimmed) && !isOrdinalsOnly(trimmed)) {
+      return 'section_first';
+    }
+    return prevState;
+  }
+
+  const parenSpans = trimmed.includes('(') ? balancedParenSpans(trimmed) : [];
+  const hasAnyProvision =
+    INITIAL_PROVISION.test(trimmed) || hasProvisionAfterLawOutsideParens(trimmed, parenSpans);
+  if (!hasAnyProvision) return prevState;
+
+  let lastBreakPos = -1;
+  let lastBreakKind: 'comma' | 'ivm' | 'joiner' | undefined;
+  let lastBreakIdx = -1;
+  if (trimmed.includes(',')) {
+    const withinParen = withinParenSpans(parenSpans);
+    for (let i = 0; i < trimmed.length; i++) {
+      if (trimmed.charCodeAt(i) === 44 && !withinParen(i)) {
+        lastBreakPos = i + 1;
+        lastBreakKind = 'comma';
+        lastBreakIdx = i;
+      }
+    }
+  }
+  const withinParenJoin = withinParenSpans(parenSpans);
+  for (const m of trimmed.matchAll(JOINER_MATCH)) {
+    if (withinParenJoin(m.index)) continue;
+    const prevEnd = skipTrailingSpaces(trimmed, m.index);
+    if (m[0].toLowerCase() === 'und' && trimmed.charAt(prevEnd - 1) === '-') continue;
+    const after = m.index + m[0].length;
+    if (after > lastBreakPos) {
+      lastBreakPos = after;
+      lastBreakKind = IVM_JOINER.test(m[0]) ? 'ivm' : 'joiner';
+      lastBreakIdx = m.index;
+    }
+  }
+
+  const tail = lastBreakPos >= 0 ? trimmed.slice(lastBreakPos).trim() : trimmed;
+  if (SECTION_LEAD.test(tail)) {
+    if (sectionFirstLaw(tail) !== undefined) return 'section_first';
+    if (lastBreakPos >= 0) return 'closed_provision';
+    return 'section_incomplete';
+  }
+
+  if (lastBreakPos >= 0) {
+    if (hasProvisionAfterLawOutsideParens(tail)) return 'closed_provision';
+    if (lastBreakKind === 'comma' && isAfterLawCommaTail(trimmed, lastBreakIdx)) {
+      return 'closed_provision';
+    }
+    SUB_AT.lastIndex = 0;
+    const tailContinuesProvision =
+      !tail ||
+      SUB_AT.test(tail) ||
+      BARE_SUB_KEYWORD.test(tail) ||
+      NON_LAW_MODIFIER.test(tail) ||
+      startsWithGazettePrefix(tail) ||
+      isOrdinalsOnly(tail) ||
+      /^\d+[a-zA-Z]{0,2}\)?$/.test(tail) ||
+      /^[a-zäöüß]{1,2}\)?$/.test(tail);
+    if (tailContinuesProvision) return 'closed_provision';
+    if (lastBreakKind === 'joiner' && entersTrailingVersion(trimmed.slice(0, lastBreakIdx))) {
+      return 'closed_provision';
+    }
+    // A comma or title joiner inside an opening section-first title ("§ 1 Abfallgebührengesetz,
+    // Tiroler", "§ 1 ... Niederösterreich und Oberösterreich") continues that law's own title.
+    if (
+      INITIAL_PROVISION.test(trimmed) &&
+      lastBreakKind !== 'ivm' &&
+      !hasProvisionAfterLawOutsideParens(trimmed.slice(0, lastBreakIdx))
+    ) {
+      return 'section_first';
+    }
+    if (LAW_START.test(tail) && LATIN_LETTER.test(tail)) return 'unfinished';
+  }
+
+  return 'closed_provision';
+}
+
 /**
  * The first norm of an entry joining full norms with ". ", the rest as `others` — each later
  * norm as written, or each of its comma-joined provisions as its own cite. A part ends at a
- * separator once it names a §/Artikel number and a law in either order, so a "." inside a law's name stays in
- * it ("Bgld. Kinder- und JugendhilfeG 2013 §5"); an entry whose last part names none is no
- * chain ("EO §85 Abs2 2. Satz"). A "." inside a sub-provision or between two is no separator
- * (`withinProvisionTest`), nor is one inside a version marker, its ordinal amending act, or a
- * gazette prefix (`withinProtectedChainSpanTest`). Each stretch between separators is tested once.
+ * separator once it names a §/Artikel number and a law in either order, so a "." inside a law's
+ * name stays in it ("Bgld. Kinder- und JugendhilfeG 2013 §5", "§ 26 Stmk. BauG iVm § 42 AVG");
+ * an entry whose last part names none is no chain ("EO §85 Abs2 2. Satz"). A "." inside balanced
+ * parentheses (`withinParenTest`), inside or between sub-provisions (`withinProvisionTest`),
+ * before a word joiner or version clause, or inside a protected prefix (`withinProtectedChainSpanTest`)
+ * is never a separator. Section-first parts split only when the next interval opens a complete norm.
  */
 function parseChain(s: string, article?: string): NormParse | null {
-  let first: string | undefined;
-  const rest: string[] = [];
-  let start = 0;
-  let stretch = 0;
-  let named = false;
+  let subSpans: ReturnType<typeof subProvisionSpans> | undefined;
   let withinProvision: ((dot: number, next: number) => boolean) | undefined;
+  let withinParen: ((index: number) => boolean) | undefined;
   let withinProtected: ((dot: number) => boolean) | undefined;
+  const seps: { readonly end: number; readonly index: number }[] = [];
   for (const separator of s.matchAll(NORM_SEPARATOR)) {
-    withinProvision ??= withinProvisionTest(s);
-    withinProtected ??= withinProtectedChainSpanTest(s);
+    subSpans ??= subProvisionSpans(s);
+    withinProvision ??= withinProvisionTest(s, subSpans);
+    withinParen ??= withinParenTest(s);
+    withinProtected ??= withinProtectedChainSpanTest(s, subSpans);
+    const dot = separator.index;
+    const next = dot + separator[0].length;
+    if (withinProvision(dot, next) || withinParen(dot) || withinProtected(dot)) continue;
+    // Leave numeric § continuations to provisionSegments, and comma-led ordinal laws intact.
+    let beforeOrdinal = dot;
+    while (beforeOrdinal > 0 && /\d/.test(s.charAt(beforeOrdinal - 1))) beforeOrdinal--;
     if (
-      withinProvision(separator.index, separator.index + separator[0].length) ||
-      withinProtected(separator.index)
+      beforeOrdinal < dot &&
+      (s.charAt(next) === '§' || s.charAt(skipTrailingSpaces(s, beforeOrdinal) - 1) === ',')
     ) {
       continue;
     }
-    // Leave numeric § continuations to provisionSegments, and comma-led ordinal laws intact.
-    let beforeOrdinal = separator.index;
-    while (beforeOrdinal > 0 && /\d/.test(s.charAt(beforeOrdinal - 1))) beforeOrdinal--;
-    if (
-      beforeOrdinal < separator.index &&
-      (s.charAt(separator.index + separator[0].length) === '§' ||
-        s.charAt(skipTrailingSpaces(s, beforeOrdinal) - 1) === ',')
-    )
+    WORD_JOINER_FOLLOWED_BY_SPACE_AT.lastIndex = next;
+    if (WORD_JOINER_FOLLOWED_BY_SPACE_AT.test(s)) continue;
+    AFTER_COMMA_VERSION_AT.lastIndex = next;
+    if (AFTER_COMMA_VERSION_AT.test(s)) continue;
+    seps.push({ index: dot, end: next });
+  }
+  if (seps.length === 0) return null;
+
+  const intervalCount = seps.length + 1;
+  const intervals: string[] = new Array<string>(intervalCount);
+  for (let i = 0; i < intervalCount; i++) {
+    const from = i === 0 ? 0 : (seps[i - 1]?.end ?? 0);
+    const to = i < seps.length ? (seps[i]?.index ?? s.length) : s.length;
+    intervals[i] = s.slice(from, to);
+  }
+
+  const suffixHasNorm = new Uint8Array(intervalCount);
+  for (let i = intervalCount - 1; i >= 0; i--) {
+    if (i + 1 < intervalCount && suffixHasNorm[i + 1] === 1) {
+      suffixHasNorm[i] = 1;
       continue;
-    const interval = s.slice(stretch, separator.index);
-    named ||=
-      PROVISION_AFTER_LAW.test(interval) ||
-      (stretch === start && sectionFirstLaw(interval) !== undefined);
-    stretch = separator.index + separator[0].length;
-    if (!named) continue;
-    const part = s.slice(start, separator.index).trimEnd();
+    }
+    const iv = intervals[i] ?? '';
+    const hasNorm =
+      hasProvisionAfterLawOutsideParens(iv) ||
+      sectionFirstLaw(iv) !== undefined ||
+      (INITIAL_PROVISION.test(iv.trimStart()) &&
+        i + 1 < intervalCount &&
+        LATIN_LETTER.test(intervals[i + 1] ?? ''));
+    if (hasNorm) {
+      suffixHasNorm[i] = 1;
+    }
+  }
+
+  let first: string | undefined;
+  const rest: string[] = [];
+  let start = 0;
+  let partState: ChainPartState = 'none';
+  for (let k = 0; k < seps.length; k++) {
+    const sep = seps[k];
+    if (sep === undefined) continue;
+    partState = advanceChainPartState(intervals[k] ?? '', partState);
+    let canSplit = false;
+    if (partState === 'closed_provision') {
+      canSplit = suffixHasNorm[k + 1] === 1;
+    } else if (partState === 'section_first') {
+      const nextIv = intervals[k + 1] ?? '';
+      const nextTrimmed = nextIv.trim();
+      const nextSlice =
+        /^\d+$/.test(nextTrimmed) && k + 2 < intervalCount
+          ? `${nextTrimmed}. ${intervals[k + 2] ?? ''}`
+          : nextIv;
+      const nextStartsSection =
+        sectionFirstLaw(nextSlice) !== undefined ||
+        (SECTION_LEAD.test(nextSlice.trimStart()) &&
+          k + 2 < intervalCount &&
+          LATIN_LETTER.test(intervals[k + 2] ?? ''));
+      canSplit = nextStartsSection || opensLawFirstNorm(nextSlice, false, true);
+    }
+    if (!canSplit) continue;
+    const part = s.slice(start, sep.index).trimEnd();
     if (first === undefined) first = part;
     else rest.push(part);
-    start = stretch;
-    named = false;
+    start = sep.end;
+    partState = 'none';
   }
-  if (
-    first === undefined ||
-    (!PROVISION_AFTER_LAW.test(s.slice(stretch)) && sectionFirstLaw(s.slice(start)) === undefined)
-  )
-    return null;
+
+  if (first === undefined) return null;
   rest.push(s.slice(start));
   const head = parseJoined(first, article) ?? parseSingle(first);
   if (head === null) return null;
@@ -3352,24 +4109,60 @@ interface NormPage {
   readonly unread: string;
 }
 
+/** Evaluate `lawNameStanding` across both sides of a cited law pair so `other-act` filtering stays active. */
+function pairedStanding(
+  pair: LawPair,
+  cited: string,
+  metadata: { abbreviation?: string | undefined; shortTitle?: string | undefined },
+): LawNameStanding {
+  const abbrStanding = lawNameStanding(pair.abbreviation, metadata);
+  const titleStanding = lawNameStanding(pair.title, metadata);
+  if (abbrStanding === 'other-act' || titleStanding === 'other-act') return 'other-act';
+  if (lawNameStanding(cited, metadata) === 'whole') return 'whole';
+  if (abbrStanding === 'whole' && titleStanding === 'whole') return 'whole';
+  return 'open';
+}
+
 /** Compare the returned provisions with the cited law and section. */
-function readNormPage(page: RisSearchResult, parsed: NormParse): NormPage {
+function readNormPage(
+  page: RisSearchResult,
+  parsed: NormParse,
+  pair?: LawPair,
+  state?: RisStateCode,
+): NormPage {
   const candidates: RisHit[] = [];
   const otherLaws = new Set<string>();
   const otherSections = new Set<string>();
   let lawFound = false;
+  const inScope = pair !== undefined ? consolidatedScope(state) : undefined;
   for (const hit of page.hits) {
     const { metadata } = hit;
+    if (inScope !== undefined && !inScope(hit)) continue;
     if (metadata.controller !== 'Bundesrecht') {
+      if (
+        pair !== undefined &&
+        (!matchesProvision(hit, parsed) || !pairCompatible(pair, metadata, state))
+      ) {
+        continue;
+      }
       candidates.push(hit);
       continue;
     }
-    const standing = lawNameStanding(parsed.abbreviation, metadata);
+    const standing =
+      pair !== undefined
+        ? pairedStanding(pair, parsed.abbreviation, metadata)
+        : lawNameStanding(parsed.abbreviation, metadata);
     if (standing === 'other-act') otherLaws.add(filedAs(hit));
     else if (sectionFit(metadata.sectionLabel, parsed) === 'lettered') {
       otherSections.add(`${filedAs(hit)} ${metadata.sectionLabel}`);
-      lawFound ||= standing === 'whole';
-    } else candidates.push(hit);
+      lawFound ||=
+        standing === 'whole' || (pair !== undefined && pairCompatible(pair, metadata, state));
+    } else if (
+      pair === undefined ||
+      (matchesProvision(hit, parsed) && pairCompatible(pair, metadata, state))
+    ) {
+      candidates.push(hit);
+    }
   }
   return {
     candidates,
@@ -3485,10 +4278,28 @@ function spacedFNote(section: string): string {
   return ` No match for § ${section}, so the spaced f was read as “and following”.`;
 }
 
+type LawPairOutcome =
+  | { readonly fallbackPage: RisSearchResult }
+  | { readonly canRetryTitle?: boolean; readonly guidance: string }
+  | {
+      readonly hit: RisHit;
+      readonly note: string;
+      readonly page: RisSearchResult;
+      readonly query: LegislationSearchParams;
+    };
+
+function pairedEuGuidance(pair: LawPair, target: NormParse, asOf: string): string | undefined {
+  const eu = euActOf(pair.abbreviation);
+  if (!eu) return undefined;
+  return `Could not verify "${target.abbreviation}" in force on ${asOf}. No exact provision matched both names. If "${pair.abbreviation}" refers to ${eu.act ?? 'an EU act'}, RIS does not consolidate it. Check EUR-Lex at https://eur-lex.europa.eu/${eu.celex ? `legal-content/DE/TXT/?uri=CELEX:${eu.celex}` : ''}.`;
+}
+
 /**
  * RIS indexes some long titles only on § 0. Keep the pair intact there, then use the
  * confirmed law ID for the provision. Neither the abbreviation nor the publication alone
  * distinguishes the EMRK from its protocols, and the same law can carry transitional articles.
+ * When a provision search returns hits with no exact pair, hand the page back to `resolveNorm`
+ * so pair-guarded ranking, `other-act` filtering, and `filedAsPhrase` notes apply.
  */
 async function resolveLawPair(
   pair: LawPair,
@@ -3496,10 +4307,7 @@ async function resolveLawPair(
   params: LegislationSearchParams,
   signal: AbortSignal,
   search: (query: LegislationSearchParams) => Promise<RisSearchResult | null>,
-): Promise<
-  | { guidance: string }
-  | { hit: RisHit; query: LegislationSearchParams; page: RisSearchResult; note: string }
-> {
+): Promise<LawPairOutcome> {
   const inScope = consolidatedScope(params.state);
   const eu = euActOf(pair.abbreviation);
   const retry = eu
@@ -3522,32 +4330,14 @@ async function resolveLawPair(
   if (!completePage(first)) return partial(first);
   if (!bare && first.total > 0) {
     const direct = first.hits.filter(
-      (hit) => inScope(hit) && matchesLawPair(pair, hit.metadata) && matchesProvision(hit, target),
+      (hit) =>
+        inScope(hit) &&
+        matchesLawPair(pair, hit.metadata, params.state) &&
+        matchesProvision(hit, target),
     );
     if (direct.length === 1 && direct[0])
       return { hit: direct[0], page: first, query: params, note: '' };
-    if (!direct.length) {
-      // A regional qualification on both fields (GVG-B, Grundversorgungsgesetz – Bund)
-      // keeps its literal hit with the filed-name warning. Never infer a different act.
-      const [only] = first.hits;
-      if (
-        first.total === 1 &&
-        only &&
-        inScope(only) &&
-        matchesProvision(only, target) &&
-        comparableLawName(only.metadata.abbreviation ?? '').startsWith(
-          `${comparableLawName(pair.abbreviation)}-`,
-        ) &&
-        comparableLawName(only.metadata.shortTitle ?? '').startsWith(
-          `${comparableLawName(pair.title)}-`,
-        ) &&
-        lawNameStanding(pair.abbreviation, only.metadata) !== 'other-act' &&
-        lawNameStanding(pair.title, only.metadata) !== 'other-act'
-      ) {
-        return { hit: only, page: first, query: params, note: filedAsPhrase(only, target) };
-      }
-      return unclear('No exact provision matched both names.');
-    }
+    if (!direct.length) return { fallbackPage: first };
   }
   let step = 'The § 0 search';
   try {
@@ -3558,11 +4348,15 @@ async function resolveLawPair(
       .filter(inScope)
       .filter(
         (hit) =>
-          /^§\s*0$/.test(hit.metadata.sectionLabel ?? '') && matchesLawPair(pair, hit.metadata),
+          /^§\s*0$/.test(hit.metadata.sectionLabel ?? '') &&
+          matchesLawPair(pair, hit.metadata, params.state),
       );
     const [heading] = matches;
     if (!heading || matches.length !== 1 || !heading.metadata.lawId) {
-      return unclear('§ 0 did not confirm a single law ID for both names.');
+      return {
+        ...unclear('§ 0 did not confirm a single law ID for both names.'),
+        canRetryTitle: !bare && matches.length === 0 && eu === undefined,
+      };
     }
     if (bare) return { hit: heading, page: headings, query: headingQuery, note: '' };
     const { lawId, originalGazette } = heading.metadata;
@@ -3575,6 +4369,7 @@ async function resolveLawPair(
     if (!completePage(page)) return partial(page);
     let provision = target;
     let interpretation = '';
+    let articleFallbackRan = false;
     if (page.total === 0 && target.spacedF && target.section) {
       const section = target.section.slice(0, -1);
       provision = { ...target, section };
@@ -3592,6 +4387,7 @@ async function resolveLawPair(
       page = await search(query);
       if (!page) return { guidance: rejectedFilter('Artikel') };
       if (!completePage(page)) return partial(page);
+      articleFallbackRan = true;
       if (
         page.hits
           .filter(inScope)
@@ -3605,6 +4401,40 @@ async function resolveLawPair(
     const candidates = page.hits
       .filter(inScope)
       .filter((hit) => hit.metadata.lawId === lawId && matchesProvision(hit, provision));
+    if (candidates.length === 0 && page !== first) {
+      const sameLawLettered = page.hits
+        .filter(inScope)
+        .filter(
+          (hit) =>
+            hit.metadata.lawId === lawId &&
+            sectionFit(hit.metadata.sectionLabel, provision) === 'lettered',
+        );
+      if (page.total === 0 || sameLawLettered.length > 0) {
+        const scope = params.state !== undefined ? `, scope: '${params.state}'` : '';
+        const matchedOthers = otherMatches(
+          [],
+          new Set(sameLawLettered.map((hit) => `${filedAs(hit)} ${hit.metadata.sectionLabel}`)),
+        );
+        const matchedClauseText =
+          matchedOthers === undefined
+            ? ''
+            : ` RIS matched ${matchedOthers}, not the provision cited.`;
+        if (articleFallbackRan && target.article !== undefined && target.section !== undefined) {
+          const fallbackOutcome =
+            sameLawLettered.length > 0 ? 'which matched no exact Artikel' : 'which matched nothing';
+          return {
+            guidance: `No document for ${target.abbreviation} Art ${target.article} § ${target.section} (law_id: "${lawId}") in force on ${params.inForceAsOf}.${matchedClauseText} Also searched Art ${target.article} (section_type: 'Artikel'), ${fallbackOutcome} — if the provision existed at another time, retry ris_search_legislation with law_id: '${lawId}', section_from/to: '${target.section}', section_type: 'Paragraph'${scope}, include_all_versions: true (or section_from/to: '${target.article}', section_type: 'Artikel').`,
+          };
+        }
+        const label =
+          provision.article !== undefined
+            ? `Art ${provision.article} ${sectionMarker(provision.sectionType)} ${provision.section}`
+            : `${sectionMarker(provision.sectionType)} ${provision.section}`;
+        return {
+          guidance: `No document for ${target.abbreviation} ${label} (law_id: "${lawId}") in force on ${params.inForceAsOf}.${matchedClauseText}${interpretation} If the provision existed at another time, retry ris_search_legislation with law_id: '${lawId}', section_from/to: '${provision.section}', section_type: '${provision.sectionType ?? 'Paragraph'}'${scope}, include_all_versions: true.`,
+        };
+      }
+    }
     const duplicate = candidates.length > 1;
     if (duplicate && candidates.some((hit) => !hit.metadata.originalGazette))
       return unclear('The original publication is missing from a duplicate provision.');
@@ -3669,8 +4499,9 @@ function filedAs({ documentNumber, metadata }: RisHit): string {
  * UGB-Schwellenwerte-Verordnung, and a state law's abbreviation can carry a prefix the cite
  * omits ("Stmk. BauG").
  */
-function normRank(parsed: NormParse): (hit: RisHit) => number {
-  const cited = comparableLawName(parsed.abbreviation);
+function normRank(parsed: NormParse, pair?: LawPair): (hit: RisHit) => number {
+  const cited = comparableLawName(pair?.abbreviation ?? parsed.abbreviation);
+  const citedTitle = pair !== undefined ? comparableLawName(pair.title) : cited;
   const dated = splitTrailingYear(cited);
   const unranked = 14;
   return ({ metadata }) => {
@@ -3700,7 +4531,7 @@ function normRank(parsed: NormParse): (hit: RisHit) => number {
         if (spaced !== undefined) return 6 + spaced * 2 + section;
       }
     }
-    return federal && metadata.shortTitle && comparableLawName(metadata.shortTitle) === cited
+    return federal && metadata.shortTitle && comparableLawName(metadata.shortTitle) === citedTitle
       ? 12 + section
       : unranked;
   };
@@ -5608,7 +6439,7 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             ctx.signal.throwIfAborted();
             return runSearch(() => getRisService().searchLegislation(query, ctx, budget));
           }));
-        if (paired && 'guidance' in paired) {
+        const pairedMissResult = (guidance: string, extra = ''): NormAttempt => {
           complete = false;
           const version = target.versionCited
             ? ' The version the cite names was not applied. Pass in_force_as_of a date it was in force.'
@@ -5622,19 +6453,39 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             result: {
               found: false,
               kind: 'norm',
-              guidance: `${paired.guidance}${version}${gazette}${omittedProvisions(target)}`,
+              guidance: `${guidance}${version}${gazette}${omittedProvisions(target)}${extra}`,
             },
+            ...(spelledOut !== undefined && { spelledOut }),
           };
+        };
+        if (paired && 'guidance' in paired && !paired.canRetryTitle) {
+          return pairedMissResult(paired.guidance);
         }
-        let result =
-          paired?.page ??
-          (await runSearch(() => getRisService().searchLegislation(params, ctx, budget)));
-        if (!result) return rejected('legislation');
-        const firstPage = paired ? undefined : readNormPage(result, target);
-        let hit = firstPage ? pickRanked(firstPage.candidates, normRank(target)) : paired?.hit;
+        const pairedMiss = paired && 'guidance' in paired ? paired : undefined;
+        const pairedHit = paired && 'hit' in paired ? paired : undefined;
+        const fallbackPage = paired && 'fallbackPage' in paired ? paired.fallbackPage : undefined;
+        let result: RisSearchResult | undefined;
+        if (pairedHit !== undefined) {
+          result = pairedHit.page;
+        } else if (fallbackPage !== undefined) {
+          result = fallbackPage;
+        } else if (pairedMiss === undefined) {
+          const fetched = await runSearch(() =>
+            getRisService().searchLegislation(params, ctx, budget),
+          );
+          if (!fetched) return rejected('legislation');
+          result = fetched;
+        }
+        const firstPage =
+          pairedHit === undefined && pairedMiss === undefined && result !== undefined
+            ? readNormPage(result, target, pair, stateHint)
+            : undefined;
+        let hit = firstPage
+          ? pickRanked(firstPage.candidates, normRank(target, pair))
+          : pairedHit?.hit;
         // The search that resolved the cite, and what it searched in place of the title cited.
-        let search: LegislationSearchParams = paired?.query ?? params;
-        let retitledPhrase = paired?.note ?? '';
+        let search: LegislationSearchParams = pairedHit?.query ?? params;
+        let retitledPhrase = pairedHit?.note ?? '';
         /*
          * The pages that held no candidate. Another title is searched only after one, and only
          * while RIS has not shown the cited law itself without the section: a search the request
@@ -5652,11 +6503,13 @@ export const risLookupCitation = tool('ris_lookup_citation', {
          * laws, so it is searched once more without the year, taking only a hit that is the cited
          * law (#80).
          */
-        let unresolved = firstPage !== undefined && searchOn(result, firstPage);
-        const yearless = unresolved ? yearlessCite(target, asOf) : undefined;
+        let unresolved =
+          pairedMiss !== undefined ||
+          (firstPage !== undefined && result !== undefined && searchOn(result, firstPage));
+        const yearless = unresolved && pair === undefined ? yearlessCite(target, asOf) : undefined;
         let searchedClause = firstPage
           ? `Title "${target.abbreviation}" ${matchedClause(firstPage)}`
-          : '';
+          : `Title "${target.abbreviation}" matched nothing`;
         if (yearless !== undefined) {
           const yearlessParse = { ...target, abbreviation: yearless.base };
           const yearlessSearch = { ...params, title: yearless.base };
@@ -5686,7 +6539,9 @@ export const risLookupCitation = tool('ris_lookup_citation', {
          * ("Krnt JagdG 2000") selects that state's law over the hint, and since some states file a
          * law under its short form, a state search takes either.
          */
-        const shortName = unresolved ? readShortLawName(target.abbreviation) : undefined;
+        const euMiss = pair !== undefined ? pairedEuGuidance(pair, target, asOf) : undefined;
+        const shortName =
+          unresolved && euMiss === undefined ? readShortLawName(target.abbreviation) : undefined;
         if (shortName !== undefined) {
           const state = shortName.state ?? stateHint;
           const spelledSearch: typeof params =
@@ -5702,7 +6557,16 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             getRisService().searchLegislation(spelledSearch, ctx, budget),
           );
           if (!page) return rejected('spelled-out title');
-          const picked = pickShortLaw(page.hits, target, shortName, asOf, state);
+          const eligible =
+            pair === undefined
+              ? page.hits
+              : page.hits.filter(
+                  (candidate) =>
+                    (candidate.metadata.controller === 'Bundesrecht' ||
+                      candidate.metadata.controller === 'Landesrecht') &&
+                    pairAbbreviationCompatible(pair, candidate.metadata, state),
+                );
+          const picked = pickShortLaw(eligible, target, shortName, asOf, state);
           if (picked !== undefined) {
             result = page;
             hit = picked.hit;
@@ -5714,7 +6578,13 @@ export const risLookupCitation = tool('ris_lookup_citation', {
           }
         }
         // The spaced-f route tries both literal readings before considering a different title.
-        if (!hit && complete && !target.spacedF && firstPage && !firstPage.lawFound) {
+        if (
+          !hit &&
+          complete &&
+          euMiss === undefined &&
+          !target.spacedF &&
+          (pairedMiss !== undefined || (firstPage !== undefined && !firstPage.lawFound))
+        ) {
           const spelling = umlautSpelling(target.abbreviation);
           const name = spelling === undefined ? undefined : readLawName(spelling);
           if (name !== undefined) {
@@ -5730,7 +6600,21 @@ export const risLookupCitation = tool('ris_lookup_citation', {
                 getRisService().searchLegislation(corrected, ctx, budget),
               );
               if (!page) return rejected('umlaut spelling');
-              const picked = pickShortLaw(page.hits, target, name, asOf, state);
+              let eligible = page.hits;
+              if (pair !== undefined) {
+                const umlautPair: LawPair = {
+                  title: umlautSpelling(pair.title) ?? pair.title,
+                  abbreviation: umlautSpelling(pair.abbreviation) ?? pair.abbreviation,
+                };
+                eligible = page.hits.filter(
+                  (candidate) =>
+                    (candidate.metadata.controller === 'Bundesrecht' ||
+                      candidate.metadata.controller === 'Landesrecht') &&
+                    (pairAbbreviationCompatible(pair, candidate.metadata, state) ||
+                      pairAbbreviationCompatible(umlautPair, candidate.metadata, state)),
+                );
+              }
+              const picked = pickShortLaw(eligible, target, name, asOf, state);
               if (picked) {
                 search = corrected;
                 result = page;
@@ -5739,6 +6623,12 @@ export const risLookupCitation = tool('ris_lookup_citation', {
               }
             } catch (error) {
               if (!isRisFailure(error, ctx.signal)) throw error;
+              if (pairedMiss !== undefined) {
+                return pairedMissResult(
+                  pairedMiss.guidance,
+                  failurePhrase('The umlaut spelling search', error),
+                );
+              }
               return {
                 lawFound,
                 passedOver,
@@ -5752,7 +6642,13 @@ export const risLookupCitation = tool('ris_lookup_citation', {
             }
           }
         }
-        if (hit === undefined) {
+        if (hit === undefined || result === undefined) {
+          if (pairedMiss !== undefined) {
+            return pairedMissResult(pairedMiss.guidance);
+          }
+          if (euMiss !== undefined) {
+            return pairedMissResult(euMiss);
+          }
           return {
             lawFound,
             passedOver,
@@ -5766,7 +6662,8 @@ export const risLookupCitation = tool('ris_lookup_citation', {
         }
         const alternatives = matchesBeyondFirst(result.total);
         // A retry takes only the cited law, under the title its note names.
-        const lawPhrase = !paired && search === params ? filedAsPhrase(hit, target) : '';
+        const lawPhrase =
+          pairedHit === undefined && search === params ? filedAsPhrase(hit, target) : '';
         const byLaw = search.lawId !== undefined;
         const filter = byLaw ? `law_id: "${search.lawId}"` : `title "${search.title}"`;
         const sectionPhrase =

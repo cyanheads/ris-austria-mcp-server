@@ -4,10 +4,12 @@
  */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import MarkdownIt from 'markdown-it';
 import { describe, expect, it } from 'vitest';
 import { risListReference } from '@/mcp-server/tools/definitions/ris-list-reference.tool.js';
 
@@ -198,4 +200,46 @@ describe('RIS framework tool contract', () => {
       await exited;
     }
   }, 15_000);
+
+  it('parses every table in skills/ris-austria-guide/SKILL.md with intact GFM headers', () => {
+    const raw = readFileSync(
+      fileURLToPath(new URL('../../skills/ris-austria-guide/SKILL.md', import.meta.url)),
+      'utf8',
+    );
+    const body = raw.replace(/^---\n[\s\S]*?\n---\n/, '');
+    const tokens = new MarkdownIt().parse(body, {});
+
+    const tables: { headers: string[]; firstRow: string[] }[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]!;
+      if (token.type === 'paragraph_open') {
+        const inline = tokens[i + 1];
+        expect(inline?.content).not.toMatch(/^\|\s*Identifier\s*\|/m);
+      }
+      if (token.type !== 'table_open') continue;
+      const headers: string[] = [];
+      const firstRow: string[] = [];
+      let inHead = false;
+      let inBody = false;
+      let bodyRowIndex = -1;
+      for (let j = i + 1; j < tokens.length && tokens[j]!.type !== 'table_close'; j++) {
+        const t = tokens[j]!;
+        if (t.type === 'thead_open') inHead = true;
+        else if (t.type === 'thead_close') inHead = false;
+        else if (t.type === 'tbody_open') inBody = true;
+        else if (t.type === 'tbody_close') inBody = false;
+        else if (t.type === 'tr_open' && inBody) bodyRowIndex++;
+        else if (t.type === 'inline') {
+          if (inHead) headers.push(t.content);
+          else if (inBody && bodyRowIndex === 0) firstRow.push(t.content);
+        }
+      }
+      tables.push({ headers, firstRow });
+    }
+
+    expect(tables).toHaveLength(2);
+    expect(tables[0]?.headers).toEqual(['You need', 'Read', 'Binding?']);
+    expect(tables[1]?.headers).toEqual(['Identifier', 'Looks like', 'Comes from', 'Use it with']);
+    expect(tables[1]?.firstRow[0]).toBe('Technical document number');
+  });
 });

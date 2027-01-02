@@ -17,6 +17,8 @@ import {
   matchShortLawName,
   normalizeGenitiveLawTitle,
   originalGazetteYear,
+  pairAbbreviationCompatible,
+  pairCompatible,
   readLawPair,
   readShortLawName,
   withYear,
@@ -119,6 +121,334 @@ describe('law title with a parenthesized abbreviation (#198, #199)', () => {
       false,
     );
   });
+
+  it.each([
+    'EnergieabgabenvergütungsG (Art62 StrukturanpassungsG)',
+    'Energieabgabenvergütungsgesetz (Art. 62 StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (Art 62 StrukturanpassungsG)',
+    'Datenschutzgesetz (Artikel 3 DSG-Novelle)',
+    'Datenschutzgesetz (Art. II StrukturanpassungsG)',
+    'Datenschutzgesetz (StrukturanpassungsG Art. 62)',
+    'Datenschutzgesetz (Paragraph 5 DSG-Novelle)',
+    'Datenschutzgesetz (Paragraf 5 DSG-Novelle)',
+    'Datenschutzgesetz (Anlage 1 DSG)',
+    'Datenschutzgesetz (Anl. 1 DSG)',
+    'Datenschutzgesetz (Anlage A DSG)',
+    'Datenschutzgesetz (Abs. 1 DSG)',
+    'Datenschutzgesetz (Abs. 1a DSG)',
+    'Datenschutzgesetz (Z 2 DSG)',
+    'EnergieabgabenvergütungsG (Z 5b StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (Z. 5a StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (Nr. 5 StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (Nr 5a StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (Abschn. 2 StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (Abschnitt III StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (Buchst. a StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (TP 1 StrukturanpassungsG)',
+    'EnergieabgabenvergütungsG (sublit. aa StrukturanpassungsG)',
+    'Datenschutzgesetz (lit. a DSG)',
+  ])('excludes provision-bearing parenthetical %s (#206)', (name) => {
+    expect(readLawPair(name)).toBeUndefined();
+  });
+
+  it.each([
+    ['Artenschutzverordnung', 'ArtV'],
+    ['Anlagenverordnung', 'AnlV'],
+    ['Zivilprozessordnung', 'ZPO'],
+    ['Namensrechtsgesetz', 'NrG'],
+    ['Abschlussgesetz', 'AbsG'],
+    ['Tarifpostgesetz', 'TPG'],
+    ['Staatsgrundgesetz', 'StGG'],
+    ['Gleichbehandlungsgesetz', 'GlBG'],
+    ['Steiermärkisches Baugesetz', 'Stmk. BauG'],
+    ['Bauordnung 2022, Tiroler', 'TBO 2022'],
+    ['Bauordnung für Wien', 'BO'],
+    [
+      'Art. 15a B-VG zwischen dem Bund, den Ländern und den Gemeinden über einen Österreichischen Stabilitätspakt 2025',
+      'ÖStP 2025',
+    ],
+  ])('keeps real law pair %s (%s) intact (#206)', (title, abbreviation) => {
+    expect(readLawPair(`${title} (${abbreviation})`)).toEqual({ title, abbreviation });
+  });
+
+  it('matches year-bearing cited abbreviations when shortTitle carries the year and vice versa (#206)', () => {
+    const fpg = { shortTitle: 'Fremdenpolizeigesetz 2005', abbreviation: 'FPG' };
+    expect(
+      matchesLawPair({ title: 'Fremdenpolizeigesetz 2005', abbreviation: 'FPG 2005' }, fpg),
+    ).toBe(true);
+    expect(matchesLawPair({ title: 'Fremdenpolizeigesetz', abbreviation: 'FPG 2005' }, fpg)).toBe(
+      true,
+    );
+    expect(
+      matchesLawPair({ title: 'Fremdenpolizeigesetz 2005', abbreviation: 'FPG 2000' }, fpg),
+    ).toBe(false);
+    expect(
+      matchesLawPair({ title: 'Fremdenpolizeigesetz 2000', abbreviation: 'FPG 2005' }, fpg),
+    ).toBe(false);
+
+    const stgb = { shortTitle: 'Strafgesetzbuch', abbreviation: 'StGB' };
+    expect(matchesLawPair({ title: 'Strafgesetzbuch', abbreviation: 'StGB 2005' }, stgb)).toBe(
+      false,
+    );
+    expect(matchesLawPair({ title: 'Strafgesetzbuch 2005', abbreviation: 'StGB' }, stgb)).toBe(
+      false,
+    );
+
+    const stjg = { shortTitle: 'Steiermärkisches Jugendgesetz', abbreviation: 'StJG 2013' };
+    expect(
+      matchesLawPair(
+        { title: 'Steiermärkisches Jugendgesetz 2013', abbreviation: 'StJG 2013' },
+        stjg,
+        'steiermark',
+      ),
+    ).toBe(true);
+    expect(
+      matchesLawPair(
+        { title: 'Steiermärkisches Jugendgesetz 2015', abbreviation: 'StJG 2013' },
+        stjg,
+        'steiermark',
+      ),
+    ).toBe(false);
+  });
+
+  it.each<[RisStateCode, string, string, string, string]>([
+    [
+      'burgenland',
+      'Burgenländisches Feuerwehrgesetz 2019',
+      'FwG 2019',
+      'Bgld. Feuerwehrgesetz 2019',
+      'Bgld. FwG 2019',
+    ],
+    [
+      'kaernten',
+      'Kärntner Bauordnung 1996',
+      'BO 1996',
+      'Kärntner Bauordnung 1996 - K-BO 1996',
+      'K-BO 1996',
+    ],
+    [
+      'kaernten',
+      'Kärntner Jagdgesetz 2000',
+      'K-JG 2000',
+      'Kärntner Jagdgesetz 2000 - K-JG',
+      'K-JG',
+    ],
+    [
+      'niederoesterreich',
+      'Niederösterreichische Bauordnung 2014',
+      'BO 2014',
+      'NÖ Bauordnung 2014',
+      'NÖ BO 2014',
+    ],
+    [
+      'niederoesterreich',
+      'Niederösterreichisches Jagdgesetz 1974',
+      'NÖ JG 1974',
+      'NÖ Jagdgesetz 1974',
+      'NÖ JG',
+    ],
+    [
+      'oberoesterreich',
+      'Oberösterreichische Bauordnung 1994',
+      'BauO 1994',
+      'Oö. Bauordnung 1994',
+      'Oö. BauO 1994',
+    ],
+    [
+      'oberoesterreich',
+      'Oberösterreichisches Landesbeamtengesetz 1993',
+      'Oö. LBG 1993',
+      'Oö. Landesbeamtengesetz 1993',
+      'Oö. LBG',
+    ],
+    [
+      'salzburg',
+      'Salzburger Landessicherheitsgesetz',
+      'LSG',
+      'Salzburger Landessicherheitsgesetz',
+      'S.LSG',
+    ],
+    [
+      'salzburg',
+      'Salzburger Baupolizeigesetz 1997',
+      'BauPolG 1997',
+      'Baupolizeigesetz 1997',
+      'BauPolG',
+    ],
+    [
+      'steiermark',
+      'Steiermärkisches Baugesetz',
+      'BauG',
+      'Steiermärkisches Baugesetz',
+      'Stmk. BauG',
+    ],
+    ['steiermark', 'Stmk. Baugesetz', 'Stmk. BauG', 'Steiermärkisches Baugesetz', 'Stmk. BauG'],
+    ['tirol', 'Tiroler Bauordnung 2022', 'TBO 2022', 'Bauordnung 2022, Tiroler', 'TBO 2022'],
+    ['tirol', 'Tiroler Gemeindeordnung 2001', 'TGO 2001', 'Gemeindeordnung 2001, Tiroler', 'TGO'],
+    ['vorarlberg', 'Vorarlberger Baugesetz', 'BauG', 'Baugesetz', 'BauG.'],
+    ['vorarlberg', 'Vorarlberger Baugesetz', 'Vlbg. BauG', 'Baugesetz', 'BauG.'],
+    ['wien', 'Bauordnung für Wien', 'BO', 'Bauordnung für Wien', 'BO für Wien'],
+    ['wien', 'Wiener Bauordnung', 'BO', 'Bauordnung für Wien', 'BO für Wien'],
+    ['wien', 'Wiener Gleichbehandlungsgesetz', 'GBG', 'Wiener Gleichbehandlungsgesetz', 'W-GBG'],
+    ['wien', 'Wiener Reinhaltegesetz', 'ReiG', 'Wiener Reinhaltegesetz', 'Wr. ReiG'],
+    ['wien', 'Wiener Gebrauchsabgabegesetz 1966', 'GAG 1966', 'Gebrauchsabgabegesetz 1966', 'GAG'],
+  ])(
+    'matches state-normalized pair in %s: %s (%s) ↔ %s (%s) (#206)',
+    (state, citedTitle, citedAbbr, shortTitle, abbreviation) => {
+      expect(
+        matchesLawPair(
+          { title: citedTitle, abbreviation: citedAbbr },
+          { shortTitle, abbreviation },
+          state,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it('rejects state-normalized mismatches and omits state normalization on federal lookups (#206)', () => {
+    const boWien = { shortTitle: 'Bauordnung für Wien', abbreviation: 'BO für Wien' };
+    const besoldung = { shortTitle: 'Besoldungsordnung 1994', abbreviation: 'BO 1994' };
+    expect(matchesLawPair({ title: 'Bauordnung für Wien', abbreviation: 'BO' }, boWien)).toBe(
+      false,
+    );
+    expect(
+      matchesLawPair({ title: 'Bauordnung für Wien', abbreviation: 'BO' }, besoldung, 'wien'),
+    ).toBe(false);
+    expect(
+      matchesLawPair({ title: 'Bauordnung für Wien', abbreviation: 'BO 1994' }, boWien, 'wien'),
+    ).toBe(false);
+    const tbo = { shortTitle: 'Bauordnung 2022, Tiroler', abbreviation: 'TBO 2022' };
+    expect(
+      matchesLawPair({ title: 'Tiroler Bauordnung 2022', abbreviation: 'TBO 2022' }, tbo),
+    ).toBe(false);
+    expect(
+      matchesLawPair({ title: 'Tiroler Bauordnung 2022', abbreviation: 'TBO 2022' }, tbo, 'wien'),
+    ).toBe(false);
+  });
+
+  it('guards pairCompatible and pairAbbreviationCompatible against other-act suffixes, protocols, and conflicts (#206)', () => {
+    expect(
+      pairCompatible(
+        { title: 'Staatsgrundgesetz', abbreviation: 'StGG' },
+        {
+          shortTitle: 'Staatsgrundgesetz über die allgemeinen Rechte der Staatsbürger',
+          abbreviation: 'StGG',
+        },
+      ),
+    ).toBe(true);
+    expect(
+      pairCompatible(
+        { title: 'Grundversorgungsgesetz', abbreviation: 'GVG' },
+        { shortTitle: 'Grundversorgungsgesetz – Bund 2005', abbreviation: 'GVG-B 2005' },
+      ),
+    ).toBe(true);
+    expect(
+      pairCompatible(
+        { title: 'Passgesetz', abbreviation: 'PassG' },
+        { shortTitle: 'Passgesetz-Durchführungsverordnung', abbreviation: 'PassG-DV' },
+      ),
+    ).toBe(false);
+    expect(
+      pairCompatible(
+        { title: 'Gleichbehandlungsgesetz', abbreviation: 'GlBG' },
+        { shortTitle: 'Bundes-Gleichbehandlungsgesetz', abbreviation: 'B-GlBG' },
+      ),
+    ).toBe(false);
+    expect(
+      pairCompatible(
+        { title: 'Europäische Menschenrechtskonvention', abbreviation: 'EMRK' },
+        {
+          shortTitle: 'Europäische Menschenrechtskonvention (Protokoll Nr. 4)',
+          abbreviation: 'EMRK',
+        },
+      ),
+    ).toBe(false);
+    expect(
+      pairAbbreviationCompatible(
+        { title: 'Wiener Mindestsicherungsgesetz', abbreviation: 'WMG' },
+        {
+          shortTitle: 'Bedarfsorientierte Mindestsicherung in Wien (WMG-VO 2017)',
+          abbreviation: 'WMG-VO 2017',
+        },
+        'wien',
+      ),
+    ).toBe(false);
+    expect(
+      pairAbbreviationCompatible(
+        {
+          title: 'Steiermärkisches Landeslehrer-Dienstrechts-Ausführungsgesetz',
+          abbreviation: 'StLLDAG',
+        },
+        { shortTitle: 'Verordnung zum StLLDAG', abbreviation: 'StLLDAG-V 2013' },
+        'steiermark',
+      ),
+    ).toBe(false);
+    expect(
+      pairCompatible(
+        { title: 'Strafgesetzbuch 2005', abbreviation: 'StGB' },
+        { shortTitle: 'Strafgesetzbuch', abbreviation: 'StGB' },
+      ),
+    ).toBe(false);
+    expect(
+      matchesLawPair(
+        { title: 'Bauordnung für Wien', abbreviation: 'BO' },
+        { shortTitle: 'Bauordnung für Wien - BO für Wien', abbreviation: 'BO für Wien' },
+        'wien',
+      ),
+    ).toBe(true);
+  });
+
+  it.each<[string, (n: number) => string]>([
+    ['repeated parentheses', (n) => `Datenschutzgesetz ${'()'.repeat(Math.floor(n / 2))}(DSG)`],
+    [
+      'repeated Art keyword inside parens',
+      (n) => `Datenschutzgesetz (${'Art '.repeat(Math.floor(n / 4))}DSG)`,
+    ],
+    [
+      'repeated Art. keyword inside parens',
+      (n) => `Datenschutzgesetz (${'Art. '.repeat(Math.floor(n / 5))}DSG)`,
+    ],
+    [
+      'repeated Paragraph keyword inside parens',
+      (n) => `Datenschutzgesetz (${'Paragraph '.repeat(Math.floor(n / 10))}DSG)`,
+    ],
+    [
+      'repeated Anlage keyword inside parens',
+      (n) => `Datenschutzgesetz (${'Anlage '.repeat(Math.floor(n / 7))}DSG)`,
+    ],
+    [
+      'repeated sub-provision markers inside parens',
+      (n) =>
+        `Datenschutzgesetz (${'Abschn. Nr. Buchst. sublit. TP Z '.repeat(Math.floor(n / 33))}DSG)`,
+    ],
+    ['long line ending in newline break', (n) => `${'§1 x'.repeat(Math.floor(n / 4))}\ny`],
+    [
+      'CRLF breaks throughout',
+      (n) => `Datenschutzgesetz${'  \r\n'.repeat(Math.floor(n / 4))}(DSG)`,
+    ],
+  ])(
+    'readLawPair stays linear on %s (#206)',
+    (_shape, make) => {
+      const cpuMs = (text: string) => {
+        const start = process.threadCpuUsage();
+        let runs = 0;
+        let ms = 0;
+        do {
+          readLawPair(text);
+          runs++;
+          const { user, system } = process.threadCpuUsage(start);
+          ms = (user + system) / 1_000;
+        } while (ms < 10);
+        return ms / runs;
+      };
+      for (let size = 5_000; size <= 320_000; size *= 2) {
+        expect(cpuMs(make(size)), `${size} characters`).toBeLessThan(150);
+      }
+      const [small, large] = [make(5_000), make(320_000)];
+      expect(Math.min(...[0, 1, 2, 3, 4].map(() => cpuMs(large) / cpuMs(small)))).toBeLessThan(256);
+    },
+    0,
+  );
 });
 
 /**
