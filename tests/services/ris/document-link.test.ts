@@ -36,9 +36,13 @@ describe('inferDocumentApplication', () => {
     ['Avn', 'AVN_20251217_AVN_2025_47'],
     ['Avsv', 'AVSV_2026_0092'],
     ['Begut', 'BEGUT_EE9B330F_A540_4309_B671_D7662A709A74'],
+    ['BgblAlt', 'bgb1920_0001_00001'],
+    ['BgblAlt', 'bgb1930_0378_01869'],
+    ['BgblAlt', 'bgb1934_0255_00477'],
     ['BgblAlt', 'bgl1934_0404_00918'],
     ['BgblAlt', 'glo1940_0049_00357'],
     ['BgblAlt', 'rgb1913_0128_00372'],
+    ['BgblAlt', 'sgb1918_0106_00155_a'],
     ['BgblAlt', 'sgb1919_0467_01120'],
     ['BgblAuth', 'BGBLA_2026_III_196'],
     ['BgblPdf', '2003_118_1'],
@@ -152,6 +156,11 @@ describe('inferDocumentApplication', () => {
     'rgb1848_0001_0001',
     'RGB1848_0001_00001',
     'rgb1848_0001_00001/',
+    'BGB1930_0378_01869',
+    'bgb1930_0378_0186',
+    'bgb1930_0378_01869_extra',
+    'bgb1930_0378_01869_1',
+    'sgb1918_0106_00155_A',
   ])('leaves %j unresolved', (id) => {
     expect(inferDocumentApplication(id)).toBeUndefined();
   });

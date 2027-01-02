@@ -158,7 +158,7 @@ export function inferDocumentApplication(id: string): RisApplicationCode | undef
   if (separator === -1) return /^NL\d+$/.test(id) ? 'Normenliste' : consolidatedApplication(id);
 
   if (/^(?:19(?:4[5-9]|[5-9]\d)|200[0-3])_\d+_[0-3]$/.test(id)) return 'BgblPdf';
-  if (/^(?:rgb|sgb|bgl|glo)\d{4}_\d{4}_\d{5}$/.test(id)) return 'BgblAlt';
+  if (/^(?:rgb|sgb|bgb|bgl|glo)\d{4}_\d{4}_\d{5}(?:_[a-z])?$/.test(id)) return 'BgblAlt';
   if (/^[AG]\d+_PVAK_\d{2}_\d{2}(?:_\d{2})?$/.test(id)) return 'Pvak';
 
   // Suffixes range from UUIDs to court references with mixed case and repeated underscores.

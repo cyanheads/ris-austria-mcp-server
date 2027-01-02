@@ -271,6 +271,8 @@ describe('risGetDocument — addressing guards (no fetch)', () => {
     ['Normenliste', 'NL00015286'],
     ['BgblPdf', '2003_118_1'],
     ['BgblAlt', 'rgb1848_0001_00001'],
+    ['BgblAlt', 'bgb1930_0378_01869'],
+    ['BgblAlt', 'sgb1918_0106_00155_a'],
     ['Pvak', 'A19_PVAK_99_03_01'],
     ['Dsk', 'PDKT_20261007_2026_0_518_969__00'],
     ['Begut', 'BEGUT_COO_2026_100_2_364137'],
@@ -293,25 +295,48 @@ describe('risGetDocument — addressing guards (no fetch)', () => {
     },
   );
 
-  it.each(['NORbogus', 'JJR_', '..', 'RS0022961', 'JJT_1/2', 'rgb1848_0001_00001/'])(
-    'asks for the application locally for %s',
+  it.each(['bgb1930_0378_01869', 'sgb1918_0106_00155_a'])(
+    'returns the same markdown result for explicit BgblAlt and bare %s',
     async (document_number) => {
-      const result = await runToolContract(risGetDocument, { document_number });
-      expect(result.isError).toBe(true);
-      const hint = expect.stringContaining('application');
-      expect(result.structuredContent).toMatchObject({
-        error: {
-          code: JsonRpcErrorCode.ValidationError,
-          data: { reason: 'invalid_addressing', recovery: { hint } },
-        },
-      });
-      expect(contentText(result)).toContain('invalid_addressing');
-      expect(contentText(result)).toContain('application');
-      expect(buildDocumentContentUrl).not.toHaveBeenCalled();
-      expect(fetchDocumentBytes).not.toHaveBeenCalled();
+      const input = { document_number, format: 'markdown' } as const;
+      const bare = await runToolContract(risGetDocument, input);
+      const pair = await runToolContract(risGetDocument, { ...input, application: 'BgblAlt' });
+      expect(bare.isError).not.toBe(true);
+      expect(bare.structuredContent).toMatchObject({ application: 'BgblAlt', document_number });
+      expect(bare.structuredContent).toEqual(pair.structuredContent);
+      expect(bare.content).toEqual(pair.content);
       expect(fetchDocumentContent).not.toHaveBeenCalled();
+      expect(fetchDocumentBytes).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    'NORbogus',
+    'JJR_',
+    '..',
+    'RS0022961',
+    'JJT_1/2',
+    'rgb1848_0001_00001/',
+    'BGB1930_0378_01869',
+    'bgb1930_0378_0186',
+    'bgb1930_0378_01869_extra',
+    'sgb1918_0106_00155_A',
+  ])('asks for the application locally for %s', async (document_number) => {
+    const result = await runToolContract(risGetDocument, { document_number });
+    expect(result.isError).toBe(true);
+    const hint = expect.stringContaining('application');
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.ValidationError,
+        data: { reason: 'invalid_addressing', recovery: { hint } },
+      },
+    });
+    expect(contentText(result)).toContain('invalid_addressing');
+    expect(contentText(result)).toContain('application');
+    expect(buildDocumentContentUrl).not.toHaveBeenCalled();
+    expect(fetchDocumentBytes).not.toHaveBeenCalled();
+    expect(fetchDocumentContent).not.toHaveBeenCalled();
+  });
 
   it('routes a bare decision to the ordinary rendition fetch and propagates a miss', async () => {
     const document_number = 'JJT_20140709_OGH0002_0020OB00067_14P0000_000';
