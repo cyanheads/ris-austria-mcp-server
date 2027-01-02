@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.17](changelog/0.6.x/0.6.17.md) — 2027-01-02
+
+Citation lookup keeps dotted and comma titles intact across chains and resolves paired Title (Abbr) variations. Bare 1920–1934 bgb and suffixed BgblAlt IDs infer BgblAlt.
+
 ## [0.6.16](changelog/0.6.x/0.6.16.md) — 2026-12-30
 
 Citation lookup finds provisions by full law title or original gazette. Recognized RIS document numbers work without an application code.
