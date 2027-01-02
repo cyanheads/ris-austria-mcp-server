@@ -23687,3 +23687,268 @@ describe('risLookupCitation — paired title regressions and guards (#206)', () 
     await expectLinearResolution(build, {}, 1_250);
   });
 });
+
+describe('risLookupCitation — paired Artikel fallback and chain regressions (#205, #206)', () => {
+  const in_force_as_of = '2026-12-22';
+
+  const makeBrKonsHit = (fields: {
+    id: string;
+    kurztitel: string;
+    section: string;
+    lawId: string;
+    stammnorm: string;
+    abkuerzung?: string;
+    organ?: string;
+    typ?: string;
+  }) => ({
+    Data: {
+      Metadaten: {
+        Technisch: { ID: fields.id, Applikation: 'BrKons', Organ: 'BKA (Bundeskanzleramt)' },
+        Allgemein: { DokumentUrl: `https://ogd.ris.bka.gv.at/eli/bgbl/2005/100/P1/${fields.id}` },
+        Bundesrecht: {
+          Kurztitel: fields.kurztitel,
+          BrKons: {
+            Kundmachungsorgan: `${fields.organ ?? 'BGBl. I Nr.'} ${fields.stammnorm}`,
+            Typ: fields.typ ?? 'BG',
+            Dokumenttyp: fields.section.startsWith('Art') ? 'Artikel' : 'Paragraph',
+            ArtikelParagraphAnlage: fields.section,
+            StammnormPublikationsorgan: fields.organ ?? 'BGBl. I Nr.',
+            StammnormBgblnummer: fields.stammnorm,
+            Inkrafttretensdatum: '2022-05-01',
+            ...(fields.abkuerzung !== undefined && { Abkuerzung: fields.abkuerzung }),
+            Gesetzesnummer: fields.lawId,
+          },
+        },
+      },
+    },
+  });
+
+  const rawPage = (...refs: unknown[]) =>
+    parseSearchResponse({
+      OgdSearchResult: {
+        OgdDocumentResults: {
+          Hits: { '@pageNumber': '1', '@pageSize': '100', '#text': String(refs.length) },
+          OgdDocumentReference: refs.length === 1 ? refs[0] : refs,
+        },
+      },
+    });
+
+  it('keeps pair, other-act, and jurisdiction guards active in the Art. X § Y fallback (#206)', async () => {
+    const protocolSec1 = makeBrKonsHit({
+      id: 'NOR11000467',
+      kurztitel: 'Europäische Menschenrechtskonvention (Protokoll Nr. 4)',
+      abkuerzung: 'EMRK',
+      section: '§ 1',
+      lawId: '10000465',
+      stammnorm: '434/1969',
+      organ: 'BGBl. Nr.',
+    });
+    const protocolArt6 = makeBrKonsHit({
+      id: 'NOR11000468',
+      kurztitel: 'Europäische Menschenrechtskonvention (Protokoll Nr. 4)',
+      abkuerzung: 'EMRK',
+      section: 'Art. 6',
+      lawId: '10000465',
+      stammnorm: '434/1969',
+      organ: 'BGBl. Nr.',
+    });
+    searchLegislation
+      .mockResolvedValueOnce(rawPage(protocolSec1))
+      .mockResolvedValueOnce(rawPage(protocolArt6));
+    const emrk = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 § 1 Europäische Menschenrechtskonvention (EMRK)',
+      in_force_as_of,
+    });
+    expect(emrk.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(emrk);
+
+    searchLegislation.mockReset();
+    const passgDvSec1 = makeBrKonsHit({
+      id: 'NOR40000010',
+      kurztitel: 'Passgesetz-Durchführungsverordnung',
+      abkuerzung: 'PassG-DV',
+      section: '§ 1',
+      lawId: '20004789',
+      stammnorm: '223/2006',
+    });
+    const passgDvArt6 = makeBrKonsHit({
+      id: 'NOR40000011',
+      kurztitel: 'Passgesetz-Durchführungsverordnung',
+      abkuerzung: 'PassG-DV',
+      section: 'Art. 6',
+      lawId: '20004789',
+      stammnorm: '223/2006',
+    });
+    searchLegislation
+      .mockResolvedValueOnce(rawPage(passgDvSec1))
+      .mockResolvedValueOnce(rawPage(passgDvArt6));
+    const passg = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 § 1 Passgesetz (PassG)',
+      in_force_as_of,
+    });
+    expect(passg.structuredContent).toMatchObject({
+      found: false,
+      kind: 'norm',
+      guidance: expect.stringContaining('PassG-DV'),
+    });
+    expectSameOnBothSurfaces(passg);
+
+    searchLegislation.mockReset();
+    const dsgSec1 = makeBrKonsHit({
+      id: 'NOR40195900',
+      kurztitel: 'Datenschutzgesetz',
+      abkuerzung: 'DSG',
+      section: '§ 1',
+      lawId: '10001597',
+      stammnorm: '165/1999',
+    });
+    const dsgArt6 = makeBrKonsHit({
+      id: 'NOR40195905',
+      kurztitel: 'Datenschutzgesetz',
+      abkuerzung: 'DSG',
+      section: 'Art. 6',
+      lawId: '10001597',
+      stammnorm: '165/1999',
+    });
+    searchLegislation
+      .mockResolvedValueOnce(rawPage(dsgSec1))
+      .mockResolvedValueOnce(rawPage(dsgArt6));
+    const conflict = await runToolContract(risLookupCitation, {
+      citation: 'Art. 6 § 1 Datenschutzgesetz (EMRK)',
+      in_force_as_of,
+    });
+    expect(conflict.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(conflict);
+
+    searchLegislation.mockReset();
+    const stggArt5 = makeBrKonsHit({
+      id: 'NOR12000061',
+      kurztitel: 'Staatsgrundgesetz über die allgemeinen Rechte der Staatsbürger',
+      abkuerzung: 'StGG',
+      section: 'Art. 5',
+      lawId: '10000006',
+      stammnorm: '142/1867',
+      organ: 'RGBl. Nr.',
+      typ: 'BVG',
+    });
+    searchLegislation
+      .mockResolvedValueOnce(rawPage(dsgSec1))
+      .mockResolvedValueOnce(rawPage(stggArt5));
+    const compatible = await runToolContract(risLookupCitation, {
+      citation: 'Art. 5 § 1 Staatsgrundgesetz (StGG)',
+      in_force_as_of,
+    });
+    expect(compatible.structuredContent).toMatchObject({
+      found: true,
+      kind: 'norm',
+      record: { document_number: 'NOR12000061', abbreviation: 'StGG' },
+    });
+    expectSameOnBothSurfaces(compatible);
+
+    searchLegislation.mockReset();
+    searchLegislation
+      .mockResolvedValueOnce(rawPage(dsgSec1))
+      .mockResolvedValueOnce(rawPage(stggArt5));
+    const wrongState = await runToolContract(risLookupCitation, {
+      citation: 'Art. 5 § 1 Staatsgrundgesetz (StGG)',
+      state: 'wien',
+      in_force_as_of,
+    });
+    expect(wrongState.structuredContent).toMatchObject({ found: false, kind: 'norm' });
+    expectSameOnBothSurfaces(wrongState);
+  });
+
+  it.each<[string, string, string, string]>([
+    ['§ 6 DSG. AVG 1991, § 42, § 44', 'DSG', '6', 'AVG 1991 § 42 and AVG 1991 § 44'],
+    ['§ 6 DSG. B-VG, Art 9, Art 10', 'DSG', '6', 'B-VG Art 9 and B-VG Art 10'],
+    ['§ 6 DSG. Bauordnung 2022, Tiroler § 1', 'DSG', '6', 'Bauordnung 2022, Tiroler § 1'],
+    [
+      '§ 6 DSG. Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 3',
+      'DSG',
+      '6',
+      'Verordnung des Bundesministers für Arbeit, Gesundheit und Soziales § 3',
+    ],
+    [
+      '§ 1 Abfallgebührengesetz, Tiroler. AVG 1991, § 42',
+      'Abfallgebührengesetz, Tiroler',
+      '1',
+      'AVG 1991, § 42',
+    ],
+    ['§ 26 Foo. BarG. AVG 1991, § 42', 'Foo. BarG', '26', 'AVG 1991, § 42'],
+    ['§ 26 Foo. BarG, § 27', 'Foo. BarG', '26', 'Foo. BarG § 27'],
+    ['§ 6 DSG und B-VG, Art 9', 'DSG', '6', 'B-VG Art 9'],
+    ['§ 6 DSG sowie AVG 1991, § 42', 'DSG', '6', 'AVG 1991 § 42'],
+    ['§ 6 DSG, IG L, § 1', 'DSG', '6', 'IG L § 1'],
+    ['§ 6 DSG, BFA VG, § 1', 'DSG', '6', 'BFA VG § 1'],
+    [
+      'AVG § 5, Bundesgesetz über die Aufhebung und Änderung des XYZ § 1',
+      'AVG',
+      '5',
+      'Bundesgesetz über die Aufhebung und Änderung des XYZ § 1',
+    ],
+    [
+      'AVG § 5, Bundesgesetz über Post und ÖBB § 1',
+      'AVG',
+      '5',
+      'Bundesgesetz über Post und ÖBB § 1',
+    ],
+    [
+      '§ 6 DSG. Bundesgesetz über die Aufhebung und Änderung des XYZ § 1',
+      'DSG',
+      '6',
+      'Bundesgesetz über die Aufhebung und Änderung des XYZ § 1',
+    ],
+    [
+      'AVG § 5, Bundesgesetz über die Aufhebung und Änderung des XYZ § 1 iVm § 13 AVG',
+      'AVG',
+      '5',
+      'Bundesgesetz über die Aufhebung und Änderung des XYZ § 1 and § 13 AVG',
+    ],
+    ['§ 1 Unbek. Gesetz und AVG § 42', 'Unbek. Gesetz', '1', 'AVG § 42'],
+  ])(
+    'preserves chain and descriptive-title splits for "%s" (#205)',
+    async (citation, title, section, expectedOthers) => {
+      searchLegislation.mockResolvedValue(
+        pageRefiled('search-brkons-dsg-section-6.json', {
+          abbreviation: title,
+          sectionLabel: `§ ${section}`,
+        }),
+      );
+      const res = await runToolContract(risLookupCitation, { citation, in_force_as_of });
+      expect(searchLegislation).toHaveBeenCalledTimes(1);
+      expect(searchLegislation.mock.calls[0]?.[0]).toMatchObject({
+        title,
+        sectionFrom: section,
+        sectionTo: section,
+        sectionType: 'Paragraph',
+      });
+      expect((res.structuredContent as { resolution_note: string }).resolution_note).toContain(
+        `The entry also cites ${expectedOthers} —`,
+      );
+      expectSameOnBothSurfaces(res);
+    },
+  );
+
+  it.each<[string, (n: number) => string]>([
+    [
+      'repeated dotted tails after section-first before comma provision',
+      (n) => `§ 6 DSG${'. Foo'.repeat(Math.floor(n / 5))}, § 2`,
+    ],
+    [
+      'repeated comma segments after section-first dot separator',
+      (n) => `§ 6 DSG. ${'Arbeit, '.repeat(Math.floor(n / 8))}Soziales § 3`,
+    ],
+    [
+      'repeated und inside descriptive law title after comma',
+      (n) =>
+        `AVG § 5, Bundesgesetz über ${'Aufhebung und '.repeat(Math.floor(n / 14))}Änderung § 1`,
+    ],
+  ])(
+    'stays linear on chain/title regression shapes (#205): %s',
+    { timeout: 0 },
+    async (_s, build) => {
+      searchLegislation.mockResolvedValue(zeroHits());
+      await expectLinearResolution(build, {}, 1_250);
+    },
+  );
+});

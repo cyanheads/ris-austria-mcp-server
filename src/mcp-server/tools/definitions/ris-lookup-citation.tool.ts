@@ -1674,11 +1674,13 @@ const LEADING_LAW_PREFIX =
 const BARE_PREFIX_ONLY =
   /^(?:bgld|burgenl|ktn|krnt|k(?:ä|ae)rntn?|n(?:ö|oe)|o(?:ö|oe)|sbg|salzbg?|slbg|stmk|steierm|steir|tir|vlbg|vbg|vorarlbg?|wr|allg|österr|oesterr|st|s)\.?$/i;
 const STATE_NAME_LOWER = new Set(RIS_STATES.map((s) => s.name.toLowerCase()));
+const SPACED_UPPER_ABBREVIATION = /^[A-ZÄÖÜ]{1,6}(?: [A-ZÄÖÜ]{1,6}){1,2}$/;
 
 /**
  * True when `clean` is a single-token law abbreviation (optionally after an ordinal or state
- * prefix and optionally followed by a 4-digit year or `[für] <State>`), such as `B-VG`,
- * `AVG 1991`, `Stmk. BauG`, `Oö. AOG`, `S. BVB-KG`, `1. COVID-19-JuBG`, `BO für Wien`, `Geo.`.
+ * prefix and optionally followed by a 4-digit year or `[für] <State>`), or a short spaced
+ * uppercase federal abbreviation (`IG L`, `BFA VG`), such as `B-VG`, `AVG 1991`, `Stmk. BauG`,
+ * `Oö. AOG`, `S. BVB-KG`, `1. COVID-19-JuBG`, `BO für Wien`, `Geo.`.
  * Rejects plain Title-Case German words (`Tiroler`, `Soziales`, `Arbeit`) and multi-word tails.
  */
 function isCompactLawAbbreviation(clean: string): boolean {
@@ -1700,8 +1702,15 @@ function isCompactLawAbbreviation(clean: string): boolean {
     if (trimmed !== '') core = trimmed;
   }
   if (core.length < 2 || !LATIN_LETTER.test(core) || BARE_PREFIX_ONLY.test(core)) return false;
+  let hasSpace = false;
   for (let i = 0; i < core.length; i++) {
-    if (isWhitespaceChar(core.charAt(i))) return false;
+    if (isWhitespaceChar(core.charAt(i))) {
+      hasSpace = true;
+      break;
+    }
+  }
+  if (hasSpace) {
+    return core.length <= 20 && SPACED_UPPER_ABBREVIATION.test(core) && /[A-ZÄÖÜ]{2}/.test(core);
   }
   for (let i = 1; i < core.length; i++) {
     if (/[A-ZÄÖÜ]/.test(core.charAt(i))) return true;
@@ -1709,20 +1718,34 @@ function isCompactLawAbbreviation(clean: string): boolean {
   return core.endsWith('.') && /^[A-ZÄÖÜ]/.test(core);
 }
 
-/** True when `clean` carries a nominative legal act head noun or shortened law suffix before any clause break. */
-function hasLawHeadNoun(clean: string): boolean {
+/**
+ * Scan `clean` up to its first clause break in O(|clean|), reporting whether a nominative legal
+ * act head noun or shortened law suffix appeared before it and whether a clause break followed.
+ */
+function scanLawHead(clean: string): {
+  readonly hasClauseBreak: boolean;
+  readonly hasHeadNoun: boolean;
+} {
   let i = 0;
+  let hasHeadNoun = false;
   while (i < clean.length) {
     while (i < clean.length && isWhitespaceChar(clean.charAt(i))) i++;
     if (i >= clean.length) break;
     const start = i;
     while (i < clean.length && !isWhitespaceChar(clean.charAt(i))) i++;
     const token = clean.slice(start, i);
-    if (LAW_HEAD_CLAUSE_BREAK.has(token.toLowerCase())) return false;
-    const tail = token.length > 24 ? token.slice(-24) : token;
-    if (LAW_HEAD_NOUN.test(tail) || SHORTENED_LAW_TOKEN.test(tail)) return true;
+    if (LAW_HEAD_CLAUSE_BREAK.has(token.toLowerCase())) {
+      return { hasClauseBreak: true, hasHeadNoun };
+    }
+    if (!hasHeadNoun) {
+      const bare = token.endsWith(',') ? token.slice(0, -1) : token;
+      const tail = bare.length > 24 ? bare.slice(-24) : bare;
+      if (LAW_HEAD_NOUN.test(tail) || SHORTENED_LAW_TOKEN.test(tail)) {
+        hasHeadNoun = true;
+      }
+    }
   }
-  return false;
+  return { hasClauseBreak: false, hasHeadNoun };
 }
 
 /**
@@ -1751,7 +1774,7 @@ function isStandaloneLawHead(raw: string): boolean {
   if (readLawPair(clean) !== undefined || resolveFederalAlias(clean) !== undefined) {
     return true;
   }
-  return isCompactLawAbbreviation(clean) || hasLawHeadNoun(clean);
+  return isCompactLawAbbreviation(clean) || scanLawHead(clean).hasHeadNoun;
 }
 
 /** Index of the first qualifying after-law provision outside balanced parens in `scope`, or -1. */
@@ -1824,10 +1847,15 @@ function directLawFirstHead(
       joiners.push({ start: jm.index, end: jm.index + jm[0].length });
     }
   }
-  for (let j = 0; j < joiners.length; j++) {
-    const from = joiners[j]?.end ?? 0;
-    const to = j + 1 < joiners.length ? (joiners[j + 1]?.start ?? firstProvIdx) : firstProvIdx;
-    if (isStandaloneLawHead(beforeProv.slice(from, to))) return undefined;
+  if (joiners.length > 0) {
+    const leading = scanLawHead(beforeProv.slice(0, joiners[0]?.start ?? 0));
+    if (!(leading.hasHeadNoun && leading.hasClauseBreak)) {
+      for (let j = 0; j < joiners.length; j++) {
+        const from = joiners[j]?.end ?? 0;
+        const to = j + 1 < joiners.length ? (joiners[j + 1]?.start ?? firstProvIdx) : firstProvIdx;
+        if (isStandaloneLawHead(beforeProv.slice(from, to))) return undefined;
+      }
+    }
   }
 
   return beforeProv.trimEnd();
@@ -1986,32 +2014,29 @@ function provisionSegments(entry: string): string[] {
   let tailKind: 'before_lawless_exp' | 'need_bare_law_head' | 'need_law_first_head' | 'none' =
     'none';
   let earliestLawFirstCandidate = -1;
+  const flushPendingLawFirst = () => {
+    if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
+      opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
+    }
+    earliestLawFirstCandidate = -1;
+  };
   for (let i = partCount - 1; i >= 1; i--) {
     const part = parts[i] ?? '';
     if (explicit[i]) {
-      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
-        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
-      }
+      flushPendingLawFirst();
       tailKind = sectionFirstLaw(part) === undefined ? 'before_lawless_exp' : 'none';
-      earliestLawFirstCandidate = -1;
       continue;
     }
     if (isNonLawTail[i]) {
-      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
-        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
-      }
+      flushPendingLawFirst();
       tailKind = 'none';
-      earliestLawFirstCandidate = -1;
       continue;
     }
     if (directLawFirst[i]) {
-      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
-        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
-      }
+      flushPendingLawFirst();
       if (isStandaloneLawHead(directLawHeads[i] ?? '')) {
         opensAfterSectionFirst[i] = 1;
         tailKind = 'none';
-        earliestLawFirstCandidate = -1;
       } else {
         tailKind = 'need_law_first_head';
         earliestLawFirstCandidate = i;
@@ -2019,11 +2044,8 @@ function provisionSegments(entry: string): string[] {
       continue;
     }
     if (!LAW_START.test(part) || STARTS_WITH_WORD_JOINER.test(part)) {
-      if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
-        opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
-      }
+      flushPendingLawFirst();
       tailKind = 'none';
-      earliestLawFirstCandidate = -1;
       continue;
     }
     if (tailKind === 'before_lawless_exp') {
@@ -2044,11 +2066,8 @@ function provisionSegments(entry: string): string[] {
       }
     } else if (tailKind === 'need_law_first_head') {
       if (INVERTED_STATE_ADJECTIVE.test(part)) {
-        if (earliestLawFirstCandidate >= 0) {
-          opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
-        }
+        flushPendingLawFirst();
         tailKind = 'none';
-        earliestLawFirstCandidate = -1;
       } else if (isStandaloneLawHead(part)) {
         opensAfterSectionFirst[i] = 1;
         tailKind = 'none';
@@ -2058,9 +2077,7 @@ function provisionSegments(entry: string): string[] {
       }
     }
   }
-  if (tailKind === 'need_law_first_head' && earliestLawFirstCandidate >= 0) {
-    opensAfterSectionFirst[earliestLawFirstCandidate] = 1;
-  }
+  flushPendingLawFirst();
 
   const segments: string[] = [];
   let start = 0;
@@ -2295,15 +2312,16 @@ function splitJoinedSegment(segment: string, hasFollowingComma: boolean): Joined
   if (hasFollowingComma && lastProvIdx < intervalCount - 1) {
     const trailingJoiner = tokens[intervalCount - 2];
     const lastPieceHead = texts[pieceStartIntervals.at(-1) ?? 0] ?? '';
+    const trailingCandidate = texts[intervalCount - 1] ?? '';
     const titleInternalJoiner =
       SECTION_LEAD.test(lastPieceHead) &&
       trailingJoiner !== undefined &&
-      SECTION_FIRST_TITLE_JOINER.test(trailingJoiner.word);
+      SECTION_FIRST_TITLE_JOINER.test(trailingJoiner.word) &&
+      !isStandaloneLawHead(trailingCandidate);
     const allowedBare =
       !titleInternalJoiner &&
       (!inVersion || (trailingJoiner !== undefined && IVM_JOINER.test(trailingJoiner.word)));
     if (allowedBare) {
-      const trailingCandidate = texts[intervalCount - 1] ?? '';
       const bare = readTrailingBareLaw(trailingCandidate);
       if (bare !== undefined) {
         trailingBareLaw = bare;
@@ -2851,26 +2869,36 @@ function hasProvisionAfterLawOutsideParens(
   return false;
 }
 
+interface ChainPartProgress {
+  readonly standaloneLaw: boolean;
+  readonly state: ChainPartState;
+}
+
 /**
  * Advance the accumulated chain-part state across one elementary interval between candidate
  * `. ` separators in O(|interval|). Distinguishes a completed law-first norm (`closed_provision`),
- * an open section-first norm (`section_first`), an ordinal-only section head (`section_incomplete`),
- * and a trailing unfinished new law after `,` or a joiner (`DSG § 5, Foo`, `DSG § 5 iVm Foo`).
+ * an open section-first norm (`section_first`, plus whether its law name is already a standalone
+ * law head rather than an unlisted dotted prefix), an ordinal-only section head
+ * (`section_incomplete`), and a trailing unfinished new law after `,` or a joiner.
  */
-function advanceChainPartState(interval: string, prevState: ChainPartState): ChainPartState {
+function advanceChainPartState(interval: string, prev: ChainPartProgress): ChainPartProgress {
   const trimmed = interval.trim();
-  if (!trimmed) return prevState;
-  if (prevState === 'section_incomplete') {
+  if (!trimmed) return prev;
+  if (prev.state === 'section_incomplete') {
     if (LATIN_LETTER.test(trimmed) && !SUB_PROVISION.test(trimmed) && !isOrdinalsOnly(trimmed)) {
-      return 'section_first';
+      return { standaloneLaw: isStandaloneLawHead(trimmed), state: 'section_first' };
     }
-    return prevState;
+    return prev;
   }
 
   const parenSpans = trimmed.includes('(') ? balancedParenSpans(trimmed) : [];
   const hasAnyProvision =
     INITIAL_PROVISION.test(trimmed) || hasProvisionAfterLawOutsideParens(trimmed, parenSpans);
-  if (!hasAnyProvision) return prevState;
+  if (!hasAnyProvision) {
+    return prev.state === 'section_first' && !prev.standaloneLaw && isStandaloneLawHead(trimmed)
+      ? { standaloneLaw: true, state: 'section_first' }
+      : prev;
+  }
 
   let lastBreakPos = -1;
   let lastBreakKind: 'comma' | 'ivm' | 'joiner' | undefined;
@@ -2900,15 +2928,23 @@ function advanceChainPartState(interval: string, prevState: ChainPartState): Cha
 
   const tail = lastBreakPos >= 0 ? trimmed.slice(lastBreakPos).trim() : trimmed;
   if (SECTION_LEAD.test(tail)) {
-    if (sectionFirstLaw(tail) !== undefined) return 'section_first';
-    if (lastBreakPos >= 0) return 'closed_provision';
-    return 'section_incomplete';
+    const sf = sectionFirstLaw(tail);
+    if (sf !== undefined) {
+      return {
+        standaloneLaw: sf.kind === 'own_law' && isStandaloneLawHead(sf.law),
+        state: 'section_first',
+      };
+    }
+    if (lastBreakPos >= 0) return { standaloneLaw: false, state: 'closed_provision' };
+    return { standaloneLaw: false, state: 'section_incomplete' };
   }
 
   if (lastBreakPos >= 0) {
-    if (hasProvisionAfterLawOutsideParens(tail)) return 'closed_provision';
+    if (hasProvisionAfterLawOutsideParens(tail)) {
+      return { standaloneLaw: false, state: 'closed_provision' };
+    }
     if (lastBreakKind === 'comma' && isAfterLawCommaTail(trimmed, lastBreakIdx)) {
-      return 'closed_provision';
+      return { standaloneLaw: false, state: 'closed_provision' };
     }
     SUB_AT.lastIndex = 0;
     const tailContinuesProvision =
@@ -2920,9 +2956,9 @@ function advanceChainPartState(interval: string, prevState: ChainPartState): Cha
       isOrdinalsOnly(tail) ||
       /^\d+[a-zA-Z]{0,2}\)?$/.test(tail) ||
       /^[a-zäöüß]{1,2}\)?$/.test(tail);
-    if (tailContinuesProvision) return 'closed_provision';
+    if (tailContinuesProvision) return { standaloneLaw: false, state: 'closed_provision' };
     if (lastBreakKind === 'joiner' && entersTrailingVersion(trimmed.slice(0, lastBreakIdx))) {
-      return 'closed_provision';
+      return { standaloneLaw: false, state: 'closed_provision' };
     }
     // A comma or title joiner inside an opening section-first title ("§ 1 Abfallgebührengesetz,
     // Tiroler", "§ 1 ... Niederösterreich und Oberösterreich") continues that law's own title.
@@ -2931,12 +2967,18 @@ function advanceChainPartState(interval: string, prevState: ChainPartState): Cha
       lastBreakKind !== 'ivm' &&
       !hasProvisionAfterLawOutsideParens(trimmed.slice(0, lastBreakIdx))
     ) {
-      return 'section_first';
+      const sf = sectionFirstLaw(trimmed);
+      return {
+        standaloneLaw: sf?.kind === 'own_law' && isStandaloneLawHead(sf.law),
+        state: 'section_first',
+      };
     }
-    if (LAW_START.test(tail) && LATIN_LETTER.test(tail)) return 'unfinished';
+    if (LAW_START.test(tail) && LATIN_LETTER.test(tail)) {
+      return { standaloneLaw: false, state: 'unfinished' };
+    }
   }
 
-  return 'closed_provision';
+  return { standaloneLaw: false, state: 'closed_provision' };
 }
 
 /**
@@ -3009,15 +3051,15 @@ function parseChain(s: string, article?: string): NormParse | null {
   let first: string | undefined;
   const rest: string[] = [];
   let start = 0;
-  let partState: ChainPartState = 'none';
+  let part: ChainPartProgress = { standaloneLaw: false, state: 'none' };
   for (let k = 0; k < seps.length; k++) {
     const sep = seps[k];
     if (sep === undefined) continue;
-    partState = advanceChainPartState(intervals[k] ?? '', partState);
+    part = advanceChainPartState(intervals[k] ?? '', part);
     let canSplit = false;
-    if (partState === 'closed_provision') {
+    if (part.state === 'closed_provision') {
       canSplit = suffixHasNorm[k + 1] === 1;
-    } else if (partState === 'section_first') {
+    } else if (part.state === 'section_first') {
       const nextIv = intervals[k + 1] ?? '';
       const nextTrimmed = nextIv.trim();
       const nextSlice =
@@ -3029,14 +3071,14 @@ function parseChain(s: string, article?: string): NormParse | null {
         (SECTION_LEAD.test(nextSlice.trimStart()) &&
           k + 2 < intervalCount &&
           LATIN_LETTER.test(intervals[k + 2] ?? ''));
-      canSplit = nextStartsSection || opensLawFirstNorm(nextSlice, false, true);
+      canSplit = nextStartsSection || opensLawFirstNorm(nextSlice, part.standaloneLaw, true);
     }
     if (!canSplit) continue;
-    const part = s.slice(start, sep.index).trimEnd();
-    if (first === undefined) first = part;
-    else rest.push(part);
+    const partText = s.slice(start, sep.index).trimEnd();
+    if (first === undefined) first = partText;
+    else rest.push(partText);
     start = sep.end;
-    partState = 'none';
+    part = { standaloneLaw: false, state: 'none' };
   }
 
   if (first === undefined) return null;
@@ -6757,8 +6799,15 @@ export const risLookupCitation = tool('ris_lookup_citation', {
           };
         }
         if (fallbackResult === null) return outcome.result;
-        const fallbackPage = readNormPage(fallbackResult, articleParse);
-        const fallbackHit = pickRanked(fallbackPage.candidates, normRank(articleParse));
+        const fallbackPair =
+          resolveFederalAlias(normTarget.abbreviation) === undefined
+            ? readLawPair(normTarget.abbreviation)
+            : undefined;
+        const fallbackPage = readNormPage(fallbackResult, articleParse, fallbackPair, stateHint);
+        const fallbackHit = pickRanked(
+          fallbackPage.candidates,
+          normRank(articleParse, fallbackPair),
+        );
         const sameLawHasParagraph =
           fallbackHit !== undefined &&
           fallbackResult.hits.some(
